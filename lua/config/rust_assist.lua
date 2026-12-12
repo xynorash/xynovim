@@ -140,7 +140,8 @@ function M.open_docs()
         return vim.notify("no documentation for the item under the cursor", vim.log.levels.INFO)
       end
       local loc = res["local"] ~= nil and res["local"] ~= vim.NIL and tostring(res["local"]) or nil
-      local url = (loc and vim.uv.fs_stat(vim.uri_to_fname(loc))) and loc
+      local to_fname = vim.uri and vim.uri.to_fname or vim.uri_to_fname -- vim.uri.* from 0.13
+      local url = (loc and vim.uv.fs_stat(to_fname(loc))) and loc
         or (res.web ~= vim.NIL and res.web and tostring(res.web))
       if url then
         require("rustaceanvim.config.internal").tools.open_url(url)

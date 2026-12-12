@@ -149,7 +149,9 @@ function M.workspace(path, opts)
     return ctx.root(path, opts)
   end
   -- no rust_context (a broken checkout): the nearest Cargo.toml still says "this is a crate"
-  local found = vim.fs.find("Cargo.toml", { path = vim.fs.dirname(path), upward = true, type = "file" })[1]
+  -- follow: Neovim 0.13 matches a symlink as type "link", a symlinked Cargo.toml must still mark the crate
+  local found =
+    vim.fs.find("Cargo.toml", { path = vim.fs.dirname(path), upward = true, type = "file", follow = true })[1]
   return found and vim.fs.dirname(found) or nil
 end
 
