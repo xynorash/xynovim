@@ -839,3 +839,79 @@ describe(":checkhealth xynovim gives the exact command for what only the machine
     H.match(plan.why, "rm ", true)
   end)
 end)
+
+describe("<leader>rm on a built-in derive (was: 'No macro under cursor!')", function()
+  it("goes to :MacroExpand when rust-analyzer has no expansion, to rustaceanvim when it has one", function()
+    local ra = require("rustaceanvim.rust_analyzer")
+    local saved = { ra.get_active_rustaceanvim_clients, ra.buf_request, vim.cmd.RustLsp }
+    local answer
+    ra.get_active_rustaceanvim_clients = function()
+      return { { offset_encoding = "utf-16" } }
+    end
+    ra.buf_request = function(_, _, _, handler)
+      handler(nil, answer)
+    end
+    local ran = {}
+    vim.api.nvim_create_user_command("MacroExpand", function()
+      ran[#ran + 1] = "MacroExpand"
+    end, { force = true })
+    vim.api.nvim_create_user_command("RustLsp", function(a)
+      ran[#ran + 1] = "RustLsp " .. a.args
+    end, { force = true, nargs = "*" })
+    local ok, e = pcall(function()
+      rust_buffer("#[derive(Debug)]\nstruct P;\n")
+      require("config.rust_assist").expand_macro()
+      answer = { name = "println", expansion = "x" }
+      require("config.rust_assist").expand_macro()
+    end)
+    ra.get_active_rustaceanvim_clients, ra.buf_request = saved[1], saved[2]
+    vim.api.nvim_del_user_command("RustLsp")
+    vim.api.nvim_del_user_command("MacroExpand")
+    assert(ok, e)
+    H.eq({ "MacroExpand", "RustLsp expandMacro" }, ran)
+  end)
+end)
+
+describe("Overseer cargo tasks and :RustContext (were: plain cargo, whatever was chosen)", function()
+  it("adds the stored features and target before any --, only for a non-default context", function()
+    require("lazy").load({ plugins = { "xyno-rust.nvim" } })
+    local rc = require("xyno_rust.rust_context")
+    local guard = require("config.rust_context_guard")
+    local saved = { rc.root, guard.get }
+    local ctx
+    rc.root = function()
+      return "/w"
+    end
+    guard.get = function()
+      return ctx
+    end
+    local apply = require("config.overseer_context").apply
+    local ok, e = pcall(function()
+      ctx = { all = false, features = { "ssr" }, target = "wasm32-unknown-unknown" }
+      H.eq(
+        { "cargo", "test", "--features", "ssr", "--target", "wasm32-unknown-unknown", "--", "x" },
+        apply({ cmd = { "cargo", "test", "--", "x" }, cwd = "/w" }).cmd
+      )
+      H.eq({ "cargo", "clean" }, apply({ cmd = { "cargo", "clean" }, cwd = "/w" }).cmd)
+      ctx = nil
+      H.eq({ "cargo", "build" }, apply({ cmd = { "cargo", "build" }, cwd = "/w" }).cmd)
+    end)
+    rc.root, guard.get = saved[1], saved[2]
+    assert(ok, e)
+  end)
+
+  it("the hook is on the real templates once overseer is loaded", function()
+    H.very_lazy()
+    local overseer = require("overseer")
+    local added = {}
+    local orig = overseer.add_template_hook
+    overseer.add_template_hook = function(opts, hook)
+      added[#added + 1] = opts.module
+      return orig(opts, hook)
+    end
+    require("config.overseer_context").setup()
+    overseer.add_template_hook = orig
+    H.eq({ "^cargo$" }, added)
+    H.ok(#vim.api.nvim_get_autocmds({ event = "User", pattern = "LazyLoad" }) > 0)
+  end)
+end)

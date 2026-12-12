@@ -302,6 +302,24 @@ function M.rebuild_proc_macros()
   end)
 end
 
+--- <leader>rm: rust-analyzer answers nothing for built-in derives and the like, and rustaceanvim then says
+--- "No macro under cursor!". :MacroExpand (xyno-macros.nvim) expands those through `cargo expand`.
+function M.expand_macro()
+  local ra = require("rustaceanvim.rust_analyzer")
+  local client = ra.get_active_rustaceanvim_clients(0)[1]
+  if not client or vim.fn.exists(":MacroExpand") ~= 2 then
+    return vim.cmd.RustLsp("expandMacro")
+  end
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding or "utf-8")
+  ra.buf_request(0, "rust-analyzer/expandMacro", params, function(_, res)
+    if type(res) == "table" and res.expansion then
+      vim.cmd.RustLsp("expandMacro")
+    else
+      vim.cmd("MacroExpand")
+    end
+  end)
+end
+
 --- <leader>dr: before rust-analyzer has loaded the project its list of runnables is empty and rustaceanvim
 --- then does nothing at all.
 function M.debuggables()

@@ -127,7 +127,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
       end, "Move item up")
 
       -- Inspect
-      map("n", "<leader>rm", rust("expandMacro"), "Expand macro (recursive)")
+      map("n", "<leader>rm", function()
+        require("config.rust_assist").expand_macro()
+      end, "Expand macro (recursive)")
       map("n", "<leader>rh", function()
         vim.cmd.RustLsp({ "view", "hir" })
       end, "View HIR")
