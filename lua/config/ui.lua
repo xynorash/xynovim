@@ -338,9 +338,23 @@ function M.apply_signs()
   end
 end
 
---- virtual_text.prefix: the severity glyph.
-function M.prefix(d)
-  return glyphs()[d.severity] or "●"
+--- How many glyphs a line shows before it says the number instead.
+M.MAX_GLYPHS = 4
+
+--- virtual_text.prefix: the severity glyph. A line with more than MAX_GLYPHS problems showed a run of them with
+--- no number; it now starts with the number and shows the first three glyphs.
+---@param d vim.Diagnostic
+---@param i? integer position of this diagnostic on the line
+---@param total? integer how many are drawn on the line
+function M.prefix(d, i, total)
+  local glyph = glyphs()[d.severity] or "●"
+  if not (i and total) or total <= M.MAX_GLYPHS then
+    return glyph
+  end
+  if i == 1 then
+    return ("%d %s"):format(total, glyph)
+  end
+  return i < M.MAX_GLYPHS and glyph or ""
 end
 
 local function trunc(text, width)

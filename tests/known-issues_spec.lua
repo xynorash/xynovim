@@ -915,3 +915,45 @@ describe("Overseer cargo tasks and :RustContext (were: plain cargo, whatever was
     H.ok(#vim.api.nvim_get_autocmds({ event = "User", pattern = "LazyLoad" }) > 0)
   end)
 end)
+
+describe("a line with many diagnostics (was: a run of bullets without a count)", function()
+  local function drawn(n)
+    local buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "x" })
+    local ns = vim.api.nvim_create_namespace("xyno_count_" .. n)
+    local list = {}
+    for i = 1, n do
+      list[i] = { lnum = 0, col = 0, severity = vim.diagnostic.severity.WARN, message = "w" .. i }
+    end
+    vim.diagnostic.set(ns, buf, list)
+    local text = ""
+    H.wait_for(function()
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+        if m[4].virt_text then
+          text = table.concat(vim.tbl_map(function(c)
+            return c[1]
+          end, m[4].virt_text))
+        end
+      end
+      return text:find(" w%d")
+    end, 3000, "virtual text")
+    vim.diagnostic.reset(ns, buf)
+    return text
+  end
+
+  it("starts with the number above four, and shows plain glyphs up to four", function()
+    H.very_lazy()
+    require("lazy").load({ plugins = { "nvim-lspconfig" } }) -- LazyVim sets the diagnostic display there
+    H.wait_for(function()
+      return vim.diagnostic.config().virtual_text
+    end, 3000, "virtual text configured")
+    local many = drawn(9)
+    H.match(many, "9 ", true)
+    local glyph = require("config.ui").prefix({ severity = vim.diagnostic.severity.WARN })
+    H.eq(3, select(2, many:gsub(vim.pesc(glyph), "")), many)
+    local few = drawn(3)
+    H.eq(3, select(2, few:gsub(vim.pesc(glyph), "")), few)
+    H.not_ok(few:find("3 ", 1, true), few)
+  end)
+end)
