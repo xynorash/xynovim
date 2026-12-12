@@ -797,3 +797,45 @@ describe(":RustNew in a directory whose name has # and % (field test list)", fun
     H.match(out, "LINE=fn main()", true)
   end)
 end)
+
+describe(":checkhealth xynovim gives the exact command for what only the machine's owner can fix", function()
+  it("every tool it can find missing has a command", function()
+    local hints = require("xynovim.install_hints")
+    local pacman = function(bin)
+      return bin == "pacman"
+    end
+    H.eq("sudo pacman -S lazygit", hints.command("lazygit", pacman))
+    H.eq("cargo install cargo-nextest --locked", hints.command("cargo-nextest", pacman))
+    H.eq(":MasonInstall bacon-ls", hints.command("bacon-ls", pacman))
+    local src = io.open(H.repo .. "/lua/xynovim/health.lua"):read("*a")
+    local tools = src:match("local TOOLS = (%b{})")
+    for name in tools:gmatch('\n  {%s*"([%w%-_]+)",') do
+      H.ok(hints.command(name, pacman), "no command for " .. name)
+    end
+  end)
+
+  it("tmux lines, unused plugin directories and the blink backoff name what to type", function()
+    local hints = require("xynovim.install_hints")
+    local missing = hints.tmux_missing(function(option)
+      return ({ ["set-clipboard"] = "external\n", ["focus-events"] = "on\n", ["allow-passthrough"] = "off\n" })[option]
+        or "xterm*:clipboard\n"
+    end)
+    local lines = vim.tbl_map(function(m)
+      return m[1]
+    end, missing)
+    H.has(lines, "set -g set-clipboard on")
+    H.has(lines, "set -g allow-passthrough on")
+    H.has(lines, "set -as terminal-features ',*:RGB'")
+    H.not_ok(vim.tbl_contains(lines, "set -g focus-events on"))
+    H.very_lazy()
+    local root = require("lazy.core.config").options.root
+    local fake = root .. "/xyno-test-orphan-plugin"
+    if root:find(vim.env.XDG_DATA_HOME or "\0", 1, true) then
+      H.eq("table", type(hints.orphans()))
+    end
+    H.not_ok(vim.uv.fs_stat(fake), "nothing is created in the real data directory")
+    local plan = require("config.blink_binary").plan({ now = 100000, pid = 1, last_attempt = 99999 })
+    H.eq("backoff", plan.state)
+    H.match(plan.why, "rm ", true)
+  end)
+end)

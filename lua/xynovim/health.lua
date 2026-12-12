@@ -102,7 +102,9 @@ function M.check()
     elseif path then
       vim.health.ok(("%s (%s)%s: %s"):format(bin, where, v and (" " .. v) or "", purpose))
     else
-      local hint = mason and "install it with :Mason or put it on PATH" or "install it and put it on PATH"
+      local command = require("xynovim.install_hints").command(bin)
+      local hint = command and ("install it: " .. command)
+        or (mason and "install it with :Mason or put it on PATH" or "install it and put it on PATH")
       if bin == "rust-analyzer" then
         hint = "rustup component add rust-analyzer (or put a rust-analyzer binary on PATH)"
       end
@@ -193,6 +195,39 @@ function M.check()
     end
     for _, key in ipairs(r.restricted) do
       vim.health.info("restricted in this session: " .. key)
+    end
+  end
+
+  -- what other plugins' checks report as missing: one place with the command to type
+  local hints = require("xynovim.install_hints")
+  vim.health.start("xynovim: optional tools of plugins")
+  for _, t in ipairs(hints.OPTIONAL) do
+    if vim.fn.executable(t[1]) ~= 1 then
+      local command = hints.command(t[3])
+      vim.health.info(("%s not installed (%s)%s"):format(t[1], t[2], command and (": " .. command) or ""))
+    end
+  end
+  local orphans = hints.orphans()
+  if #orphans > 0 then
+    vim.health.info(
+      ("%d plugin directories the config no longer uses (%s): run :Lazy clean"):format(#orphans, table.concat(orphans, ", "))
+    )
+  end
+  if vim.env.TMUX then
+    vim.health.start("xynovim: tmux")
+    local missing = hints.tmux_missing(function(option)
+      -- trust: read-only asks the running tmux server for one option
+      local o = vim.system({ "tmux", "show-options", "-gqv", option }, { text = true }):wait(5000)
+      if o.code ~= 0 or vim.trim(o.stdout) == "" then
+        o = vim.system({ "tmux", "show-options", "-sqv", option }, { text = true }):wait(5000) -- trust: read-only
+      end
+      return o.code == 0 and o.stdout or nil
+    end)
+    for _, m in ipairs(missing) do
+      vim.health.info(("add to tmux.conf (%s): %s"):format(m[2], m[1]))
+    end
+    if #missing == 0 then
+      vim.health.ok("the tmux settings the terminal features need are on")
     end
   end
 

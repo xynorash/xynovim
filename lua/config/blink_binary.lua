@@ -79,7 +79,9 @@ function M.plan(env)
       implementation = "lua",
       state = "backoff",
       why = (env.version == "v0.0.0" and "an earlier download was interrupted (version file v0.0.0) and " or "")
-        .. "a download was tried less than 6 hours ago and left no library: Lua matcher, no retry yet",
+        .. "a download was tried less than 6 hours ago and left no library: Lua matcher, no retry yet. "
+        .. "Retry at the next start: rm "
+        .. vim.fn.shellescape(env.stamp or "blink.cmp/target/xynovim-blink-download.json"),
     }
   end
   return {
@@ -159,6 +161,7 @@ function M.env()
   end
   local stamp = read_json(stamp_file())
   env.last_attempt = stamp and tonumber(stamp.at) or nil
+  env.stamp = stamp_file()
   env.lock = read_lock(env.now)
   return env
 end
