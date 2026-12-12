@@ -23,8 +23,9 @@
 --     mode = "both",          -- both | hybrid | relative | absolute | interval | off
 --     smart_insert = true,    -- hybrid/relative: absolute while in insert mode
 --     smart_unfocused = true, -- hybrid/relative: absolute in other windows and when the terminal loses focus
---     interval = 10,          -- "interval": every n-th line and the current one
---     min_width = 60,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
+--     smart_cmdline = false,  -- hybrid/relative: absolute while a ":" command is typed (for :10,20d ranges)
+--     interval = 10,          -- "interval": every n-th line, the current one and the last one
+--     min_width = 50,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
 --     min_digits = 6,         -- width of the absolute column (files with more lines get a wider one)
 --     marker = nil,           -- what marks the current line in the relative column of "both" (default ▸, > in ascii mode)
 --     exclude_filetypes = {}, -- more filetypes to leave alone
@@ -55,8 +56,9 @@ local DEFAULTS = {
   mode = "both",
   smart_insert = true,
   smart_unfocused = true,
+  smart_cmdline = false,
   interval = 10,
-  min_width = 60,
+  min_width = 50,
   min_digits = 6,
   marker = false,
   exclude_filetypes = {},
@@ -76,6 +78,9 @@ local CHECK = {
     return type(v) == "boolean"
   end,
   smart_unfocused = function(v)
+    return type(v) == "boolean"
+  end,
+  smart_cmdline = function(v)
     return type(v) == "boolean"
   end,
   interval = function(v)
@@ -137,6 +142,7 @@ local excluded = {}
 local marker = "▸"
 local state = { mode = "both", last = "both", saved = false }
 local focused = true
+local typing_command = false
 M._state = state
 
 local function refresh_config()
@@ -253,7 +259,7 @@ local function want_rnu(win, leaving)
     if cfg.smart_unfocused and (not current or not focused) then
       return false
     end
-    if cfg.smart_insert and current and inserting() then
+    if current and ((cfg.smart_insert and inserting()) or (cfg.smart_cmdline and typing_command)) then
       return false
     end
   end
@@ -330,7 +336,7 @@ end
 ---@param style string  "both"|"hybrid"|"relative"|"absolute"|"interval"
 ---@param relnum integer  distance from the cursor line, 0 on it
 ---@param above boolean  the line is above the cursor
-function M.segment(style, lnum, relnum, above, abs_width, rel_width)
+function M.segment(style, lnum, relnum, above, abs_width, rel_width, last)
   if relnum == 0 then
     if style == "both" then
       return hl("XynoLineNrCurrent", pad(lnum, abs_width) .. " " .. string.rep(" ", rel_width - 1) .. marker)
@@ -345,7 +351,9 @@ function M.segment(style, lnum, relnum, above, abs_width, rel_width)
   elseif style == "hybrid" or style == "relative" then
     return hl(side, pad(relnum, abs_width))
   elseif style == "interval" then
-    return hl("XynoLineNrAbs", lnum % cfg.interval == 0 and pad(lnum, abs_width) or string.rep(" ", abs_width))
+    -- every n-th line and the last one (as VS Code's "interval" does)
+    local shown = lnum % cfg.interval == 0 or lnum == last
+    return hl("XynoLineNrAbs", shown and pad(lnum, abs_width) or string.rep(" ", abs_width))
   end
   return hl("XynoLineNrAbs", pad(lnum, abs_width))
 end
@@ -381,7 +389,8 @@ function M.statuscolumn()
     local lnum, relnum = vim.v.lnum, vim.v.relnum
     local abs_width, rel_width = M.widths(win)
     local above = relnum ~= 0 and lnum < api.nvim_win_get_cursor(win)[1]
-    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width)
+    local last = style == "interval" and api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width, last)
     segment = "%=" .. segment .. "%* "
   end
   -- snacks renders the number as "%=<digits> "
@@ -469,9 +478,15 @@ function M.describe()
   else
     lines[#lines + 1] = "this window: special window, left as it is"
   end
-  lines[#lines + 1] = ("smart switching (hybrid/relative): insert %s, unfocused %s; interval %d; both -> hybrid below %d columns"):format(
-    cfg.smart_insert and "on" or "off",
-    cfg.smart_unfocused and "on" or "off",
+  local function onoff(v)
+    return v and "on" or "off"
+  end
+  lines[#lines + 1] = ("smart switching (hybrid/relative): insert %s, unfocused %s, command line %s"):format(
+    onoff(cfg.smart_insert),
+    onoff(cfg.smart_unfocused),
+    onoff(cfg.smart_cmdline)
+  )
+  lines[#lines + 1] = ('interval: every %d lines; "both" shows "hybrid" below %d columns'):format(
     cfg.interval,
     cfg.min_width
   )
@@ -531,6 +546,16 @@ local function autocommands()
     pattern = { "*:[iR]*", "[iR]*:*" },
     callback = function()
       M.apply(api.nvim_get_current_win())
+    end,
+  })
+  au({ "CmdlineEnter", "CmdlineLeave" }, {
+    pattern = ":",
+    callback = function(ev)
+      typing_command = ev.event == "CmdlineEnter"
+      if cfg.smart_cmdline then
+        M.apply(api.nvim_get_current_win())
+        vim.cmd("redraw") -- nothing redraws the window while the command line is open
+      end
     end,
   })
   au("FocusLost", {

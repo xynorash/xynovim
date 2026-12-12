@@ -224,6 +224,14 @@ describe("modes on the screen grid", function()
     end, 3000, "the old cursor line loses its number")
   end)
 
+  it("interval also numbers the last line (as VS Code does)", function()
+    local c = start({ cmd = { "let g:xynovim_line_numbers = 'interval'" } })
+    c:file(13, 1)
+    local g = c:gutter(13)
+    H.eq(one(13), g[13])
+    H.eq(one(""), g[12])
+  end)
+
   it("wrapped and virtual lines get no number", function()
     local c = start()
     c:file({ "fn a() {}", "// " .. string.rep("w", 150), "fn b() {}", "fn c() {}" }, 1)
@@ -397,6 +405,35 @@ end)
 
 -- ------------------------------------------------------------------ narrow windows
 
+describe("startup", function()
+  it("a file given on the command line starts with the numbers, and one opened from the dashboard too", function()
+    local dir = H.tmpdir()
+    local lines = {}
+    for i = 1, 40 do
+      lines[i] = "fn f" .. i .. "() {}"
+    end
+    vim.fn.writefile(lines, dir .. "/arg.conf")
+    os.remove(state_file)
+    local chan = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", dir .. "/arg.conf" }, { rpc = true })
+    local c = setmetatable({ chan = chan }, Child)
+    children[#children + 1] = c
+    c:lua([[vim.wait(200); pcall(vim.cmd, "SatelliteDisable")]])
+    H.eq(rows("both", 5, 1), c:gutter(5))
+
+    local d = start()
+    d:lua("Snacks.dashboard({ buf = 0, win = 0 })") -- what Snacks does on a start without a file
+    H.eq("snacks_dashboard", d:lua("return vim.bo.filetype"))
+    H.eq(false, d:rnu())
+    d:cmd("edit " .. dir .. "/arg.conf")
+    H.wait_for(function()
+      return d:rnu()
+    end, 3000, "numbers after the dashboard")
+    H.eq(14, d:textoff())
+  end)
+end)
+
+-- ------------------------------------------------------------------ narrow windows
+
 describe("narrow windows", function()
   it("'both' shows hybrid below min_width and comes back", function()
     local c = start()
@@ -470,6 +507,25 @@ describe("smart switching", function()
     H.eq(rows("absolute", 8, 6), c:gutter(8, first), "terminal lost focus")
     c:cmd("doautocmd FocusGained")
     H.eq(rows("hybrid", 8, 6), c:gutter(8, first))
+  end)
+
+  it("smart_cmdline (off by default): absolute while a ':' command is typed", function()
+    local c = start({ cmd = { "let g:xynovim_line_numbers = { 'mode': 'hybrid', 'smart_cmdline': v:true }" } })
+    c:file(200, 6)
+    c:input(":")
+    c:wait_mode("c")
+    H.wait_for(function()
+      return c:rnu() == false
+    end, 3000, "absolute in the command line")
+    c:input("<Esc>")
+    c:wait_mode("n")
+    H.eq(rows("hybrid", 8, 6), c:gutter(8))
+    local d = start({ cmd = { "let g:xynovim_line_numbers = 'hybrid'" } })
+    d:file(200, 6)
+    d:input(":")
+    d:wait_mode("c")
+    H.eq(true, d:rnu(), "off by default")
+    d:input("<Esc>")
   end)
 
   it("both switches are configurable", function()
