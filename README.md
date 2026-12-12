@@ -39,7 +39,7 @@ The website, <https://xynorash.github.io/xynovim/>, is published from the dedica
 - **A safety net**: every save is snapshotted as a git ref (a "Local History"), and the AI agent runs inside a sandbox.
 - **Treesitter everywhere**: sticky scope, text objects, SQL injected into `sqlx` strings, a live syntax-tree view.
 - **Rainbow brackets** after the JetBrains plugin (nesting colours, per-kind switches, scope highlight, unmatched marking, contrast-checked palettes), natively on the syntax tree ([below](#rainbow-brackets)).
-- **Tested**: 1370 passing checks across 64 spec files, one per feature area, runnable with one command after a clone ([below](#tests-run-them-yourself)).
+- **Tested**: 1370 passing checks across 65 spec files, one per feature area, runnable with one command after a clone ([below](#tests-run-them-yourself)).
 
 ## Guides
 
@@ -275,6 +275,21 @@ clipboard-read = ask      # or allow; Neovim's fallback never reads through the 
 If yanks inside tmux do not arrive, tmux must accept applications' OSC 52: `set -g set-clipboard on` in `~/.tmux.conf` (the default,
 `external`, ignores them; the `clipboard-e2e` spec runs a real tmux with `on`). Retrieved 2026-11-12 from the Ghostty option reference.
 
+## Line numbers
+
+Code windows show **both** numbers side by side: the position in the file (dim) and the distance from the cursor (brighter, what `7j` or `d3k` need); the cursor line is bold with a `▸`. `:XynoLineNumbers` (tab-completes) picks `both` (default), `hybrid`, `relative`, `absolute`, `interval` (every 10th line, the current and the last one) or `off`; `<leader>uL` cycles, `<leader>ul` switches them off and back. The choice survives restarts (`:XynoLineNumbers reset` forgets it).
+
+- `hybrid` and `relative` turn into plain absolute numbers in insert mode and in unfocused windows (`vim.g.xynovim_line_numbers`, also an optional switch for the `:` command line).
+- Only code windows change: the tree, terminals, dashboard, pickers, test and debug panels, quickfix, help and floats keep their gutter. Signs, breakpoints, git, coverage and folds sit where they did; wrapped and virtual lines get no number; the stopped line's numbers are brightened.
+- The text does not move when the cursor does, when the automatic switching kicks in, or between files of up to 999 999 lines: the number column is six digits wide (`min_digits`). Changing the mode by hand can move it (`both` is 3 columns wider than the others at normal heights).
+- In a window narrower than 50 columns `both` shows `hybrid`.
+
+| `both` (default) | `hybrid` | light |
+| --- | --- | --- |
+| ![absolute and relative numbers side by side](docs/comparison/screenshots/line-numbers/both-dark.png) | ![hybrid numbers](docs/comparison/screenshots/line-numbers/hybrid-dark.png) | ![both, light variant](docs/comparison/screenshots/line-numbers/both-light.png) |
+
+Options and how other editors compare: [docs/comparison/line-numbers.md](docs/comparison/line-numbers.md).
+
 ## Keys you will use
 
 `<leader>` is Space; which-key shows the menu of every prefix.
@@ -292,6 +307,7 @@ If yanks inside tmux do not arrive, tmux must accept applications' OSC 52: `set 
 | `<leader>9…` | the 99 agent: `9v` vibe, `9s` search, `9o` last interaction, `9x` stop |
 | `<leader>H`, `<C-e>`, `<M-1..4>` | harpoon: add file, menu, jump |
 | `<leader>uO`, `uB`, `uu` | toggle editor transparency, colour-blind diagnostics, undotree |
+| `<leader>uL`, `<leader>ul` | line numbers: cycle `both` / `hybrid` / `relative` / `absolute` / `interval`; off and back |
 | `<leader>uk`, `uj`, `uJ` | rainbow brackets: toggle, highlight the scope at the cursor, dim everything outside it (ESC clears; `Ctrl` / `Alt` + right-click does the same under the pointer) |
 | dashboard `b`, `i`, `w`, `e` | new Rust binary, library, workspace, egui project |
 
@@ -455,7 +471,7 @@ Video: [14-egui-new.mp4](docs/media/14-egui-new.mp4)
 
 ## Tests: run them yourself
 
-The config ships with an automated suite: **64 spec files, 1370 checks passing, 43 skipped with a stated reason, 0 failing**, in about twelve minutes. These are the figures of the last whole-suite run of 2026-11-13 (Linux, Arch, `scripts/test.sh`, the pinned plugins from `lazy-lock.json`, a machine that was not idle): 1370 passed, 0 failed, 43 skipped in 727 s. The run before it (660 s) printed 1368 passed, 1 failed, 43 skipped: the failed check was `site_spec` comparing this README's spec-file count (57) with the directory (64), corrected since, and the other two checks are the one it fixed and a new one in `startup-and-options`. The 43 skips each carry a reason in the runner output; the groups are the specs that need the `dev` branches of the xyno plugins (18 of the 43: they run in dev mode, which has 25 skips), the optional tools missing on this machine (`cargo-nextest`, `pwsh`, `shellcheck`, Mason's `tree-sitter` CLI, `lldb-dap`, the `wasm32-unknown-unknown` target), the offline cargo-deny advisory database, and checks that are documentation only or covered by another spec. The full list with who decides each is [docs/KNOWN-WARNINGS.md](docs/KNOWN-WARNINGS.md). With the local clones of the plugins' `dev` branches (`XYNOVIM_DEV_PLUGINS`, [docs/DEV-PLUGINS.md](docs/DEV-PLUGINS.md)) the whole-suite run of the same day (64 files) printed 1386 passed, 1 failed (the same README count), 25 skipped in 666 s: the specs for the newer plugin features run there and skip with a stated reason against the pinned plugins. The suite includes `warnings-guard`, which starts the editor with empty state in both plugin modes and fails on any unexpected `:messages` line, E-code, `vim.deprecate`, WARN notification or `:checkhealth` finding outside a commented allowlist of limits of this machine. Each plugin's own suite (`scripts/plugin-tests.sh`, which also points the optional specs at the parsers and plugins of this install; dev branches, same day): xyno-clipboard 42, xyno-crates 115, xyno-guard 70, xyno-history 158, xyno-imports 67, xyno-macros 285, xyno-new 230, xyno-rust 438, xyno-sandbox 1161 passed, 0 failed (skips: history 6, rust 1). The passing and skipped counts depend on the machine (the Ubuntu CI run 39695896272, an older commit, shows 1749 passed, 76 skipped, 0 failed). Each file runs in its own headless Neovim with the full config and a hard timeout, so a hanging test cannot stall the rest. After cloning and bootstrapping:
+The config ships with an automated suite: **65 spec files, 1370 checks passing, 43 skipped with a stated reason, 0 failing**, in about twelve minutes. These are the figures of the last whole-suite run of 2026-11-13 (Linux, Arch, `scripts/test.sh`, the pinned plugins from `lazy-lock.json`, a machine that was not idle): 1370 passed, 0 failed, 43 skipped in 727 s. The run before it (660 s) printed 1368 passed, 1 failed, 43 skipped: the failed check was `site_spec` comparing this README's spec-file count (57) with the directory (64), corrected since, and the other two checks are the one it fixed and a new one in `startup-and-options`. The 43 skips each carry a reason in the runner output; the groups are the specs that need the `dev` branches of the xyno plugins (18 of the 43: they run in dev mode, which has 25 skips), the optional tools missing on this machine (`cargo-nextest`, `pwsh`, `shellcheck`, Mason's `tree-sitter` CLI, `lldb-dap`, the `wasm32-unknown-unknown` target), the offline cargo-deny advisory database, and checks that are documentation only or covered by another spec. The full list with who decides each is [docs/KNOWN-WARNINGS.md](docs/KNOWN-WARNINGS.md). With the local clones of the plugins' `dev` branches (`XYNOVIM_DEV_PLUGINS`, [docs/DEV-PLUGINS.md](docs/DEV-PLUGINS.md)) the whole-suite run of the same day (64 files) printed 1386 passed, 1 failed (the same README count), 25 skipped in 666 s: the specs for the newer plugin features run there and skip with a stated reason against the pinned plugins. The suite includes `warnings-guard`, which starts the editor with empty state in both plugin modes and fails on any unexpected `:messages` line, E-code, `vim.deprecate`, WARN notification or `:checkhealth` finding outside a commented allowlist of limits of this machine. Each plugin's own suite (`scripts/plugin-tests.sh`, which also points the optional specs at the parsers and plugins of this install; dev branches, same day): xyno-clipboard 42, xyno-crates 115, xyno-guard 70, xyno-history 158, xyno-imports 67, xyno-macros 285, xyno-new 230, xyno-rust 438, xyno-sandbox 1161 passed, 0 failed (skips: history 6, rust 1). The passing and skipped counts depend on the machine (the Ubuntu CI run 39695896272, an older commit, shows 1749 passed, 76 skipped, 0 failed). Each file runs in its own headless Neovim with the full config and a hard timeout, so a hanging test cannot stall the rest. After cloning and bootstrapping:
 
 ```sh
 scripts/test.sh                  # everything (or: make test)

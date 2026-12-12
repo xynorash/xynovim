@@ -1370,6 +1370,8 @@ function M.setup()
     XynoLineNrBelow = { link = "XynoLineNrRel" },
     -- no bg: it takes the caret band from CursorLineNr, and the DAP stopped line keeps its own band
     XynoLineNrCurrent = { fg = bright, bold = true },
+    -- the debugger's line: the dim grey is 1.7:1 on its blue band
+    XynoLineNrStopped = { fg = bright },
     XynoPopupTitle = { fg = bright, bg = float_bg, bold = true },
     XynoPopupFooter = { fg = sub, bg = float_bg },
     -- file tree name with an error in it (config/ui_chrome.lua): >= 4.5:1 on the editor background and on the selected row

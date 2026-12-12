@@ -50,6 +50,7 @@ M.GROUPS = {
   XynoLineNrAbove = "XynoLineNrRel",
   XynoLineNrBelow = "XynoLineNrRel",
   XynoLineNrCurrent = "CursorLineNr", -- the cursor line
+  XynoLineNrStopped = "XynoLineNrCurrent", -- the line the debugger stopped on (dim grey is unreadable on its band)
 }
 
 local DEFAULTS = {
@@ -332,30 +333,50 @@ local function hl(group, text)
   return "%#" .. group .. "#" .. text
 end
 
+local stopped_icon
+
+--- Is this the debugger's stopped line? Its sign (nvim-dap's DapStopped) is in the column snacks rendered.
+local function stopped(base)
+  if not stopped_icon then
+    if not package.loaded["dap"] then
+      return false
+    end
+    local def = vim.fn.sign_getdefined("DapStopped")[1]
+    local text = def and def.text and vim.trim(def.text)
+    if not text or text == "" then
+      return false
+    end
+    stopped_icon = text
+  end
+  return base:find(stopped_icon, 1, true) ~= nil
+end
+
 --- The number segment of one buffer line (no trailing space): statusline syntax.
 ---@param style string  "both"|"hybrid"|"relative"|"absolute"|"interval"
 ---@param relnum integer  distance from the cursor line, 0 on it
 ---@param above boolean  the line is above the cursor
-function M.segment(style, lnum, relnum, above, abs_width, rel_width, last)
+---@param opts { last?: integer, stopped?: boolean }  the buffer's last line ("interval"); the debugger's line
+function M.segment(style, lnum, relnum, above, abs_width, rel_width, opts)
   if relnum == 0 then
     if style == "both" then
       return hl("XynoLineNrCurrent", pad(lnum, abs_width) .. " " .. string.rep(" ", rel_width - 1) .. marker)
     end
     return hl("XynoLineNrCurrent", pad(style == "relative" and 0 or lnum, abs_width))
   end
-  local side = above and "XynoLineNrAbove" or "XynoLineNrBelow"
+  local abs = opts.stopped and "XynoLineNrStopped" or "XynoLineNrAbs"
+  local side = opts.stopped and "XynoLineNrStopped" or above and "XynoLineNrAbove" or "XynoLineNrBelow"
   if style == "both" then
     -- (a distance wider than the column only happens for treesitter-context's lines far above)
     local rel = #tostring(relnum) <= rel_width and pad(relnum, rel_width) or string.rep(" ", rel_width)
-    return hl("XynoLineNrAbs", pad(lnum, abs_width)) .. " " .. hl(side, rel)
+    return hl(abs, pad(lnum, abs_width)) .. " " .. hl(side, rel)
   elseif style == "hybrid" or style == "relative" then
     return hl(side, pad(relnum, abs_width))
   elseif style == "interval" then
     -- every n-th line and the last one (as VS Code's "interval" does)
-    local shown = lnum % cfg.interval == 0 or lnum == last
-    return hl("XynoLineNrAbs", shown and pad(lnum, abs_width) or string.rep(" ", abs_width))
+    local shown = lnum % cfg.interval == 0 or lnum == opts.last or opts.stopped
+    return hl(abs, shown and pad(lnum, abs_width) or string.rep(" ", abs_width))
   end
-  return hl("XynoLineNrAbs", pad(lnum, abs_width))
+  return hl(abs, pad(lnum, abs_width))
 end
 
 --- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows.
@@ -389,8 +410,10 @@ function M.statuscolumn()
     local lnum, relnum = vim.v.lnum, vim.v.relnum
     local abs_width, rel_width = M.widths(win)
     local above = relnum ~= 0 and lnum < api.nvim_win_get_cursor(win)[1]
-    local last = style == "interval" and api.nvim_buf_line_count(api.nvim_win_get_buf(win))
-    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width, last)
+    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width, {
+      last = style == "interval" and api.nvim_buf_line_count(api.nvim_win_get_buf(win)) or nil,
+      stopped = stopped(base),
+    })
     segment = "%=" .. segment .. "%* "
   end
   -- snacks renders the number as "%=<digits> "

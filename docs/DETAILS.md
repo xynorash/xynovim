@@ -47,7 +47,24 @@ Hard-won configuration notes:
 
 - **auto-save** (`lua/plugins/auto-save.lua`): okuuva/auto-save.nvim, ~1s debounce including while typing (`TextChangedI`; the `User AutoSaveWritePost` hook runs `:undojoin` in insert mode, because the mid-insert `noautocmd write` closed the undo block and one `u` undid only the last stretch typed after a pause). Autosaves skip format-on-save via `noautocmd`; a `User AutoSaveWritePost` hook re-sends `textDocument/didSave` so LSP save-triggered behavior survives. Format-on-save is off globally, so neither auto-save nor `:w` formats (`<leader>cf` does). Guards (the plugin xyno-guard.nvim, `lua/plugins/xyno-guard.lua`): it never writes into dependency/std sources (`~/.cargo/registry`, `~/.cargo/git`, `~/.rustup` buffers are `nomodifiable`; `:set modifiable` to edit one on purpose) and never over a file that changed on disk (the disk mtime recorded at read/write time is compared before the save and again right before the write; on a mismatch the save is skipped and one warning says `:w!` keeps the buffer, `:e!` takes the disk version; nvim's blocking W12 "Do you really want to write to it (y/n)?" used to swallow keystrokes). `FileChangedShell` never prompts (unmodified buffers reload, modified ones keep their edits), and LazyVim's `FocusGained` `:checktime` still runs. A workspace edit that touches other files (multi-file rename, file rename, code actions) is followed by a write of every modified buffer that passes the same check, so those files no longer stay unsaved. While a neotest watcher exists (`<leader>tw`), each autosave re-emits `BufWritePost` so the watcher reruns the tests (otherwise it is not emitted).
 - **harpoon** (`<leader>H` adds a file, `<C-e>` menu, `<M-1..4>` jump; `<leader>a` is only the `claudecode` AI prefix), and desktop integration: transparency (re-applied on every `ColorScheme` change, toggle `<leader>uO`), remote clipboard (OSC52, activates only under tmux/SSH/herdr).
-- Format-on-save off globally (`vim.g.autoformat = false`), relative numbers off.
+- Format-on-save off globally (`vim.g.autoformat = false`).
+- **Line numbers** (`lua/config/line_numbers.lua`): absolute and relative side by side in code windows by default; the global `relativenumber` stays off, the module sets it per code window and wraps LazyVim's `statuscolumn`, replacing only the number segment. `:XynoLineNumbers both|hybrid|relative|absolute|interval|off|cycle|toggle|status|reset`, `<leader>uL` / `<leader>ul`. Saved in `stdpath("state")/xynovim/line_numbers.json` (a saved choice wins over the config until `reset`). Options, set before startup:
+
+  ```lua
+  vim.g.xynovim_line_numbers = {       -- or just the mode: "hybrid"
+    mode = "both",
+    smart_insert = true,                -- hybrid / relative: absolute in insert mode
+    smart_unfocused = true,             -- ... and in other windows / when the terminal loses focus
+    smart_cmdline = false,              -- ... and while a ":" command is typed
+    interval = 10,
+    min_width = 50,                     -- narrower windows show "hybrid" instead of "both" (0 = never)
+    min_digits = 6,                     -- number column width; smaller is narrower, longer files widen it
+    marker = "▸",                       -- the cursor line's sign in the relative column (">" in ASCII mode)
+    exclude_filetypes = {},
+  }
+  ```
+
+  Highlight groups: `XynoLineNrAbs`, `XynoLineNrRel` (`XynoLineNrAbove` / `XynoLineNrBelow` link to it), `XynoLineNrCurrent`, `XynoLineNrStopped`. Big files (Snacks' `bigfile`) use Neovim's native column, where `both` looks like `hybrid`. A `:set norelativenumber` by hand lasts only until the next window or mode event (use the command); `:set nonumber` stays.
 - **Editing and UI** (batch 4): `lua/plugins/editing-ui.lua`, `lua/config/ux.lua`, `after/ftplugin/rust.lua`.
   - `'` is typed plainly in Rust buffers (mini.pairs paired it after `&` and `<`, so `&'a str)` became `&'a str')`); a char literal's closing quote is one more key.
   - Spell checking in Rust comments and doc comments (`spell` plus `spelloptions+=camel`; only the treesitter `@spell` captures are checked, so identifiers and strings are skipped).

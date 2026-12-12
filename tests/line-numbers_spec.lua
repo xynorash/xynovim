@@ -331,6 +331,29 @@ describe("what shares the gutter keeps working", function()
     H.eq(14, c:textoff())
   end)
 
+  it("the numbers of the debugger's stopped line are readable on its band", function()
+    local c = start()
+    c:file(20, 1)
+    c:lua([[
+      require("lazy").load({ plugins = { "nvim-dap" } })
+      vim.fn.sign_place(0, "dap_pos", "DapStopped", vim.api.nvim_get_current_buf(), { lnum = 7, priority = 22 })
+    ]])
+    local r = c:lua([[
+      vim.wait(200)
+      local function eval(lnum)
+        local e = vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = lnum, highlights = true })
+        return vim.tbl_map(function(h) return h.group end, e.highlights)
+      end
+      local hl = function(n) return vim.api.nvim_get_hl(0, { name = n, link = false }) end
+      return { stopped = eval(7), plain = eval(8), fg = hl("XynoLineNrStopped").fg, band = hl("DapStoppedLine").bg }
+    ]])
+    H.has(r.stopped, "XynoLineNrStopped")
+    H.not_ok(vim.tbl_contains(r.stopped, "XynoLineNrAbs"))
+    H.has(r.plain, "XynoLineNrAbs")
+    local ratio = require("island").ratio(("#%06x"):format(r.fg), ("#%06x"):format(r.band))
+    H.ok(ratio >= 4.5, ("on the stopped band: %.2f:1"):format(ratio))
+  end)
+
   it("coverage signs", function()
     local c = start()
     local dir = H.tmpdir()
