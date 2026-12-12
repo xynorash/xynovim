@@ -1,3 +1,4 @@
+-- xyno-timeout: 600
 -- Regression specs for the entries of docs/KNOWN_ISSUES.md that config fixed:
 --   * a multi-file LSP edit is undone as a whole (config/rename_undo.lua)
 --   * the naming lints of the two diagnostic tiers show once (config/ux.lua)
@@ -698,5 +699,46 @@ describe("Problems panel: a multi-line clippy message is one line", function()
     H.match(cfg.format, "{xyno_message}", true)
     local f = require("trouble.config").get().formatters.xyno_message
     H.eq("warning: x", f({ item = { message = "warning: x\n  --> src/lib.rs:1:1\n   |\n" } }).text)
+  end)
+end)
+
+--- A second nvim with the full config and trust switched off (this spec's own temp crates), run in `cwd`
+--- with `lua`; returns its output.
+local function sub_nvim(cwd, code, timeout)
+  local script = H.tmpdir() .. "/probe.lua"
+  write(script, code)
+  local r = vim
+    .system(
+      { vim.v.progpath, "--headless", "--cmd", "lua vim.g.xynovim_workspace_trust = false", "-c", "luafile " .. script, "-c", "qa!" },
+      { cwd = cwd, text = true }
+    )
+    :wait(timeout or 100000)
+  return (r.stdout or "") .. (r.stderr or "")
+end
+
+describe("a .rs file outside any crate, opened after a crate file (was: no diagnostics)", function()
+  it("gets its own standalone server with diagnostics; so does a path with spaces for clippy", function()
+    H.need_rust()
+    local root = H.tmpdir() .. "/with space/pro j"
+    vim.fn.mkdir(vim.fs.dirname(root), "p")
+    vim.fn.system({ vim.fn.has("win32") == 1 and "xcopy" or "cp", "-r", H.fixtures .. "/basic", root })
+    local solo = H.tmpdir() .. "/solo.rs"
+    write(solo, 'fn lonely() -> i32 { "no" }\n')
+    local out = sub_nvim(root, ([[
+      vim.cmd("edit src/lib.rs") vim.cmd("doautocmd User VeryLazy")
+      vim.wait(60000, function()
+        for _, d in ipairs(vim.diagnostic.get(0)) do
+          if d.source == "bacon-ls" then return true end
+        end
+      end, 200)
+      for _, d in ipairs(vim.diagnostic.get(0)) do io.write("\nCRATE=" .. tostring(d.source) .. "\n") end
+      vim.cmd("edit " .. vim.fn.fnameescape(%q))
+      vim.wait(40000, function() return #vim.diagnostic.get(0) > 0 end, 200)
+      io.write("\nSOLO=" .. #vim.diagnostic.get(0) .. "\n")
+      io.write("CLIENTS=" .. #vim.lsp.get_clients({ name = "rust-analyzer" }) .. "\n")
+    ]]):format(solo), 150000)
+    H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
+    H.match(out, "SOLO=%d*[1-9]", false, out)
+    H.match(out, "CLIENTS=2", true)
   end)
 end)

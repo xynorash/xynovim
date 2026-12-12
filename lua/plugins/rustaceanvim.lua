@@ -217,6 +217,11 @@ return {
     "mrcjkb/rustaceanvim",
     opts = function(_, opts)
       -- runs when rustaceanvim loads, before its ftplugin creates the client (see the comment on top)
+      require("config.ra_standalone").install()
+      opts.server = opts.server or {}
+      opts.server.reuse_client = function(client, config)
+        return require("config.ra_standalone").reuse_client(client, config)
+      end
       local dir = vim.fn.stdpath("data") .. "/lazy/nvim-dap"
       if not package.loaded["dap"] and vim.uv.fs_stat(dir) then
         vim.opt.rtp:append(dir)
