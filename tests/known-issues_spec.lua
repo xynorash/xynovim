@@ -624,3 +624,79 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
     H.not_ok(ux.in_literal({ bufnr = buf, cursor = { 4, 8 } }), "code")
   end)
 end)
+
+--- A real nvim with a real screen (tmux). Returns start(cwd, args), keys(...), and screen(pred) which waits
+--- until pred(text) holds and returns the text.
+local function terminal(name)
+  H.need_tmux()
+  local t = {}
+  function t.start(cwd, args)
+    local cmd = { "new-session", "-d", "-s", "k", "-x", "110", "-y", "34", "-c", cwd, vim.v.progpath }
+    vim.list_extend(cmd, args)
+    H.tmux(cmd, name)
+  end
+  function t.keys(...)
+    H.tmux({ "send-keys", "-t", "k", ... }, name)
+  end
+  function t.screen(pred, msg)
+    local last = ""
+    local ok = vim.wait(20000, function()
+      local r = H.tmux({ "capture-pane", "-p", "-t", "k" }, name)
+      last = r.stdout or ""
+      return pred(last)
+    end, 200)
+    H.ok(ok, (msg or "screen") .. ":\n" .. last)
+    return last
+  end
+  function t.stop()
+    H.tmux({ "kill-server" }, name)
+  end
+  return t
+end
+
+describe("floats and notifications on a real screen", function()
+  it("the coverage summary has one frame; a toggle notification has no markdown asterisks", function()
+    H.need_posix("tmux")
+    local dir = H.tmpdir()
+    vim.fn.mkdir(dir .. "/src", "p")
+    vim.fn.mkdir(dir .. "/target", "p")
+    write(dir .. "/Cargo.toml", '[package]\nname = "cov"\nversion = "0.1.0"\n[workspace]\n')
+    write(dir .. "/src/lib.rs", "pub fn hello() {}\n")
+    write(dir .. "/target/lcov.info", "SF:" .. dir .. "/src/lib.rs\nDA:1,1\nLF:1\nLH:1\nend_of_record\n")
+    local t = terminal("float")
+    t.start(dir, { "--cmd", "lua vim.g.xynovim_workspace_trust=false", "src/lib.rs" })
+    t.screen(function(s)
+      return s:find("NORMAL") and s:find("hello")
+    end, "start")
+    vim.wait(1500)
+    t.keys("Space", "u", "s")
+    local shot = t.screen(function(s)
+      return s:find("Enabled Spelling", 1, true) or s:find("Disabled Spelling", 1, true)
+    end, "toggle notification")
+    H.no_match(shot, "**Spelling**", true)
+    t.keys(":lua require('lazy').load({plugins={'nvim-coverage'}})", "Enter")
+    vim.wait(500)
+    t.keys(":CoverageLoad", "Enter")
+    vim.wait(500)
+    t.keys(":CoverageSummary", "Enter")
+    shot = t.screen(function(s)
+      return s:find("press ? for help", 1, true)
+    end, "coverage summary")
+    local corners = select(2, shot:gsub("╭", ""))
+    local help = shot:match("[^\n]*press %? for help[^\n]*")
+    t.stop()
+    H.eq(1, select(2, help:gsub("│", "")) - 1, "one frame left and right of the text: " .. help)
+    H.ok(corners >= 1)
+  end)
+end)
+
+describe("Problems panel: a multi-line clippy message is one line", function()
+  it("formats only the first line", function()
+    H.very_lazy()
+    require("lazy").load({ plugins = { "trouble.nvim" } })
+    local cfg = require("trouble.config").get("diagnostics")
+    H.match(cfg.format, "{xyno_message}", true)
+    local f = require("trouble.config").get().formatters.xyno_message
+    H.eq("warning: x", f({ item = { message = "warning: x\n  --> src/lib.rs:1:1\n   |\n" } }).text)
+  end)
+end)
