@@ -229,13 +229,14 @@ local function build_errors(lines)
           end
         end
       end
-      -- "error: could not compile .. due to N previous errors" only when nothing better was found
-      if not (l:match("^error: could not compile") and #errors > 0) then
-        errors[#errors + 1] = e
-      end
+      errors[#errors + 1] = e
     end
   end
-  return errors
+  -- errors that point at source make cargo's "could not compile" / "process didn't exit" echoes noise
+  local located = vim.tbl_filter(function(e)
+    return e.file ~= nil
+  end, errors)
+  return #located > 0 and located or errors
 end
 
 --- Parse cargo test (libtest) or cargo nextest output.
@@ -809,9 +810,12 @@ function M.render(run)
     for _, e in ipairs(errors) do
       local at = e.file and ("  " .. e.file .. ":" .. e.line) or ""
       local entry = { file = e.file, line = e.line, col = e.col }
-      local row = add("  " .. e.message .. at, "DiagnosticError", entry)
+      local msg = #e.message > 300 and (e.message:sub(1, 300) .. " ...") or e.message
+      local row = add("  " .. msg .. at, "DiagnosticError", entry)
       for k = 2, #(e.text or {}) do
-        add("    " .. e.text[k], "Comment", entry)
+        -- a linker command line is kilobytes long: the raw log (o) has all of it
+        local x = e.text[k]
+        add("    " .. (#x > 300 and (x:sub(1, 300) .. " ...") or x), "Comment", entry)
       end
       if #lines > row then
         folds[#folds + 1] = { row + 1, #lines, open = true }
@@ -1407,6 +1411,39 @@ function M.merge_rerun(prev, parsed, ids, positions)
   end
   table.sort(failed_ids)
   return merged, ids, positions, failed_ids
+end
+
+--- The tests a coverage run ran are test results like any other ("Run with Coverage" in an IDE shows both): the
+--- panel gets them from the run's output. It opens by itself for a failure or a build error, else it is only
+--- kept (<leader>tp) or refreshed where open.
+---@param text string what `cargo llvm-cov [nextest]` printed
+function M.coverage_results(text, root, coverage)
+  M.state.coverage = coverage or M.state.coverage
+  local parsed = M.parse(text)
+  local open = M.state.win and vim.api.nvim_win_is_valid(M.state.win)
+  if #parsed.tests == 0 and #parsed.errors == 0 then
+    if M.state.run then
+      M.state.run.coverage = coverage or M.state.run.coverage
+      if open then
+        M.show(M.state.run, {})
+      end
+    end
+    return
+  end
+  -- libtest reports no Summary line's worth of names for the header: count what was read
+  if parsed.format ~= "nextest" then
+    parsed.summary = vim.tbl_extend("force", M.count(parsed.tests), { time = parsed.summary.time })
+  end
+  local log = vim.fn.tempname()
+  vim.fn.writefile(vim.split(text, "\n", { plain = true }), log)
+  M.state.log = log
+  M.state.failed_ids = {}
+  local run = { parsed = parsed, title = "Tests (coverage run)", coverage = M.state.coverage, ids = {}, root = root }
+  if (parsed.summary.failed or 0) > 0 or #parsed.errors > 0 or open then
+    M.show(run, {})
+  else
+    M.state.run = run
+  end
 end
 
 --- `cargo test --doc` in the workspace, shown in the panel.
