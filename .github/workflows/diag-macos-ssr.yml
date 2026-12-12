@@ -1,0 +1,76 @@
+name: diag-macos-ssr
+
+# TEMPORARY (branch fix/macos-ssr only): the rust-context spec in a loop on macOS.
+on:
+  push:
+    branches: [fix/macos-ssr]
+
+permissions:
+  contents: read
+
+env:
+  NVIM_VERSION: v0.12.5
+
+jobs:
+  loop:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Neovim (pinned, checksum verified)
+        env:
+          NVIM_SHA256: 65fb000099e47ca1b762584c484cc833f40e30851a0ec450d4174e16317c1f9b
+        run: |
+          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-macos-arm64.tar.gz"
+          echo "${NVIM_SHA256}  nvim.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$HOME/nvim"
+          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+
+      - name: Use the checkout as the Neovim config
+        run: |
+          mkdir -p "$HOME/.config"
+          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+
+      - name: Add rust-analyzer
+        run: |
+          rustup component add rust-analyzer clippy
+          rust-analyzer --version
+          rustup component list --installed
+
+      - name: Restore plugins from the lockfile
+        run: scripts/bootstrap.sh
+
+      - name: Loop
+        env:
+          XYNO_DIAG_LSP: "1"
+          RA_LOG: "rust_analyzer=info,project_model=info,load_cargo=info,vfs_notify=info"
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          fails=0
+          for i in $(seq 1 15); do
+            export XYNO_DIAG_DIR="$RUNNER_TEMP/diag/$i"
+            mkdir -p "$XYNO_DIAG_DIR"
+            echo "=== iteration $i"
+            if nvim --clean -l scripts/test.lua -v --timeout 500 rust-context > "$XYNO_DIAG_DIR/out.txt" 2>&1; then
+              grep -a -E "^(PASS|total)|\[[0-9.]+s\]" "$XYNO_DIAG_DIR/out.txt" || true
+              [ "$i" -gt 2 ] && rm -f "$XYNO_DIAG_DIR/lsp.log"
+            else
+              cat "$XYNO_DIAG_DIR/out.txt"
+              fails=$((fails + 1))
+            fi
+            [ "$fails" -ge 3 ] && break
+          done
+          echo "failed iterations: $fails"
+          [ "$fails" -eq 0 ]
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diag
+          path: ${{ runner.temp }}/diag
+          if-no-files-found: ignore

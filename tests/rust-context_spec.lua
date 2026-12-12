@@ -7,6 +7,10 @@
 local H = require("xynotest.helpers")
 
 local rc = require("xyno_rust.rust_context")
+-- XYNO_DIAG_LSP=1: every LSP message in the log (temporary, the macOS CI loop)
+if vim.env.XYNO_DIAG_LSP then
+  vim.lsp.log.set_level("debug")
+end
 local state_file = vim.fn.stdpath("state") .. "/rust-context.json"
 
 local function write_text(path, text)
@@ -303,10 +307,61 @@ describe("rust_context with live servers", function()
     return session.ra.settings["rust-analyzer"].cargo
   end
 
+  --- What the servers and the editor hold, for a wait that timed out (printed with the failure).
+  local function server_state()
+    local out = { "server state:" }
+    local function add(label, v)
+      out[#out + 1] = ("  %s: %s"):format(label, (vim.inspect(v, { newline = " ", indent = "" })))
+    end
+    add("root", session.root)
+    add(
+      "diagnostics",
+      vim.tbl_map(function(d)
+        return { d.source, d.message:sub(1, 80) }
+      end, vim.diagnostic.get(session.buf))
+    )
+    for _, c in ipairs(vim.lsp.get_clients()) do
+      add(
+        "client " .. c.name .. " " .. c.id,
+        { root = c.root_dir, folders = c.workspace_folders, attached = c.attached_buffers[session.buf] }
+      )
+    end
+    local ra = session.ra
+    if ra and not ra:is_stopped() then
+      add("ra cargo settings", ra.settings["rust-analyzer"].cargo)
+      local doc = { uri = vim.uri_from_bufnr(session.buf) }
+      local status = ra:request_sync("rust-analyzer/analyzerStatus", { textDocument = doc }, 20000, session.buf)
+      out[#out + 1] = "  analyzerStatus:\n" .. tostring(status and status.result)
+      add(
+        "fresh textDocument/diagnostic",
+        ra:request_sync(
+          "textDocument/diagnostic",
+          { textDocument = doc, identifier = "rust-analyzer" },
+          20000,
+          session.buf
+        )
+      )
+    end
+    return table.concat(out, "\n")
+  end
+
+  --- H.wait_for that fails with the server state: a diagnostic that never arrives says nothing by itself.
+  local function await(pred, ms, msg)
+    local ok, err = pcall(H.wait_for, pred, ms, msg)
+    if not ok then
+      local got, state_text = pcall(server_state)
+      error(tostring(err) .. "\n" .. tostring(state_text) .. (got and "" or " (no server state)"), 0)
+    end
+    return err
+  end
+
   before_each(function()
     vim.fn.delete(state_file)
   end)
   after_each(function()
+    if vim.env.XYNO_DIAG_LSP and vim.env.XYNO_DIAG_DIR then
+      pcall(vim.uv.fs_copyfile, vim.lsp.log.get_filename(), vim.env.XYNO_DIAG_DIR .. "/lsp.log")
+    end
     session = nil
     reset_world()
   end)
@@ -370,16 +425,12 @@ describe("rust_context with live servers", function()
       { "windows" },
       "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
     )
-    H.known_issue(
-      { "macos" },
-      "rust-analyzer's compile_error diagnostic did not arrive within 150 s on macos-latest (runs 43440285823, 43443589115); live rust-analyzer flows are flaky there"
-    )
     local s = live()
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer")
     end, 150000, "rust-analyzer's compile_error diagnostic") -- the first load on a hosted macOS runner took over 60 s
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's compile_error diagnostic")
     end
@@ -387,41 +438,37 @@ describe("rust_context with live servers", function()
 
   it("selecting only ssr removes the error in both tiers, reset brings it back", function()
     H.known_issue(
-      { "macos" },
-      "same cause as the compile_error test above: rust-analyzer's diagnostic did not arrive within 150 s on macos-latest (runs 43974762464 and 43981179510 failed, 43978313704 passed); live rust-analyzer flows are flaky there"
-    )
-    H.known_issue(
       { "windows" },
       "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
     )
     local s = live()
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer") and (not s.bacon or conflict(s.buf, "bacon-ls"))
     end, 150000, "the compile_error in both tiers before the change") -- as long as the first live test: the first load on a hosted macOS runner is slow
     notes()
 
     rc.apply(s.root, { all = false, no_default = false, features = { "ssr" } })
-    H.wait_for(function()
+    await(function()
       return not conflict(s.buf, "rust-analyzer")
     end, 60000, "rust-analyzer's error to disappear with only ssr")
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return vim.deep_equal(bacon_args(), { "--workspace", "--features", "ssr", "--no-deps", "--keep-going" })
       end, 30000, "bacon_ls restarted with '--workspace --features ssr --no-deps'")
-      H.wait_for(function()
+      await(function()
         return not conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's error to disappear with only ssr")
     end
 
     rc.apply(s.root, nil)
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer")
     end, 60000, "rust-analyzer's error to come back after reset")
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return vim.deep_equal(bacon_args(), { "--workspace", "--all-features", "--no-deps", "--keep-going" })
       end, 30000, "bacon_ls restarted without the stale --features args")
-      H.wait_for(function()
+      await(function()
         return conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's error to come back after reset")
     end
