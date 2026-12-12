@@ -562,3 +562,65 @@ describe("bacon-ls (re)started on an unsaved buffer (:RustRestart left clippy bl
     vim.bo[buf].modified = false
   end)
 end)
+
+describe("<CR> and a completion you did not choose (was: a fuzzy preselect was inserted)", function()
+  --- Type into a text buffer of a real (child) nvim and return its lines after <CR>.
+  local function typed(keys, explicit)
+    local path = H.tmpdir() .. "/words.txt"
+    write(path, "alphabet_soup\n")
+    local job = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless" }, { rpc = true })
+    local function lua(code, ...)
+      return vim.rpcrequest(job, "nvim_exec_lua", code, { ... })
+    end
+    local ok, res = pcall(function()
+      lua(
+        [[vim.o.columns = 100 vim.o.lines = 30
+        vim.cmd("edit " .. vim.fn.fnameescape(...)) vim.cmd("doautocmd User VeryLazy")
+        vim.wait(1000)
+        pcall(function() require("auto-save").off() end)
+        require("lazy").load({ plugins = { "blink.cmp" } })]],
+        path
+      )
+      vim.rpcrequest(job, "nvim_input", "Go")
+      vim.wait(300)
+      vim.rpcrequest(job, "nvim_input", keys)
+      H.wait_for(function()
+        return lua([[return require("blink.cmp").is_menu_visible() and require("blink.cmp").get_selected_item() ~= nil]])
+      end, 5000, "the completion menu for " .. keys)
+      if explicit then
+        vim.rpcrequest(job, "nvim_input", "<C-n><C-p>")
+        vim.wait(300)
+      end
+      vim.rpcrequest(job, "nvim_input", "<CR>")
+      vim.wait(600)
+      return lua([[return vim.api.nvim_buf_get_lines(0, 0, -1, false)]])
+    end)
+    vim.fn.jobstop(job)
+    assert(ok, res)
+    return res
+  end
+
+  it("a fuzzy match is left alone: Enter is a new line", function()
+    H.eq({ "alphabet_soup", "abt", "" }, typed("abt", false))
+  end)
+
+  it("a prefix of the item is completed", function()
+    H.eq({ "alphabet_soup", "alphabet_soup" }, typed("alph", false))
+  end)
+
+  it("an item you moved to is taken whatever you typed", function()
+    H.eq({ "alphabet_soup", "alphabet_soup" }, typed("abt", true))
+  end)
+
+  it("in a comment or a string only an explicit choice is taken", function()
+    local ux = require("config.ux")
+    local item = { label = "alphabet_soup" }
+    H.eq(false, ux.enter_accepts(false, item, "alph", true))
+    H.eq(true, ux.enter_accepts(true, item, "alph", true))
+    H.eq(true, ux.enter_accepts(false, item, "", false))
+    local buf = rust_buffer('fn f() {\n    // alph\n    let s = "alph";\n    alph\n}\n')
+    H.ok(ux.in_literal({ bufnr = buf, cursor = { 2, 11 } }), "comment")
+    H.ok(ux.in_literal({ bufnr = buf, cursor = { 3, 17 } }), "string")
+    H.not_ok(ux.in_literal({ bufnr = buf, cursor = { 4, 8 } }), "code")
+  end)
+end)

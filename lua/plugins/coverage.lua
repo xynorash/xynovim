@@ -120,5 +120,18 @@ return {
       end,
     }
     require("coverage").setup(opts)
+    -- the summary float is a plenary popup: a content window inside a second window that draws the frame.
+    -- 'winborder' (options.lua) gave both of them a border of their own, so the frame was doubled.
+    local coverage = require("coverage")
+    local show = coverage.summary -- what :CoverageSummary and <leader>tG call
+    coverage.summary = function(...)
+      local winborder = vim.o.winborder
+      vim.o.winborder = ""
+      local ok, err = pcall(show, ...)
+      vim.o.winborder = winborder
+      if not ok then
+        error(err, 0)
+      end
+    end
   end,
 }
