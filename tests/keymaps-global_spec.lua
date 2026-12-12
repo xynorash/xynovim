@@ -730,6 +730,42 @@ end)
 
 -- ------------------------------------------------------------------ Rust buffers
 
+describe("<Esc> and Neovim 0.13 multicursors", function()
+  -- LazyVim's <C-L> (window to the right) replaces Neovim's default <C-L>, which is how 0.13 clears the
+  -- cursors added by Q: without another way out they could not be cleared in this config.
+  local function cursors()
+    local ns = vim.api.nvim_create_namespace("nvim.multicursor")
+    return #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})
+  end
+  before_each(function()
+    if vim.fn.has("nvim-0.13") == 0 then
+      skip("multicursors are new in Neovim 0.13")
+    end
+    H.very_lazy()
+    vim.cmd("enew!")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "alpha", "beta", "gamma" })
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  end)
+  after_each(function()
+    vim.cmd("silent! bwipeout!")
+  end)
+
+  it("<Esc> in normal mode clears them", function()
+    H.feed("Qj", "x")
+    H.ok(cursors() > 0, "Q added a cursor")
+    H.feed("<Esc>", "x")
+    H.eq(0, cursors())
+  end)
+
+  it("leaving insert mode keeps them", function()
+    H.feed("Qj", "x")
+    local before = cursors()
+    H.ok(before > 0, "Q added a cursor")
+    H.feed("ix<Esc>", "x")
+    H.eq(before, cursors(), "the <Esc> that ends an insert does not drop the cursors")
+  end)
+end)
+
 describe("keys in a Rust buffer", function()
   local buf
 
@@ -819,8 +855,7 @@ describe("keys in a Rust buffer", function()
     H.wait_for(function()
       return bmap("<leader>ra", "n")
     end, 15000, "<leader>ra")
-    vim.cmd("checkhealth which-key")
-    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    local lines = H.checkhealth("which-key")
     local text = table.concat(lines, "\n")
     H.match(text, "which%-key")
     local bad = {}
@@ -834,8 +869,7 @@ describe("keys in a Rust buffer", function()
   end)
 
   it("README claim 'gc vs gcc/gco/gcO overlaps' not reproduced: recorded only (informational)", function()
-    vim.cmd("checkhealth which-key")
-    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    local lines = H.checkhealth("which-key")
     local hits = {}
     for _, l in ipairs(lines) do
       if l:find("gc", 1, true) and (l:lower():find("overlap", 1, true) or l:lower():find("duplicate", 1, true)) then

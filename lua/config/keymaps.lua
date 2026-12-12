@@ -253,3 +253,17 @@ Snacks.toggle({
     require("config.ux").colorblind(state)
   end,
 }):map("<leader>uB")
+
+-- Neovim 0.13 multicursors (Q, <C-LeftMouse>) are cleared with <C-L> by default, and LazyVim maps <C-L> to the
+-- window on the right: give <Esc> (LazyVim's "escape and clear hlsearch") that job in normal mode. Not from
+-- insert mode: the <Esc> that ends an insert must keep the cursors.
+if vim.fn.has("nvim-0.13") == 1 then
+  vim.keymap.set({ "i", "n", "s" }, "<esc>", function()
+    if vim.fn.mode() == "n" then
+      vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace("nvim.multicursor"), 0, -1)
+    end
+    vim.cmd("noh")
+    LazyVim.cmp.actions.snippet_stop()
+    return "<esc>"
+  end, { expr = true, desc = "Escape, clear hlsearch and multicursors" })
+end
