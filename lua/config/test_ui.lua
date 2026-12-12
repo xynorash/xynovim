@@ -261,6 +261,7 @@ function M.parse(text)
   end
 
   local i = 1
+  local slow = {} -- tests nextest reported as slow while they ran
   local cur -- the libtest test whose output section is being read
   local block -- the nextest output block being read: { test, lines, attempt, status }
   local blocks = {} -- test -> the blocks of its attempts
@@ -302,10 +303,14 @@ function M.parse(text)
       res.format = "nextest"
       close_block()
       cur = nil
-      local t = test(st.name, st.binary)
       if st.marker then
-        t.slow = t.slow or st.word == "SLOW" or nil
+        -- "still running": no result. A run stopped before one came must not list the test as passed
+        if st.word == "SLOW" then
+          slow[M.key(st.binary, st.name)] = true
+        end
       else
+        local t = test(st.name, st.binary)
+        t.slow = t.slow or slow[M.key(st.binary, st.name)] or nil
         -- the end-of-run recap repeats a status line: it must not turn a result into a new one
         if st.status == "ignored" then
           t.status = "ignored"
@@ -1054,6 +1059,8 @@ function M.show(run, opts)
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
+  -- test output is indented text: trailing-space markers would draw "----" on its blank lines
+  vim.wo[win].list = false
   vim.api.nvim_win_call(win, function()
     vim.cmd("silent! normal! zE")
     for _, f in ipairs(r.folds) do
@@ -1240,6 +1247,14 @@ end
 M.slow_after_s = 60
 
 function M.consumer(client)
+  -- stopping a run (<leader>tS) stops the doc-tests that run after it too
+  if type(client.stop) == "function" then
+    local stop = client.stop
+    client.stop = function(self, ...)
+      require("config.test_adapter").stop_doctests()
+      return stop(self, ...)
+    end
+  end
   local started
   client.listeners.run = function()
     started = started or vim.uv.hrtime()

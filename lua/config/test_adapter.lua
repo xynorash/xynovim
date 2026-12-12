@@ -286,25 +286,51 @@ function M.plan(run_args)
         positions = positions,
         root = root,
         doc_command = doc_command,
-        docs_only = #plain == 0 and #docs > 0 and pos.type ~= "dir",
       },
     },
   }
 end
 
---- Append the doc-tests' output to the run's log and return it (nio context: waits for cargo).
+--- The doc-test processes that are running: stopping the tests stops them too.
+M.doctests = {}
+
+function M.stop_doctests()
+  for process in pairs(M.doctests) do
+    M.doctests[process] = false
+    -- its own process group (detach): rustdoc and the test binary go with cargo
+    if vim.fn.has("win32") == 1 or not pcall(vim.uv.kill, -process.pid, "sigterm") then
+      process:kill("sigterm")
+    end
+  end
+end
+
+--- Append the doc-tests' output to the run's log and return it (nio context: waits for cargo); nil when they
+--- were stopped or not allowed to run.
 local function run_doctests(command, root, log)
   local future = require("nio").control.future()
+  local process
   vim.schedule(function()
-    require("config.workspace_trust").system(command, { cwd = root, text = true }, function(o)
+    require("config.workspace_trust").system(command, {
+      cwd = root,
+      text = true,
+      detach = vim.fn.has("win32") == 0,
+      on_spawn = function(p)
+        process = p
+        M.doctests[p] = true
+      end,
+    }, function(o)
       future.set(o)
     end, "doc-tests (" .. table.concat(command, " ") .. ")")
   end)
   local o = future.wait()
   -- woken by vim.system's exit callback: back to the main loop before anything touches the editor
   require("nio").scheduler()
-  if o.denied then
-    return ""
+  local stopped = process and M.doctests[process] == false
+  if process then
+    M.doctests[process] = nil
+  end
+  if o.denied or stopped then
+    return nil
   end
   local text = (o.stdout or "") .. "\n" .. (o.stderr or "")
   local f = io.open(log, "ab")
@@ -390,11 +416,21 @@ function M.results(spec, strategy_result)
   local x = spec.context.xyno
   local log = strategy_result.output
   local parsed = T.parse(read(log))
+  -- the doc-tests after the others, unless those did not finish (stopped, or the build failed: the same error)
+  local skipped_docs = false
   if x.doc_command then
-    local doc = T.parse(run_doctests(x.doc_command, x.root, log))
-    parsed.errors = vim.list_extend(parsed.errors, doc.errors)
-    vim.list_extend(parsed.tests, doc.tests)
-    parsed.complete = parsed.complete and doc.complete
+    local out
+    if parsed.complete and not parsed.summary.not_run then
+      out = run_doctests(x.doc_command, x.root, log)
+    end
+    if out then
+      local doc = T.parse(out)
+      parsed.errors = vim.list_extend(parsed.errors, doc.errors)
+      vim.list_extend(parsed.tests, doc.tests)
+      parsed.complete = parsed.complete and doc.complete
+    else
+      skipped_docs = true
+    end
   end
 
   local by_key, by_name = {}, {}
@@ -405,6 +441,9 @@ function M.results(spec, strategy_result)
 
   local results, any_failed = {}, false
   local built = parsed.complete or #parsed.tests > 0
+  -- a run that was stopped (<leader>tS) or cancelled did not get to every test: those are not "skipped"
+  local ran_all = parsed.complete and not parsed.summary.not_run and not skipped_docs
+  local unrun = 0
   local known = {}
   for _, info in ipairs(x.infos) do
     known[info.id] = true
@@ -473,7 +512,9 @@ function M.results(spec, strategy_result)
     else
       -- not reported by a run that finished: ignored (or left out by the profile's filter)
       result = { status = "skipped" }
-      if built and not info.doc and info.name then
+      if built and not ran_all then
+        unrun = unrun + 1
+      elseif built and not info.doc and info.name then
         parsed.tests[#parsed.tests + 1] = { name = info.name, crate = info.binary, status = "ignored", output = {} }
         result.xyno_test = { binary = info.binary, name = info.name }
       end
@@ -491,7 +532,7 @@ function M.results(spec, strategy_result)
   local count = T.count(parsed.tests)
   parsed.summary = vim.tbl_extend("force", count, {
     time = parsed.summary.time,
-    not_run = parsed.summary.not_run,
+    not_run = parsed.summary.not_run or (unrun > 0 and unrun or nil),
     unparsed = not x.doc_command and raw_failed > count.failed and (raw_failed - count.failed) or nil,
   })
 
