@@ -87,6 +87,8 @@ mod tests {
     #[test]
     fn prints_and_passes() {
         println!("hello from a passing test");
+        // what a test prints must never be read as a status line of the runner
+        println!("        FAIL [   9.999s] alpha tests::not_a_test");
     }
 
     #[test]
