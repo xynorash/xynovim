@@ -415,6 +415,9 @@ return {
       return go(nil)
     end
 
+    -- the previous sessions' logs stay readable as 99.log.1 .. .3 (99 truncates on open)
+    require("config.log_rotate").rotate(vim.fn.stdpath("state") .. "/99.log", 3)
+
     _99.setup({
       provider = Guarded,
       model = "claude-sonnet-5",

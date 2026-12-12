@@ -183,6 +183,12 @@ local function rust_lldb_init(config)
   if config.type ~= "codelldb" or not vim.tbl_contains(config.sourceLanguages or {}, "rust") then
     return config
   end
+  -- codelldb's REPL (the dap-ui console below the variables) starts in "commands" mode, where `sum + 100` is an
+  -- unknown lldb command and only `?expr` evaluates. In "evaluate" mode plain input is an expression and a
+  -- leading backtick runs an lldb command.
+  -- the setting travels as `_adapterSettings` in the launch request (what codelldb's own editor extension
+  -- sends; a top-level `consoleMode` is ignored: checked against codelldb 1.12.3).
+  config._adapterSettings = vim.tbl_extend("keep", config._adapterSettings or {}, { consoleMode = "evaluate" })
   local cmds = vim.deepcopy(type(config.initCommands) == "table" and config.initCommands or {})
   local script = lldb_lookup_script()
   if script and not vim.iter(cmds):any(function(c)

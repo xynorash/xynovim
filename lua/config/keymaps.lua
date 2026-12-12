@@ -216,7 +216,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
       -- Server
       map("n", "<leader>rR", rust("reloadWorkspace"), "Reload workspace")
-      map("n", "<leader>rP", rust("rebuildProcMacros"), "Rebuild proc macros")
+      map("n", "<leader>rP", function()
+        require("config.rust_assist").rebuild_proc_macros()
+      end, "Rebuild proc macros")
+      map("n", "<leader>dr", function()
+        require("config.rust_assist").debuggables()
+      end, "Rust Debuggables")
 
       -- (code actions: <leader>ca)
       set_rename(ev.buf)

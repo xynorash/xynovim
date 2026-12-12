@@ -121,6 +121,11 @@ function M.snippets_allowed(ctx)
   if before:match("[^%.]%.[%w_]*$") then
     return false
   end
+  -- get_node reads the last parsed tree: right after typing `//` or a quote it was still the old one (no
+  -- comment, no string there) and the guard let a snippet through. Parse the cursor line first.
+  pcall(function()
+    vim.treesitter.get_parser(ctx.bufnr):parse({ ctx.cursor[1] - 1, ctx.cursor[1] })
+  end)
   local ok, node = pcall(vim.treesitter.get_node, {
     bufnr = ctx.bufnr,
     pos = { ctx.cursor[1] - 1, math.max(ctx.cursor[2] - 1, 0) },

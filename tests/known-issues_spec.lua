@@ -266,3 +266,192 @@ describe("crates.nvim diagnostics (field test: 'upgrade available' twice)", func
     H.eq(2, #vim.diagnostic.get(buf, { namespace = other }))
   end)
 end)
+
+local function rust_buffer(src)
+  local path = H.tmpdir() .. "/x.rs"
+  write(path, src)
+  vim.cmd("edit " .. vim.fn.fnameescape(path))
+  local buf = vim.api.nvim_get_current_buf()
+  vim.treesitter.start(buf, "rust")
+  vim.treesitter.get_parser(buf, "rust"):parse(true)
+  return buf
+end
+
+describe("an unwritable XDG_STATE_HOME / XDG_CACHE_HOME (was: E739 and no configuration)", function()
+  it("starts with the configuration, a temporary directory and a message naming the fix", function()
+    H.need_os({ "linux" }, "/proc as a directory nobody can write")
+    local script = H.tmpdir() .. "/probe.lua"
+    write(script, [[
+      vim.cmd("doautocmd User VeryLazy")
+      vim.wait(1500)
+      io.write("CMD=" .. vim.fn.exists(":XynoRainbow") .. "\n")
+      io.write("STATE=" .. vim.fn.stdpath("state") .. "\n")
+      io.write("SHADA=" .. vim.o.shadafile .. "\n")
+      io.write(vim.api.nvim_exec2("messages", { output = true }).output .. "\n")
+      local h = Snacks.notifier.get_history()
+      for _, n in ipairs(h) do io.write(n.msg .. "\n") end
+    ]])
+    local env = vim.fn.environ()
+    env.XDG_STATE_HOME = "/proc/xyno-unwritable-state"
+    env.XDG_CACHE_HOME = "/proc/xyno-unwritable-cache"
+    local r = vim
+      .system({ vim.v.progpath, "--headless", "-c", "luafile " .. script, "-c", "qa!" }, {
+        env = env,
+        clear_env = true,
+        cwd = H.tmpdir(),
+        text = true,
+      })
+      :wait(60000)
+    local out = (r.stdout or "") .. (r.stderr or "")
+    H.no_match(out, "E739", true)
+    H.match(out, "CMD=2", true, "the config's own command exists")
+    H.no_match(out, "STATE=/proc", true)
+    H.no_match(out, "SHADA=/proc", true)
+    H.match(out, "cannot be written", true)
+  end)
+end)
+
+describe("treesj on a match body (was: nothing happened)", function()
+  local function toggle(src, line, col)
+    local buf = rust_buffer(src)
+    vim.api.nvim_win_set_cursor(0, { line, col })
+    require("lazy").load({ plugins = { "treesj" } })
+    require("treesj").toggle()
+    return lines(buf)
+  end
+
+  it("splits the arms one per line and joins them back", function()
+    H.very_lazy()
+    local split = toggle("fn f(x: u8) -> u8 {\n    match x { 0 => 1, 1 => { 2 } _ => 3 }\n}\n", 2, 13)
+    H.eq({ "fn f(x: u8) -> u8 {", "    match x {", "        0 => 1,", "        1 => { 2 }", "        _ => 3", "    }", "}" }, split)
+    vim.api.nvim_win_set_cursor(0, { 2, 13 })
+    require("treesj").toggle()
+    H.eq("    match x { 0 => 1, 1 => { 2 } _ => 3 }", lines(0)[2])
+  end)
+
+  it("never leaves invalid Rust when an arm is a multi-line block", function()
+    H.very_lazy()
+    toggle("fn f(x: u8) -> u8 {\n    match x {\n        0 => {\n            1\n        }\n        _ => 3,\n    }\n}\n", 2, 6)
+    local tree = vim.treesitter.get_parser(0, "rust"):parse(true)[1]
+    H.not_ok(tree:root():has_error(), table.concat(lines(0), "\n"))
+  end)
+end)
+
+describe("rust injections: plain-string regex and doc comments (were: plain string colour)", function()
+  local function langs_at(buf, line, col)
+    local found = {}
+    local parser = vim.treesitter.get_parser(buf, "rust")
+    parser:parse(true)
+    parser:for_each_tree(function(tree, lt)
+      local sr, sc, er, ec = tree:root():range()
+      if (line > sr or (line == sr and col >= sc)) and (line < er or (line == er and col < ec)) then
+        found[lt:lang()] = true
+      end
+    end)
+    return found
+  end
+
+  it("Regex::new with a plain string is a regex; one with escapes is left alone", function()
+    local buf = rust_buffer('fn f() {\n    let a = Regex::new("a+b*");\n    let b = regex::Regex::new("\\\\d+");\n}\n')
+    H.ok(langs_at(buf, 1, 24).regex, "plain string")
+    H.not_ok(langs_at(buf, 2, 32).regex, "escaped string")
+  end)
+
+  it("a doc comment is markdown, an ordinary comment is not", function()
+    local buf = rust_buffer("/// Uses `Vec` and *emphasis*.\n// not `markdown`\nfn f() {}\n")
+    H.ok(langs_at(buf, 0, 12).markdown_inline, "doc comment")
+    H.not_ok(langs_at(buf, 1, 10).markdown_inline, "line comment")
+  end)
+end)
+
+describe("snippets guard and a tree that is not parsed yet (was: allowed inside a new comment)", function()
+  it("sees a comment typed a moment ago", function()
+    local buf = rust_buffer("fn f() {\n    \n}\n")
+    vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "    // fo" })
+    H.eq(false, require("config.ux").snippets_allowed({ bufnr = buf, cursor = { 2, 9 }, line = "    // fo" }))
+  end)
+end)
+
+describe("99.log survives a restart (99 truncates it on open)", function()
+  it("shifts the old logs aside and keeps three", function()
+    local p = H.tmpdir() .. "/99.log"
+    local rot = require("config.log_rotate")
+    for i = 1, 5 do
+      rot.rotate(p, 3)
+      write(p, "session " .. i)
+    end
+    local function read(path)
+      local f = io.open(path, "rb")
+      if not f then
+        return nil
+      end
+      local s = f:read("*a")
+      f:close()
+      return s
+    end
+    H.eq("session 5", read(p))
+    H.eq("session 4", read(p .. ".1"))
+    H.eq("session 2", read(p .. ".3"))
+    H.is_nil(read(p .. ".4"))
+    write(p, "")
+    rot.rotate(p, 3)
+    H.eq("session 4", read(p .. ".1"), "an empty log does not push the real ones out")
+  end)
+end)
+
+describe("rust-analyzer keys that said nothing", function()
+  --- Run fn with rustaceanvim's request layer replaced; returns the notifications.
+  local function with_ra(answer, fn)
+    local ra = require("rustaceanvim.rust_analyzer")
+    local saved = { ra.get_active_rustaceanvim_clients, ra.buf_request }
+    local client = {
+      offset_encoding = "utf-16",
+      request = function(_, method, _, handler)
+        handler(answer[method] and answer[method].err, answer[method] and answer[method].result)
+      end,
+    }
+    ra.get_active_rustaceanvim_clients = function()
+      return answer.no_client and {} or { client }
+    end
+    ra.buf_request = function(buf, method, _, handler)
+      local a = answer[method] or {}
+      handler(a.err, a.result, { bufnr = buf == 0 and vim.api.nvim_get_current_buf() or buf })
+    end
+    H.settle_notify()
+    local cap = H.capture_notify()
+    local ok, e = pcall(fn)
+    cap.restore()
+    ra.get_active_rustaceanvim_clients, ra.buf_request = saved[1], saved[2]
+    assert(ok, e)
+    local msgs = {}
+    for _, n in ipairs(cap.list) do
+      msgs[#msgs + 1] = n.msg
+    end
+    return table.concat(msgs, "\n")
+  end
+
+  it("<A-j> with nothing to move says so", function()
+    rust_buffer("fn f() {}\n")
+    local out = with_ra({}, function()
+      require("config.rust_assist").move_item("Down")
+    end)
+    H.match(out, "Nothing to move down", true)
+  end)
+
+  it("<leader>rP says it started and finished", function()
+    rust_buffer("fn f() {}\n")
+    local out = with_ra({}, function()
+      require("config.rust_assist").rebuild_proc_macros()
+    end)
+    H.match(out, "Rebuilding proc macros", true)
+    H.match(out, "Proc macros rebuilt", true)
+  end)
+
+  it("<leader>dr before the project is loaded says why there is nothing", function()
+    rust_buffer("fn f() {}\n")
+    local out = with_ra({ ["experimental/runnables"] = { result = {} } }, function()
+      require("config.rust_assist").debuggables()
+    end)
+    H.match(out, "none yet", true)
+  end)
+end)

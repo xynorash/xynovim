@@ -247,8 +247,15 @@ function M.move_item(direction)
   local client = ra.get_active_rustaceanvim_clients(0)[1]
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding or "utf-8")
   params.direction = direction
-  ra.buf_request(0, "experimental/moveItem", params, function(_, edits, ctx)
-    if not edits or #edits == 0 or not vim.api.nvim_buf_is_valid(ctx.bufnr) then
+  ra.buf_request(0, "experimental/moveItem", params, function(err, edits, ctx)
+    if err then
+      return vim.notify("move item: " .. tostring(err.message or err), vim.log.levels.WARN)
+    end
+    if not edits or #edits == 0 then
+      -- the key did something: say why nothing moved
+      return vim.notify("Nothing to move " .. direction:lower() .. " here", vim.log.levels.INFO)
+    end
+    if not vim.api.nvim_buf_is_valid(ctx.bufnr) then
       return
     end
     local cursor = { edits[1].range.start.line }
@@ -277,6 +284,45 @@ function M.move_item(direction)
     end
     vim.lsp.util.apply_text_edits(edits, ctx.bufnr, client.offset_encoding or "utf-8")
     pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, cursor[1]), cursor[2] or 0 })
+  end)
+end
+
+--- <leader>rP: rustaceanvim sends the request and says nothing, ever.
+function M.rebuild_proc_macros()
+  local client = require("rustaceanvim.rust_analyzer").get_active_rustaceanvim_clients(0)[1]
+  if not client then
+    return vim.notify("Rebuild proc macros: rust-analyzer is not running here", vim.log.levels.WARN)
+  end
+  vim.notify("Rebuilding proc macros ...", vim.log.levels.INFO)
+  client:request("rust-analyzer/rebuildProcMacros", nil, function(err)
+    if err then
+      return vim.notify("Rebuilding proc macros failed: " .. tostring(err.message or err), vim.log.levels.ERROR)
+    end
+    vim.notify("Proc macros rebuilt", vim.log.levels.INFO)
+  end)
+end
+
+--- <leader>dr: before rust-analyzer has loaded the project its list of runnables is empty and rustaceanvim
+--- then does nothing at all.
+function M.debuggables()
+  local ra = require("rustaceanvim.rust_analyzer")
+  if not ra.get_active_rustaceanvim_clients(0)[1] then
+    return vim.notify("Rust debuggables: rust-analyzer is not running here", vim.log.levels.WARN)
+  end
+  local params = { textDocument = vim.lsp.util.make_text_document_params(), position = nil }
+  ra.buf_request(0, "experimental/runnables", params, function(err, result)
+    for _, r in ipairs(not err and result or {}) do
+      local args = r.args and r.args.cargoArgs
+      if args and args[1] ~= "check" then
+        return vim.cmd.RustLsp("debuggables")
+      end
+    end
+    vim.notify(
+      "Rust debuggables: none yet"
+        .. (err and (": " .. tostring(err.message or err)) or " (rust-analyzer may still be loading the project)")
+        .. ". Try again when the statusline says rust-analyzer is ready.",
+      vim.log.levels.WARN
+    )
   end)
 end
 
