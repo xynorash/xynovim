@@ -42,7 +42,7 @@ end
 --- Run a headless child nvim with the full config. `body` is Lua run after
 --- VimEnter (+ a short wait for the config's own scheduled work); it returns a
 --- table that is printed as JSON between markers. opts: env, clear_env, args,
---- cmd (executable). Returns decoded result, raw vim.system result, wall ms.
+--- cmd (executable), timeout (ms). Returns decoded result, raw vim.system result, wall ms.
 local function child(body, opts)
   opts = opts or {}
   local dir = H.tmpdir()
@@ -63,7 +63,8 @@ end })
   vim.list_extend(cmd, opts.args or {})
   vim.list_extend(cmd, { "-S", script })
   local t0 = vim.uv.hrtime()
-  local r = vim.system(cmd, { text = true, env = opts.env, clear_env = opts.clear_env, cwd = dir }):wait(60000)
+  local r =
+    vim.system(cmd, { text = true, env = opts.env, clear_env = opts.clear_env, cwd = dir }):wait(opts.timeout or 60000)
   local ms = (vim.uv.hrtime() - t0) / 1e6
   local line = ((r.stdout or "") .. (r.stderr or "")):match("XYNO_JSON (%b{})")
   if not line then
@@ -193,6 +194,30 @@ describe("fresh headless startup", function()
     H.ok(p.count > 50, "count " .. p.count)
     H.eq(" ", p.leader)
     H.eq(" ", vim.g.mapleader)
+  end)
+end)
+
+describe("headless messages and noice", function()
+  -- Without a UI, one message that reaches the end of the screen line sets Neovim's hit-return flag and nothing
+  -- clears it; once noice turns ext_messages on, the next message waits for a key that nobody can press. It hung
+  -- theme-island_spec on the Linux runner when the xyno-clipboard "no clipboard tool" notice (one long line) came
+  -- before noice had loaded.
+  it("a long message printed before noice loads does not block the next message", function()
+    local res = child(
+      [[
+      local function long() vim.api.nvim_echo({ { string.rep("x", 200) } }, true, {}) end
+      long()
+      -- noice attaches in a callback it schedules from setup(): this one is queued first and runs in between
+      vim.schedule(long)
+      require("lazy").load({ plugins = { "noice.nvim" } })
+      vim.wait(500)
+      print("the message after noice")
+      return { noice = package.loaded["noice.ui"] ~= nil, mode = vim.api.nvim_get_mode().mode }
+    ]],
+      { timeout = 20000 }
+    )
+    H.eq(true, res.noice, "noice is loaded, so ext_messages is on")
+    H.eq("n", res.mode)
   end)
 end)
 
