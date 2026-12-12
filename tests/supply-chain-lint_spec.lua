@@ -36,6 +36,20 @@ describe("workflow downloads are checksum-pinned", function()
     H.ok(dl and check and unpack and dl < check and check < unpack, "download, check, unpack in this order")
   end)
 
+  it("ci.yml's smoke matrix runs the pinned release and Neovim 0.13.0, each with its own checksum", function()
+    local job = ci:match("\n  smoke:\n.*$")
+    H.ok(job, "the smoke job")
+    H.match(job, "fail-fast: false", true)
+    H.match(job, "- job: smoke\n", true)
+    local version, sha = job:match("\n            nvim: (v0%.13%.%d+)\n            sha256: (%x+)\n")
+    H.eq("v0.13.0", version)
+    H.eq(64, #(sha or ""), "a sha256")
+    H.ok(sha ~= ci:match("\n  NVIM_LINUX_SHA256: (%x+)\n"), "its own digest, not the pinned release's")
+    -- the matrix values override the workflow's env in the install step only
+    H.match(job, "NVIM_VERSION: ${{ matrix.nvim || env.NVIM_VERSION }}", true)
+    H.match(job, "NVIM_LINUX_SHA256: ${{ matrix.sha256 || env.NVIM_LINUX_SHA256 }}", true)
+  end)
+
   it("every curl download in the workflows is followed by a checksum check", function()
     for _, name in ipairs({ "ci.yml", "platforms.yml" }) do
       local text = read(".github/workflows/" .. name)
