@@ -12,9 +12,9 @@ env:
   NVIM_VERSION: v0.12.5
 
 jobs:
-  race:
+  unskip-macos:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -34,100 +34,90 @@ jobs:
         run: |
           mkdir -p "$HOME/.config"
           ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+          "$HOME/nvim/bin/nvim" --version | head -1
 
-      - name: Add rust-analyzer
-        run: |
-          rustup component add rust-analyzer clippy
-          rust-analyzer --version
-          rustup component list --installed
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
+        run: rustup component add rust-analyzer clippy
 
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh
 
-      - name: Loop from a toolchain without rust-src
+      - name: tmux (for the dashboard specs)
+        run: brew install tmux
+
+      - name: Spec suite, nothing skipped for the platform
         env:
-          XYNO_DIAG_LSP: "1"
-        run: |
-          mkdir -p "$RUNNER_TEMP/diag"
-          src="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
-          for i in $(seq 1 8); do
-            rustup component remove rust-src 2>/dev/null || true
-            export XYNO_DIAG_DIR="$RUNNER_TEMP/diag/$i"
-            mkdir -p "$XYNO_DIAG_DIR"
-            echo "=== iteration $i"
-            if nvim --clean -l scripts/test.lua -v --timeout 500 rust-context > "$XYNO_DIAG_DIR/out.txt" 2>&1; then
-              grep -a -E "^(PASS|total)|\[[0-9.]+s\]" "$XYNO_DIAG_DIR/out.txt" || true
-            else
-              cat "$XYNO_DIAG_DIR/out.txt"
-            fi
-            echo "installed: $(rustup component list --installed | tr '\n' ' ')"
-            echo "library files: $(find "$src" -name '*.rs' 2>/dev/null | wc -l)"
-            grep -a -o 'has sysroot errors[^"]\{0,200\}' "$XYNO_DIAG_DIR/lsp.log" | sort | uniq -c || true
-          done
-
-      - name: Logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: diag-race
-          path: ${{ runner.temp }}/diag
-          if-no-files-found: ignore
-
-  suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3]
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Install Neovim (pinned, checksum verified)
-        env:
-          NVIM_SHA256: 65fb000099e47ca1b762584c484cc833f40e30851a0ec450d4174e16317c1f9b
-        run: |
-          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-macos-arm64.tar.gz"
-          echo "${NVIM_SHA256}  nvim.tar.gz" | shasum -a 256 -c -
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-
-      - name: Use the checkout as the Neovim config
-        run: |
-          mkdir -p "$HOME/.config"
-          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
-
-      - name: Add rust-analyzer
-        run: |
-          rustup component add rust-analyzer clippy
-          rust-analyzer --version
-          rustup component list --installed
-
-      - name: Restore plugins from the lockfile
-        run: scripts/bootstrap.sh
-
-      - name: Spec suite
-        env:
+          XYNO_DIAG_UNSKIP: "1"
           XYNO_DIAG_LSP: "1"
         run: |
           mkdir -p "$RUNNER_TEMP/diag"
           export XYNO_DIAG_DIR="$RUNNER_TEMP/diag"
-          nvim --clean -l scripts/test.lua --timeout 240
+          nvim --clean -l scripts/test.lua --timeout 400 -v > "$RUNNER_TEMP/diag/suite.txt" 2>&1 || true
+          grep -a -E "^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )" "$RUNNER_TEMP/diag/suite.txt" || true
 
-      - name: Sysroot after the suite
+      - name: Mason log
         if: always()
-        run: |
-          src="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
-          echo "installed: $(rustup component list --installed | tr '\n' ' ')"
-          echo "library files: $(find "$src" -name '*.rs' 2>/dev/null | wc -l)"
+        run: cp "$HOME/.local/state/nvim/mason.log" "$RUNNER_TEMP/diag/mason.log" || true
 
       - name: Logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: diag-suite-${{ matrix.n }}
+          name: unskip-macos
+          path: ${{ runner.temp }}/diag
+          if-no-files-found: ignore
+
+  unskip-windows:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Neovim (pinned, checksum verified)
+        env:
+          NVIM_SHA256: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:NVIM_SHA256.ToUpper()) { throw "nvim-win64.zip sha256 mismatch: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
+
+      - name: Use the checkout as the Neovim config (junction)
+        run: |
+          cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
+          nvim --version | Select-Object -First 1
+
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
+        run: rustup component add rust-analyzer clippy
+
+      - name: Restore plugins from the lockfile
+        run: scripts\bootstrap.ps1
+
+      - name: Spec suite, nothing skipped for the platform
+        env:
+          XYNO_DIAG_UNSKIP: "1"
+          XYNO_DIAG_LSP: "1"
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'diag'
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          $env:XYNO_DIAG_DIR = $d
+          nvim --clean -l scripts/test.lua --timeout 400 -v *> (Join-Path $d 'suite.txt')
+          Get-Content (Join-Path $d 'suite.txt') | Select-String -Pattern '^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )'
+          $log = Join-Path $env:LOCALAPPDATA 'nvim-data\mason.log'
+          if (Test-Path $log) { Copy-Item $log (Join-Path $d 'mason.log') }
+          exit 0
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unskip-windows
           path: ${{ runner.temp }}/diag
           if-no-files-found: ignore

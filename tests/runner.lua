@@ -60,6 +60,9 @@ end
 ---   -- xyno-os: linux,macos (why it cannot run elsewhere)
 --- On any other platform the whole file is skipped with that reason, printed as a SKIP line.
 local function os_skip_reason()
+  if vim.env.XYNO_DIAG_UNSKIP then -- temporary: see what still fails
+    return
+  end
   local n = 0
   for line in io.lines(spec) do
     n = n + 1
