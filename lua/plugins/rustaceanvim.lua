@@ -217,6 +217,7 @@ return {
     "mrcjkb/rustaceanvim",
     opts = function(_, opts)
       -- runs when rustaceanvim loads, before its ftplugin creates the client (see the comment on top)
+      require("config.ra_toolchain").install() -- first: the wrappers nest
       require("config.ra_standalone").install()
       opts.server = opts.server or {}
       opts.server.reuse_client = function(client, config)

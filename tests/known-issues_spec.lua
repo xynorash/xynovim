@@ -742,3 +742,58 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
     H.match(out, "CLIENTS=2", true)
   end)
 end)
+
+describe("a pinned toolchain without rust-analyzer (was: three restarts and 'quit with exit code 1')", function()
+  it("reads rustup's complaint and names the toolchain and the command", function()
+    local t = require("config.ra_toolchain")
+    local name = t.missing_in("error: Unknown binary 'rust-analyzer' in official toolchain '1.99.0-x86_64-unknown-linux-gnu'.\n")
+    H.eq("1.99.0-x86_64-unknown-linux-gnu", name)
+    H.is_nil(t.missing_in("rust-analyzer 1.100.1 (20ddd01 2026-11-25)"))
+    H.match(t.message(name, "/w"), "rustup component add rust-analyzer --toolchain 1.99.0", true)
+  end)
+
+  it("does not start the server there, says why once, and starts it where the component exists", function()
+    H.need_rust()
+    local o = vim.system({ "rustup", "toolchain", "list" }, { text = true }):wait(20000)
+    local without
+    for line in (o.stdout or ""):gmatch("[^\n]+") do
+      local tc = line:match("^(%S+)")
+      local r = vim.system({ "rustup", "which", "--toolchain", tc, "rust-analyzer" }):wait(20000)
+      without = without or (r.code ~= 0 and tc or nil)
+    end
+    if not without then
+      skip("every installed rustup toolchain has rust-analyzer")
+    end
+    local root = H.fixture("basic")
+    write(root .. "/rust-toolchain.toml", ('[toolchain]\nchannel = "%s"\n'):format(without))
+    local out = sub_nvim(root, [[
+      vim.cmd("edit src/lib.rs") vim.cmd("doautocmd User VeryLazy")
+      vim.wait(8000)
+      for _, n in ipairs(Snacks.notifier.get_history()) do io.write("\nNOTE " .. n.msg .. "\n") end
+      io.write("CLIENTS=" .. #vim.lsp.get_clients({ name = "rust-analyzer" }) .. "\n")
+    ]])
+    H.match(out, "rustup component add rust-analyzer --toolchain " .. without, true)
+    H.no_match(out, "exit code 1", true)
+    H.match(out, "CLIENTS=0", true)
+  end)
+end)
+
+describe(":RustNew in a directory whose name has # and % (field test list)", function()
+  it("creates the project, cds into it and opens main.rs", function()
+    H.need_rust()
+    local parent = H.tmpdir() .. "/h#sh %p"
+    vim.fn.mkdir(parent, "p")
+    local out = sub_nvim(H.tmpdir(), ([[
+      vim.cmd("doautocmd User VeryLazy") vim.wait(500)
+      require("lazy").load({ plugins = { "xyno-new.nvim" } })
+      local answers = { "demo", %q }
+      vim.ui.input = function(_, cb) cb(table.remove(answers, 1)) end
+      vim.cmd("RustNewBin")
+      vim.wait(30000, function() return vim.api.nvim_buf_get_name(0):match("main%%.rs$") end)
+      io.write("\nBUF=" .. vim.api.nvim_buf_get_name(0) .. "\n")
+      io.write("LINE=" .. vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] .. "\n")
+    ]]):format(parent))
+    H.match(out, "BUF=" .. vim.uv.fs_realpath(parent) .. "/demo/src/main.rs", true)
+    H.match(out, "LINE=fn main()", true)
+  end)
+end)
