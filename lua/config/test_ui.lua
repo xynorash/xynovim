@@ -428,7 +428,7 @@ function M.parse(text)
   end
   close_block()
   for t, bl in pairs(blocks) do
-    if t.flaky and t.status == "passed" and #bl > 1 then
+    if t.flaky and t.status == "passed" and bl[1].status ~= "PASS" then
       -- the attempt that failed is the one worth reading
       t.output = { ("[attempt %d: %s]"):format(bl[1].attempt or 1, bl[1].status) }
       vim.list_extend(t.output, bl[1].lines)

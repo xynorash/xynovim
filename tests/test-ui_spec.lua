@@ -1,8 +1,8 @@
 -- lua/config/test_ui.lua: the test results panel (parse, assert diff, render, folds, nextest profiles,
--- lcov total). Inputs are REAL `cargo test` output captured from a copy of demo/netwatch with three
--- failing tests and a failing doc-test (tests/fixtures/test-output/cargo-test.txt). The nextest sample
--- is written after the documented format (cargo-nextest is not installed on the machine that wrote
--- this): the parser is tested on it, nextest itself was never run here.
+-- lcov total). Every input is REAL output: cargo-test.txt from a copy of demo/netwatch with three failing
+-- tests and a failing doc-test; nextest*.txt and cargo-test-ws.txt from tests/fixtures/nextest-ws (two
+-- crates, failing / panicking / aborting / slow / leaky / flaky / hanging tests and doc-tests), written by
+-- tests/fixtures/test-output/capture.sh with cargo-nextest 0.9.152.
 local H = require("xynotest.helpers")
 local T = require("config.test_ui")
 
@@ -47,33 +47,233 @@ describe("parse: cargo test", function()
   end)
 end)
 
+local function of(p, binary, name)
+  for _, t in ipairs(p.tests) do
+    if t.crate == binary and t.name == name then
+      return t
+    end
+  end
+end
+
+local function text_of(t)
+  return table.concat(t.output, "\n")
+end
+
+local function counts(p)
+  local c = T.count(p.tests)
+  return { failed = c.failed, passed = c.passed, ignored = c.ignored }
+end
+
+--- The duration on a status line of the captured file itself (a new capture has other numbers).
+local function captured_time(file, line_pattern)
+  return tonumber((read(file):match("%[%s*([%d.]+)s%][^\n]*" .. line_pattern)))
+end
+
 describe("parse: nextest", function()
   local p = T.parse(read("nextest.txt"))
-  it("status lines carry the time; the output below a FAIL line belongs to that test only", function()
+
+  it("status lines carry the time, the binary and the result of every test; counts match the Summary", function()
     H.eq("nextest", p.format)
-    H.eq(3, #p.tests)
-    local f = by_name(p, "more::vec_mismatch")
-    H.eq("failed", f.status)
-    H.eq(0.006, f.time)
-    H.eq("netwatch", f.crate)
-    H.eq("passed", by_name(p, "tests::rejects_bad_input").status)
-    H.eq({}, by_name(p, "tests::rejects_bad_input").output)
-    H.ok(vim.tbl_contains(f.output, "[stderr]"), "stream headers are kept as [stderr]")
-    H.eq(0.032, p.summary.time)
-    H.eq(1, p.summary.failed)
+    H.eq("default", p.profile)
+    H.eq(true, p.complete)
+    H.eq({ failed = 10, passed = 14, ignored = 1 }, counts(p))
+    H.eq(10, p.summary.failed)
+    H.eq(14, p.summary.passed)
+    H.eq(captured_time("nextest.txt", "beta tests::slow_one"), of(p, "beta", "tests::slow_one").time)
+    H.eq(tonumber(read("nextest.txt"):match("Summary %[%s*([%d.]+)s%]")), p.summary.time)
   end)
+
+  it("two crates' tests of one name are two tests", function()
+    H.eq("passed", of(p, "alpha", "tests::passes").status)
+    H.eq("passed", of(p, "beta", "tests::passes").status)
+    H.ok(of(p, "alpha::api", "adds_through_api") and of(p, "beta::api", "adds_through_api"))
+    H.ok(of(p, "beta::bin/beta", "tests::bin_test"))
+  end)
+
+  it("a test's output is what it printed, without the harness report around it", function()
+    local f = of(p, "alpha", "tests::vec_mismatch")
+    H.eq("failed", f.status)
+    H.eq("[stdout]", f.output[1])
+    H.eq("probing before the check", f.output[2])
+    H.ok(vim.tbl_contains(f.output, "[stderr]"), "stream headers are kept as [stderr]")
+    H.no_match(text_of(f), "running 1 test", true)
+    H.no_match(text_of(f), "test result:", true)
+    H.no_match(text_of(f), "failures:", true)
+    H.eq({}, of(p, "alpha", "tests::passes").output)
+  end)
+
+  it("a line a test printed that looks like a status line stays output", function()
+    H.is_nil(of(p, "alpha", "tests::not_a_test"))
+    H.match(text_of(of(p, "alpha", "tests::prints_and_passes")), "alpha tests::not_a_test", true)
+  end)
+
+  it("abort, Err result, leak, slow and ignored tests are what nextest says they are", function()
+    local a = of(p, "beta", "tests::aborts")
+    H.eq({ "failed", "SIGABRT" }, { a.status, a.raw_status })
+    H.match(T.failure_reason(a), "aborted with signal 6", true)
+    local e = of(p, "alpha", "tests::returns_err")
+    H.eq("failed", e.status)
+    H.eq('Error: "the operation failed"', T.failure_reason(e))
+    H.eq({ "passed", true }, { of(p, "beta", "tests::leaky").status, of(p, "beta", "tests::leaky").leaky })
+    H.eq({ "passed", true }, { of(p, "beta", "tests::slow_one").status, of(p, "beta", "tests::slow_one").slow })
+    H.eq("ignored", of(p, "alpha", "tests::ignored_one").status)
+  end)
+
   it("the end-of-run recap line does not duplicate or wipe the test", function()
     local n = 0
     for _, t in ipairs(p.tests) do
-      if t.name == "more::vec_mismatch" then
+      if t.crate == "alpha" and t.name == "tests::vec_mismatch" then
         n = n + 1
       end
     end
     H.eq(1, n)
-    H.ok(#by_name(p, "more::vec_mismatch").output > 3)
+    H.ok(#of(p, "alpha", "tests::vec_mismatch").output > 3)
   end)
+
   it("assert_eq! output is found in nextest's indented stderr too", function()
-    H.ok(T.assert_diff(by_name(p, "more::vec_mismatch").output), "diff")
+    H.ok(T.assert_diff(of(p, "alpha", "tests::vec_mismatch").output), "diff")
+  end)
+
+  it("retries (profile ci): flaky passes with the failed attempt's output, a time-out fails", function()
+    local ci = T.parse(read("nextest-ci.txt"))
+    H.eq("ci", ci.profile)
+    H.eq({ failed = 10, passed = 14, ignored = 1 }, counts(ci))
+    H.eq(10, ci.summary.failed)
+    H.eq(1, ci.summary.timed_out)
+    local flaky = of(ci, "beta", "tests::flaky")
+    H.eq({ "passed", true, 2 }, { flaky.status, flaky.flaky, flaky.tries })
+    H.eq("[attempt 1: FAIL]", flaky.output[1])
+    H.match(text_of(flaky), "first attempt fails", true)
+    local hangs = of(ci, "beta", "tests::hangs")
+    H.eq({ "failed", true, 3 }, { hangs.status, hangs.timed_out, hangs.tries })
+    local aborts = of(ci, "beta", "tests::aborts")
+    H.eq({ "failed", "ABRT", 3 }, { aborts.status, aborts.raw_status, aborts.tries })
+    -- three identical attempts: one output
+    local _, panics = text_of(of(ci, "alpha", "tests::vec_mismatch")):gsub("panicked at", "")
+    H.eq(1, panics)
+  end)
+
+  it("a pty capture with colours and terminal progress escapes reads the same", function()
+    local tty = T.parse(read("nextest-pty.txt"))
+    H.eq(counts(p), counts(tty))
+    for _, t in ipairs(tty.tests) do
+      H.eq(of(p, t.crate, t.name).status, t.status, t.name)
+      H.no_match(text_of(t), "\27", true)
+    end
+  end)
+
+  it("a run stopped half way lists no unfinished test as passed", function()
+    local whole = read("nextest-ci.txt")
+    local cut = whole:sub(1, whole:find("SLOW [>", 1, true) + 80)
+    local half = T.parse(cut)
+    H.eq(false, half.complete)
+    H.is_nil(of(half, "beta", "tests::hangs"))
+  end)
+
+  it("status line forms: counter column, skip, retry words, output indented by four", function()
+    local st = T.nextest_status
+    H.eq("beta", st("        FAIL [   0.010s] ( 4/24) beta tests::flaky").binary, "the (n/m) column is not the binary")
+    H.eq("x::y", st("        SKIP [         ] (───) alpha x::y").name)
+    H.eq("ignored", st("        SKIP [         ] alpha x::y").status)
+    H.eq("failed", st("   TRY 3 TMT [   2.003s] beta tests::hangs").status)
+    H.eq("failed", st("TRY 2 LKFAIL [   0.100s] beta a").status)
+    H.eq("failed", st("      SIG 35 [   0.100s] beta a").status)
+    H.eq("failed", st("   LEAK-FAIL [   0.300s] beta a").status)
+    H.eq("passed", st("TIMEOUT-PASS [   3.000s] beta a").status)
+    H.eq(true, st("        SLOW [>  1.000s] (─────) beta a").marker)
+    H.eq(true, st("TRY 1 TRMNTG [>  2.000s] beta a").marker)
+    H.is_nil(st("            FAIL [   9.999s] alpha tests::not_a_test"))
+    H.is_nil(st("    PASS [   0.004s] alpha tests::printed_by_a_test"))
+  end)
+
+  it("a build error: no tests, the located compiler error instead", function()
+    local b = T.parse(read("nextest-build-error.txt"))
+    H.eq(0, #b.tests)
+    H.eq(false, b.complete)
+    H.eq(1, #b.errors)
+    H.eq("alpha/src/lib.rs", b.errors[1].file)
+    H.match(b.errors[1].message, "error[E0308]", true)
+    local r = T.render({ parsed = b })
+    H.match(r.lines[1], "did not run", true)
+    H.no_match(r.lines[1], "0 failed", true)
+    local row
+    for i, l in ipairs(r.lines) do
+      if l:match("^  error%[E0308%]") then
+        row = i
+      end
+    end
+    H.eq(b.errors[1].line, r.entries[row].line)
+  end)
+end)
+
+describe("parse: cargo test across a workspace", function()
+  local p = T.parse(read("cargo-test-ws.txt"))
+
+  it("is read as libtest although a test printed a nextest-like line", function()
+    H.eq("libtest", p.format)
+    for _, t in ipairs(p.tests) do
+      H.ok(t.name ~= "tests::not_a_test", "a printed line is not a test")
+    end
+  end)
+
+  it("a same-named test of the next binary does not overwrite the result of the first", function()
+    local n, failed = 0, 0
+    for _, t in ipairs(p.tests) do
+      if t.name == "tests::passes" or t.name == "adds_through_api" then
+        n = n + 1
+      end
+      failed = failed + (t.status == "failed" and 1 or 0)
+    end
+    H.eq(4, n)
+    H.eq(p.summary.failed, failed)
+  end)
+
+  it("--show-output: passed tests keep their output and stay passed; should_panic keeps its name", function()
+    local t = by_name(p, "tests::expected_panic")
+    H.eq("passed", t.status)
+    H.match(text_of(t), "boom", true)
+    H.eq("needs a network", by_name(p, "tests::ignored_one").reason)
+  end)
+
+  it("doc-tests are their own group, one entry each (compile_fail output included)", function()
+    local n = 0
+    for _, t in ipairs(p.tests) do
+      if t.crate == "doc-tests" and t.name:find("alpha", 1, true) then
+        n = n + 1
+      end
+    end
+    H.eq(5, n)
+  end)
+end)
+
+describe("render: a workspace", function()
+  local p = T.parse(read("nextest-ci.txt"))
+
+  it("header with the marks, one group per binary, groups with failures first", function()
+    local r = T.render({ parsed = p })
+    H.match(r.lines[1], "10 failed (1 timed out)  14 passed (1 slow, 1 flaky, 1 leaky)  1 skipped", true)
+    H.match(r.lines[1], "nextest profile ci", true)
+    local groups = {}
+    for _, l in ipairs(r.lines) do
+      local g = l:match("^(%S+)  %d+ failed  %d+ passed  %d+ skipped$")
+      if g then
+        groups[#groups + 1] = g
+      end
+    end
+    H.eq({ "alpha", "alpha::api", "beta", "beta::api", "beta::bin/beta" }, groups)
+    local text = table.concat(r.lines, "\n")
+    H.match(text, "flaky (attempt 2)", true)
+    H.match(text, "timed out  3 attempts", true)
+    H.match(text, "SIGABRT", true)
+    H.match(text, "both sides are 2", true)
+  end)
+
+  it("passed tests can be hidden; failures and skips stay", function()
+    local r = T.render({ parsed = p, hide_passed = true })
+    local text = table.concat(r.lines, "\n")
+    H.no_match(text, "\nok   ", true)
+    H.match(text, "\nFAIL tests::vec_mismatch", true)
+    H.match(text, "\nskip tests::ignored_one", true)
   end)
 end)
 
