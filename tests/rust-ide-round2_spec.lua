@@ -63,6 +63,7 @@ describe("second-round Rust IDE features", function()
         ["<leader>rn"] = "RustRename",
         ["<leader>rU"] = "RustUsages",
         ["<leader>rY"] = "RustProfile",
+        ["<leader>ry"] = "RustProfile record",
         ["<leader>rA"] = "TokioConsole",
       }
       for lhs, cmd in pairs(want) do
@@ -122,6 +123,36 @@ describe("second-round Rust IDE features", function()
     H.match(after, "pub fn used_renamed", true)
     vim.cmd("silent! undo") -- one step
     H.match(table.concat(vim.api.nvim_buf_get_lines(s.buf, 0, -1, false), "\n"), "pub fn used(", true)
+  end)
+
+  it(":RustRename opens the review tab; <CR> applies, one u takes it back", function()
+    need_dev()
+    local s = session()
+    local at = pos_of(s.buf, "pub fn used")
+    vim.api.nvim_win_set_cursor(0, { at[1], at[2] + 8 })
+    local V = require("xyno_rust.rename_view")
+    local tabs = #vim.api.nvim_list_tabpages()
+    local before = table.concat(vim.api.nvim_buf_get_lines(s.buf, 0, -1, false), "\n")
+    H.wait_for(function()
+      if not V.current() then
+        require("xyno_rust.rename_preview").rename("used_twice")
+      end
+      vim.wait(2000, function()
+        return V.current() ~= nil
+      end)
+      return V.current()
+    end, 90000, "the review tab")
+    H.eq(tabs + 1, #vim.api.nvim_list_tabpages())
+    local tree = table.concat(vim.api.nvim_buf_get_lines(V.current().tree, 0, -1, false), "\n")
+    H.match(tree, "Rename to used_twice", true)
+    H.match(tree, "[x]", true)
+    H.feed("<CR>")
+    H.eq(tabs, #vim.api.nvim_list_tabpages())
+    local after = table.concat(vim.api.nvim_buf_get_lines(s.buf, 0, -1, false), "\n")
+    H.match(after, "pub fn used_twice", true)
+    vim.api.nvim_set_current_buf(s.buf)
+    H.feed("u")
+    H.eq(before, table.concat(vim.api.nvim_buf_get_lines(s.buf, 0, -1, false), "\n"))
   end)
 
   it("rust-analyzer's own code lens offers Run / Debug titles over `fn main` (what the click handler maps)", function()

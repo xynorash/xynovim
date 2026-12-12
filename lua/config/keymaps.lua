@@ -194,12 +194,15 @@ vim.api.nvim_create_autocmd("LspAttach", {
       -- newer xyno-rust.nvim commands (rename preview, grouped usages, profile view, tokio-console);
       -- a pinned older plugin lacks them, so each key is set only when its command exists
       for _, k in ipairs({
-        { "<leader>rn", "RustRename", "Rename with a per-file diff preview" },
+        { "<leader>rn", "RustRename", "Rename with a diff preview (tick each edit)" },
         { "<leader>rU", "RustUsages", "Usages in the workspace, grouped (code / imports / tests / docs)" },
-        { "<leader>rY", "RustProfile", "Profile view (hot functions, call tree)" },
+        { "<leader>rY", "RustProfile", "Profile view (hot functions, call tree, flame, heat)" },
+        { "<leader>ry", "RustProfile record", "Profile: record a target with perf" },
         { "<leader>rA", "TokioConsole", "Async: tokio-console check / launch" },
       }) do
-        if vim.fn.exists(":" .. k[2]) == 2 then
+        -- (RustRenameUndo came with :RustProfile record: an older plugin has no subcommands)
+        local cmd = k[2]:match("^%S+")
+        if vim.fn.exists(":" .. cmd) == 2 and (cmd == k[2] or vim.fn.exists(":RustRenameUndo") == 2) then
           map("n", k[1], "<cmd>" .. k[2] .. "<cr>", k[3])
         end
       end
