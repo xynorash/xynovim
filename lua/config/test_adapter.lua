@@ -460,7 +460,11 @@ function M.results(spec, strategy_result)
           why = why .. "\n  left: " .. ad.left .. "\n right: " .. ad.right
         end
         local line = info.range and info.range[1] or 0
-        if panic and vim.endswith(realpath(info.path) or "", "/" .. panic.file) then
+        -- a doc-test panics in a generated file: its own name says which block of the source it is
+        local fence = info.doc and tonumber(t.name:match("%(line (%d+)%)"))
+        if fence then
+          line = fence - 1
+        elseif panic and vim.endswith(realpath(info.path) or "", "/" .. panic.file) then
           line = panic.line - 1
         end
         result.short = t.name .. ": " .. why
