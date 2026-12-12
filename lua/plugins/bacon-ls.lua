@@ -135,7 +135,7 @@ return {
           -- config.root_dir is the workspace root that root_dir above resolved (through cargo): it is
           -- the key itself, asking cargo for it again would only block the main loop
           local key = config.root_dir and rc.canon(config.root_dir) or rc.root((vim.uv.cwd() or ".") .. "/x")
-          local ctx = rc.get(key)
+          local ctx = require("config.rust_context_guard").get(key)
           local s = vim.deepcopy(bacon_ls_settings)
           s.cargo.extraArgs = rc.bacon_args(ctx)
           params.initializationOptions = s

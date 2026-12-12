@@ -816,7 +816,7 @@ function M.run_doctests()
     return vim.notify("no Cargo.toml found", vim.log.levels.WARN, { title = "tests" })
   end
   local cmd = { "cargo", "test", "--doc", "--workspace" }
-  vim.list_extend(cmd, rc.cargo_flags(rc.get(root)))
+  vim.list_extend(cmd, rc.cargo_flags(require("config.rust_context_guard").get(root)))
   local t0 = vim.uv.hrtime()
   local tmp = vim.fn.tempname()
   -- doctests compile and run the workspace's code (build.rs, proc macros, the examples): workspace trust first

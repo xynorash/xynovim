@@ -455,3 +455,110 @@ describe("rust-analyzer keys that said nothing", function()
     H.match(out, "none yet", true)
   end)
 end)
+
+describe("gr is not held back by the longer gr* maps (field test: 300 ms wait)", function()
+  it("fires at once in a Rust buffer with rust-analyzer attached", function()
+    H.need_rust()
+    local root = H.fixture("basic")
+    local job = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless" }, { rpc = true, cwd = root })
+    local function lua(code)
+      return vim.rpcrequest(job, "nvim_exec_lua", code, {})
+    end
+    local ok, e = pcall(function()
+      lua([[vim.cmd("edit src/lib.rs"); vim.cmd("doautocmd User VeryLazy")
+        vim.wait(30000, function() return #vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" }) > 0 end)
+        vim.wait(2000)
+        Snacks.picker.lsp_references = function() _G.fired = vim.uv.hrtime() end]])
+      lua([[_G.t0 = vim.uv.hrtime()]])
+      vim.rpcrequest(job, "nvim_input", "gr")
+      H.wait_for(function()
+        return lua([[return _G.fired ~= nil]])
+      end, 5000, "gr to fire")
+      local ms = lua([[return (_G.fired - _G.t0) / 1e6]])
+      H.ok(ms < 150, ("gr took %.0f ms (timeoutlen is 300)"):format(ms))
+    end)
+    vim.fn.jobstop(job)
+    assert(ok, e)
+  end)
+end)
+
+describe(":RustContext: a stored feature that no longer exists, and the statusline", function()
+  local function crate()
+    local dir = H.tmpdir()
+    vim.fn.mkdir(dir .. "/src", "p")
+    write(dir .. "/Cargo.toml", '[package]\nname = "ctxc"\nversion = "0.1.0"\nedition = "2021"\n[features]\nssr = []\n[workspace]\n')
+    write(dir .. "/src/lib.rs", "pub fn f() {}\n")
+    return require("xyno_rust.rust_context").root(dir .. "/src/lib.rs"), dir
+  end
+
+  local function stored(root, ctx)
+    local rc = require("xyno_rust.rust_context")
+    local get = rc.get
+    rc.get = function(r)
+      return r == root and vim.deepcopy(ctx) or nil
+    end
+    return function()
+      rc.get = get
+    end
+  end
+
+  it("drops only what the workspace does not declare, so cargo still runs", function()
+    H.need_rust()
+    require("lazy").load({ plugins = { "xyno-rust.nvim" } })
+    local root = crate()
+    local restore = stored(root, { all = false, features = { "ssr", "gone", "serde/derive", "ctxc/old" } })
+    local ctx = require("config.rust_context_guard").get(root)
+    restore()
+    H.eq({ "ssr", "serde/derive" }, ctx.features)
+    local flags = require("xyno_rust.rust_context").cargo_flags({ all = false, features = { "ssr" } })
+    local o = vim.system(vim.list_extend({ "cargo", "check", "--offline" }, flags), { cwd = root }):wait(60000)
+    H.eq(0, o.code, o.stderr)
+  end)
+
+  it("shows the stored choice in the statusline and nothing for the defaults", function()
+    local guard = require("config.rust_context_guard")
+    H.eq("", guard.format(nil))
+    H.eq("", guard.format({ all = true }))
+    H.eq("ctx ssr · wasm32-unknown-unknown", guard.format({ all = false, features = { "ssr" }, target = "wasm32-unknown-unknown" }))
+    H.eq("ctx default features", guard.format({ all = false, features = {} }))
+    H.need_rust()
+    require("lazy").load({ plugins = { "xyno-rust.nvim" } })
+    local root, dir = crate()
+    local restore = stored(root, { all = false, features = { "ssr" } })
+    vim.cmd("edit " .. vim.fn.fnameescape(dir .. "/src/lib.rs"))
+    guard.refresh()
+    local text = guard.status()
+    restore()
+    H.eq("ctx ssr", text)
+    H.very_lazy()
+    require("lazy").load({ plugins = { "lualine.nvim" } })
+    local found = false
+    for _, c in ipairs(require("lualine").get_config().sections.lualine_x) do
+      found = found or c[1] == guard.status
+    end
+    H.ok(found, "the component is in lualine_x")
+  end)
+end)
+
+describe("bacon-ls (re)started on an unsaved buffer (:RustRestart left clippy blind)", function()
+  it("sends the text of a modified buffer as a change, and nothing for a saved one", function()
+    local resync = require("config.clippy_resync")
+    local sent = {}
+    local client = {
+      notify = function(_, method, params)
+        sent[#sent + 1] = { method, params.contentChanges[1].text }
+        return true
+      end,
+    }
+    local path = H.tmpdir() .. "/a.rs"
+    write(path, "fn a() {}\n")
+    vim.cmd("edit " .. vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    H.not_ok(resync.resync(client, buf))
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "fn b() {}" })
+    H.ok(resync.resync(client, buf))
+    H.eq({ { "textDocument/didChange", "fn a() {}\nfn b() {}\n" } }, sent)
+    H.ok(#vim.api.nvim_get_autocmds({ group = "xynovim_clippy_resync", event = "LspAttach" }) == 1)
+    vim.bo[buf].modified = false
+  end)
+end)

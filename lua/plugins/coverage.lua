@@ -33,7 +33,7 @@ return {
         vim.list_extend(cmd, { "--workspace", "--ignore-run-fail", "--lcov", "--output-path", "target/lcov.info" })
         -- same features/target as the diagnostics (:RustContext)
         local rc = require("xyno_rust.rust_context")
-        vim.list_extend(cmd, rc.cargo_flags(rc.get(root)))
+        vim.list_extend(cmd, rc.cargo_flags(require("config.rust_context_guard").get(root)))
         -- cargo llvm-cov builds the workspace (build.rs, proc macros) and runs its tests: workspace trust first
         require("config.workspace_trust").system(cmd, {
           cwd = root,

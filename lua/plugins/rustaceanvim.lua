@@ -74,7 +74,8 @@ return {
           )
           -- nowait: this runs inside rustaceanvim's start, itself often inside another cargo.locate() wait
           local ctx = require("xyno_rust.rust_context")
-          local cargo = ctx.ra_cargo(ctx.get(ctx.root(root and (root .. "/x"), { nowait = true })))
+          local guard = require("config.rust_context_guard")
+          local cargo = ctx.ra_cargo(guard.get(ctx.root(root and (root .. "/x"), { nowait = true })))
           if cargo then
             local ra = settings["rust-analyzer"]
             ra.cargo = vim.tbl_extend("force", ra.cargo or {}, cargo)
