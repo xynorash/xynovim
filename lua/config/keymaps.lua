@@ -253,3 +253,28 @@ Snacks.toggle({
     require("config.ux").colorblind(state)
   end,
 }):map("<leader>uB")
+
+-- Line numbers (lua/config/line_numbers.lua): LazyVim's <leader>ul toggled them and <leader>uL toggled
+-- 'relativenumber'; ul is now off / back on, uL cycles the modes.
+Snacks.toggle({
+  name = "Line Numbers",
+  get = function()
+    return require("config.line_numbers").mode() ~= "off"
+  end,
+  set = function(state)
+    local ln = require("config.line_numbers")
+    if state ~= (ln.mode() ~= "off") then
+      ln.toggle()
+    end
+  end,
+}):map("<leader>ul")
+vim.keymap.set("n", "<leader>uL", function()
+  local mode = require("config.line_numbers").cycle()
+  vim.notify("Line numbers: " .. mode)
+end, { desc = "Line Numbers: cycle mode" })
+-- LazyVim registered "Toggle Relative Number" with which-key for the same key: replace that label
+Snacks.util.on_module("which-key", function()
+  require("which-key").add({
+    { "<leader>uL", desc = "Line Numbers: cycle mode", icon = { icon = "󰉻 ", color = "blue" } },
+  })
+end)

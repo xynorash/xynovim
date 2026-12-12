@@ -1,0 +1,615 @@
+-- Line numbers: the position in the file AND the distance from the cursor, side by side, on every code line
+-- (mode "both", the default), plus "hybrid", "relative", "absolute", "interval" and "off".
+--
+--   :XynoLineNumbers [both|hybrid|relative|absolute|interval|off|cycle|toggle|status|reset]
+--   <leader>uL  cycle the modes          <leader>ul  line numbers off / back on
+--
+-- Only code/file windows are touched: a normal or acwrite buffer in a non-floating window. Neo-tree,
+-- terminals, the dashboard, pickers, test / debug panels, quickfix, help and floats keep their gutter.
+--
+-- The gutter is still LazyVim's / snacks' statuscolumn (signs, breakpoints, git, coverage, folds and the fold
+-- click): this module only replaces the number segment in its output, so wrapped and virtual lines keep
+-- getting no number. The number column has a FIXED width (at least `min_digits`, and for the relative
+-- column a width taken from the window height), so the text does not move while the cursor moves, when the
+-- smart switching kicks in, or between files of up to 999999 lines.
+--
+-- Smart switching (hybrid and relative): plain absolute numbers in insert mode and in unfocused windows,
+-- relative again afterwards (the same idea as nvim-numbertoggle). Implemented by switching the window's
+-- 'relativenumber', which also makes Neovim redraw the column when the cursor moves.
+--
+-- Config, set before startup (e.g. top of lua/config/options.lua); a string is just the mode:
+--
+--   vim.g.xynovim_line_numbers = {
+--     mode = "both",          -- both | hybrid | relative | absolute | interval | off
+--     smart_insert = true,    -- hybrid/relative: absolute while in insert mode
+--     smart_unfocused = true, -- hybrid/relative: absolute in other windows and when the terminal loses focus
+--     interval = 10,          -- "interval": every n-th line and the current one
+--     min_width = 60,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
+--     min_digits = 6,         -- width of the absolute column (files with more lines get a wider one)
+--     marker = nil,           -- what marks the current line in the relative column of "both" (default ▸, > in ascii mode)
+--     exclude_filetypes = {}, -- more filetypes to leave alone
+--   }
+--
+-- A choice made at run time (command or keys) is saved in stdpath("state")/xynovim/line_numbers.json and wins
+-- over the configured mode until `:XynoLineNumbers reset`.
+local api = vim.api
+
+local M = {}
+
+M.MODES = { "both", "hybrid", "relative", "absolute", "interval", "off" }
+--- the order of `cycle` / <leader>uL ("off" is <leader>ul)
+M.CYCLE = { "both", "hybrid", "relative", "absolute", "interval" }
+
+--- what 'statuscolumn' is set to
+M.STATUSCOLUMN = "%!v:lua.require'config.line_numbers'.statuscolumn()"
+
+M.GROUPS = {
+  XynoLineNrAbs = "LineNr", -- the absolute number (and every number of "absolute" / "interval")
+  XynoLineNrRel = "LineNrAbove", -- relative distance
+  XynoLineNrAbove = "XynoLineNrRel",
+  XynoLineNrBelow = "XynoLineNrRel",
+  XynoLineNrCurrent = "CursorLineNr", -- the cursor line
+}
+
+local DEFAULTS = {
+  mode = "both",
+  smart_insert = true,
+  smart_unfocused = true,
+  interval = 10,
+  min_width = 60,
+  min_digits = 6,
+  marker = false,
+  exclude_filetypes = {},
+}
+
+local function is_mode(m)
+  return type(m) == "string" and vim.tbl_contains(M.MODES, m)
+end
+
+local function int(v, lo, hi)
+  return type(v) == "number" and v == math.floor(v) and v >= lo and v <= hi
+end
+
+local CHECK = {
+  mode = is_mode,
+  smart_insert = function(v)
+    return type(v) == "boolean"
+  end,
+  smart_unfocused = function(v)
+    return type(v) == "boolean"
+  end,
+  interval = function(v)
+    return int(v, 2, 1000)
+  end,
+  min_width = function(v)
+    return int(v, 0, 1000)
+  end,
+  min_digits = function(v)
+    return int(v, 1, 12)
+  end,
+  marker = function(v)
+    return type(v) == "string" and api.nvim_strwidth(v) == 1
+  end,
+  exclude_filetypes = function(v)
+    return type(v) == "table"
+  end,
+}
+
+local warned = {}
+
+local function warn(msg)
+  if warned[msg] then
+    return
+  end
+  warned[msg] = true
+  vim.schedule(function()
+    vim.notify("line numbers: " .. msg, vim.log.levels.WARN)
+  end)
+end
+
+--- The options of vim.g.xynovim_line_numbers over the defaults; bad values are reported and ignored.
+---@return table
+function M.read_config()
+  local o = vim.deepcopy(DEFAULTS)
+  local user = vim.g.xynovim_line_numbers
+  if user == nil then
+    return o
+  end
+  if type(user) == "string" then
+    user = { mode = user }
+  end
+  if type(user) ~= "table" then
+    warn("vim.g.xynovim_line_numbers must be a mode name or a table")
+    return o
+  end
+  for k, v in pairs(user) do
+    if CHECK[k] and CHECK[k](v) then
+      o[k] = v
+    else
+      warn(("vim.g.xynovim_line_numbers: invalid %s = %s (ignored)"):format(tostring(k), vim.inspect(v)))
+    end
+  end
+  return o
+end
+
+local cfg = DEFAULTS
+local excluded = {}
+local marker = "▸"
+local state = { mode = "both", last = "both", saved = false }
+local focused = true
+M._state = state
+
+local function refresh_config()
+  cfg = M.read_config()
+  excluded = {}
+  for _, ft in ipairs(cfg.exclude_filetypes) do
+    excluded[ft] = true
+  end
+  if cfg.marker then
+    marker = cfg.marker
+  else
+    local ui = package.loaded["config.ui"]
+    local ok, ascii = pcall(function()
+      return ui and ui.ascii_active()
+    end)
+    marker = (ok and ascii) and ">" or "▸"
+  end
+end
+
+-- ------------------------------------------------------------------ persistence
+
+function M.state_file()
+  return vim.fs.joinpath(vim.fn.stdpath("state"), "xynovim", "line_numbers.json")
+end
+
+local function load_state()
+  local f = io.open(M.state_file(), "r")
+  if not f then
+    return nil
+  end
+  local s = f:read("*a")
+  f:close()
+  local ok, data = pcall(vim.json.decode, s)
+  if ok and type(data) == "table" and is_mode(data.mode) then
+    return data
+  end
+  return nil
+end
+
+--- Atomic: a crash while writing leaves the previous choice.
+local function save_state()
+  local path = M.state_file()
+  local ok, err = pcall(function()
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    local tmp = path .. ".tmp" .. vim.uv.os_getpid()
+    local f = assert(io.open(tmp, "w"))
+    f:write(vim.json.encode({ mode = state.mode, last = state.last }))
+    f:close()
+    assert(vim.uv.fs_rename(tmp, path))
+  end)
+  state.saved = ok
+  if not ok then
+    warn("cannot save the choice in " .. path .. ": " .. tostring(err))
+  end
+end
+
+local function init_state()
+  refresh_config()
+  local saved = load_state()
+  state.saved = saved ~= nil
+  state.mode = saved and saved.mode or cfg.mode
+  local last = saved and saved.last
+  if not (is_mode(last) and last ~= "off") then
+    last = state.mode ~= "off" and state.mode or (cfg.mode ~= "off" and cfg.mode or "both")
+  end
+  state.last = last
+end
+
+-- ------------------------------------------------------------------ windows
+
+local function get(win, name)
+  return api.nvim_get_option_value(name, { win = win, scope = "local" })
+end
+
+local function put(win, name, value)
+  if get(win, name) ~= value then
+    api.nvim_set_option_value(name, value, { win = win, scope = "local" })
+  end
+end
+
+--- "code" for a window this module manages, "bigfile" for snacks' big files (native number column, only the
+--- options are set), nil for everything else (special windows keep their look).
+---@return "code"|"bigfile"|nil
+function M.kind(win)
+  local buf = api.nvim_win_get_buf(win)
+  local ft = vim.bo[buf].filetype
+  local bt = vim.bo[buf].buftype
+  if (bt ~= "" and bt ~= "acwrite") or excluded[ft] or vim.fn.win_gettype(win) == "popup" then
+    return nil
+  end
+  return ft == "bigfile" and "bigfile" or "code"
+end
+
+--- The mode as this window shows it before the smart switching: "both" in a narrow window is "hybrid".
+function M.effective_mode(win)
+  if state.mode == "both" and api.nvim_win_get_width(win) < cfg.min_width then
+    return "hybrid"
+  end
+  return state.mode
+end
+
+local function inserting()
+  return api.nvim_get_mode().mode:find("^[iR]") ~= nil
+end
+
+--- Should this code window have 'relativenumber'? `leaving` = it is about to lose the focus.
+local function want_rnu(win, leaving)
+  local mode = M.effective_mode(win)
+  if mode == "off" or mode == "absolute" then
+    return false
+  end
+  if mode == "hybrid" or mode == "relative" then
+    local current = win == api.nvim_get_current_win() and not leaving
+    if cfg.smart_unfocused and (not current or not focused) then
+      return false
+    end
+    if cfg.smart_insert and current and inserting() then
+      return false
+    end
+  end
+  return true
+end
+
+--- Set the window's options for the current mode.
+function M.apply(win, leaving)
+  if not api.nvim_win_is_valid(win) then
+    return
+  end
+  local kind = M.kind(win)
+  if not kind then
+    -- a split from a code window inherits 'relativenumber': special windows keep their current look
+    if get(win, "relativenumber") and not vim.go.relativenumber then
+      put(win, "relativenumber", false)
+    end
+    return
+  end
+  if kind == "bigfile" then
+    -- snacks cleared 'statuscolumn' there: the native column, so "both" can only look like "hybrid"
+    local buf = api.nvim_win_get_buf(win)
+    if state.mode == "off" then
+      put(win, "number", false)
+      vim.b[buf].xyno_ln_hidden = true
+    elseif vim.b[buf].xyno_ln_hidden then
+      put(win, "number", true)
+    end
+    put(win, "relativenumber", state.mode ~= "interval" and want_rnu(win, leaving))
+    return
+  end
+  -- 'number' is left to the user (:set nonumber hides the numbers in one window)
+  put(win, "relativenumber", get(win, "number") and want_rnu(win, leaving) or false)
+end
+
+--- 'statuscolumn' only shrinks when it is set again: do that after a change that can make it narrower.
+local function reset_width(win)
+  if api.nvim_win_is_valid(win) and get(win, "statuscolumn") == M.STATUSCOLUMN then
+    api.nvim_set_option_value("statuscolumn", M.STATUSCOLUMN, { win = win, scope = "local" })
+  end
+end
+
+function M.apply_all(resize)
+  for _, win in ipairs(api.nvim_list_wins()) do
+    M.apply(win)
+    if resize then
+      reset_width(win)
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ rendering
+
+local function pad(n, width)
+  local s = tostring(n)
+  return string.rep(" ", width - #s) .. s
+end
+
+--- width of the absolute / single number column, and of the relative column of "both"
+function M.widths(win)
+  local buf = api.nvim_win_get_buf(win)
+  local lines = api.nvim_buf_line_count(buf)
+  local abs = math.max(cfg.min_digits, #tostring(lines))
+  -- the largest distance the window can show: its height or the file, whichever is less
+  local rel = math.max(2, #tostring(math.max(1, math.min(api.nvim_win_get_height(win), lines) - 1)))
+  return abs, rel
+end
+
+local function hl(group, text)
+  return "%#" .. group .. "#" .. text
+end
+
+--- The number segment of one buffer line (no trailing space): statusline syntax.
+---@param style string  "both"|"hybrid"|"relative"|"absolute"|"interval"
+---@param relnum integer  distance from the cursor line, 0 on it
+---@param above boolean  the line is above the cursor
+function M.segment(style, lnum, relnum, above, abs_width, rel_width)
+  if relnum == 0 then
+    if style == "both" then
+      return hl("XynoLineNrCurrent", pad(lnum, abs_width) .. " " .. string.rep(" ", rel_width - 1) .. marker)
+    end
+    return hl("XynoLineNrCurrent", pad(style == "relative" and 0 or lnum, abs_width))
+  end
+  local side = above and "XynoLineNrAbove" or "XynoLineNrBelow"
+  if style == "both" then
+    -- (a distance wider than the column only happens for treesitter-context's lines far above)
+    local rel = #tostring(relnum) <= rel_width and pad(relnum, rel_width) or string.rep(" ", rel_width)
+    return hl("XynoLineNrAbs", pad(lnum, abs_width)) .. " " .. hl(side, rel)
+  elseif style == "hybrid" or style == "relative" then
+    return hl(side, pad(relnum, abs_width))
+  elseif style == "interval" then
+    return hl("XynoLineNrAbs", lnum % cfg.interval == 0 and pad(lnum, abs_width) or string.rep(" ", abs_width))
+  end
+  return hl("XynoLineNrAbs", pad(lnum, abs_width))
+end
+
+--- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows.
+function M.statuscolumn()
+  local lazyvim = _G.LazyVim
+  local base = lazyvim and lazyvim.statuscolumn() or ""
+  local virtnum = vim.v.virtnum
+  if base == "" or virtnum ~= 0 then
+    return base
+  end
+  local win = vim.g.statusline_winid
+  if M.kind(win) ~= "code" then
+    return base
+  end
+  local number, rnu = get(win, "number"), get(win, "relativenumber")
+  if not (number or rnu) then
+    return base
+  end
+  local style
+  if state.mode == "off" then
+    style = "off"
+  elseif state.mode == "absolute" or state.mode == "interval" then
+    style = state.mode
+  elseif not rnu then
+    style = "absolute" -- smart switching, or 'norelativenumber' set by hand
+  else
+    style = M.effective_mode(win)
+  end
+  local segment = ""
+  if style ~= "off" then
+    local lnum, relnum = vim.v.lnum, vim.v.relnum
+    local abs_width, rel_width = M.widths(win)
+    local above = relnum ~= 0 and lnum < api.nvim_win_get_cursor(win)[1]
+    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width)
+    segment = "%=" .. segment .. "%* "
+  end
+  -- snacks renders the number as "%=<digits> "
+  local out = base:gsub("%%=%d+ ", function()
+    return segment
+  end, 1)
+  return out
+end
+
+-- ------------------------------------------------------------------ changing the mode
+
+local function redraw()
+  pcall(vim.cmd, "redraw!")
+end
+
+---@param mode string
+---@param opts? { persist?: boolean }
+function M.set(mode, opts)
+  if not is_mode(mode) then
+    vim.notify("line numbers: unknown mode " .. tostring(mode), vim.log.levels.ERROR)
+    return false
+  end
+  refresh_config()
+  state.mode = mode
+  if mode ~= "off" then
+    state.last = mode
+  end
+  if not (opts and opts.persist == false) then
+    save_state()
+  end
+  M.apply_all(true)
+  redraw()
+  return true
+end
+
+function M.mode()
+  return state.mode
+end
+
+function M.cycle()
+  local i = 0
+  for k, m in ipairs(M.CYCLE) do
+    if m == state.mode then
+      i = k
+    end
+  end
+  M.set(state.mode == "off" and state.last or M.CYCLE[i % #M.CYCLE + 1])
+  return state.mode
+end
+
+function M.toggle()
+  M.set(state.mode == "off" and state.last or "off")
+  return state.mode
+end
+
+--- Forget the saved choice and go back to the configured mode.
+function M.reset()
+  os.remove(M.state_file())
+  init_state()
+  M.apply_all(true)
+  redraw()
+  return state.mode
+end
+
+function M.describe()
+  local win = api.nvim_get_current_win()
+  local lines = {
+    ("mode: %s (%s; configured: %s)"):format(state.mode, state.saved and "saved choice" or "from the config", cfg.mode),
+  }
+  local kind = M.kind(win)
+  if kind == "code" then
+    local abs, rel = M.widths(win)
+    local shown = state.mode
+    if (shown == "both" or shown == "hybrid" or shown == "relative") and not get(win, "relativenumber") then
+      shown = "absolute"
+    elseif shown == "both" then
+      shown = M.effective_mode(win)
+    end
+    if not get(win, "number") then
+      shown = "off ('nonumber' set in this window)"
+    end
+    lines[#lines + 1] = ("this window: shows %s; column widths: number %d, relative %d"):format(shown, abs, rel)
+  elseif kind == "bigfile" then
+    lines[#lines + 1] = "this window: big file, native number column"
+  else
+    lines[#lines + 1] = "this window: special window, left as it is"
+  end
+  lines[#lines + 1] = ("smart switching (hybrid/relative): insert %s, unfocused %s; interval %d; both -> hybrid below %d columns"):format(
+    cfg.smart_insert and "on" or "off",
+    cfg.smart_unfocused and "on" or "off",
+    cfg.interval,
+    cfg.min_width
+  )
+  lines[#lines + 1] = "state file: " .. M.state_file()
+  return table.concat(lines, "\n")
+end
+
+local function command(c)
+  local arg = c.fargs[1] or "status"
+  if arg == "status" then
+    vim.notify(M.describe())
+    return
+  end
+  if arg == "cycle" then
+    M.cycle()
+  elseif arg == "toggle" then
+    M.toggle()
+  elseif arg == "reset" then
+    M.reset()
+  elseif not M.set(arg) then
+    return
+  end
+  vim.notify("Line numbers: " .. state.mode)
+end
+
+-- ------------------------------------------------------------------ setup
+
+local function default_highlights()
+  for group, link in pairs(M.GROUPS) do
+    api.nvim_set_hl(0, group, { link = link, default = true })
+  end
+end
+
+local function autocommands()
+  local group = api.nvim_create_augroup("xynovim_line_numbers", { clear = true })
+  local function au(events, opts)
+    opts.group = group
+    api.nvim_create_autocmd(events, opts)
+  end
+  local function apply_buf(buf)
+    M.apply(api.nvim_get_current_win())
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      M.apply(win)
+    end
+  end
+  au({ "BufWinEnter", "BufEnter", "WinEnter", "TermOpen" }, {
+    callback = function(ev)
+      apply_buf(ev.buf)
+    end,
+  })
+  au("WinLeave", {
+    callback = function()
+      M.apply(api.nvim_get_current_win(), true)
+    end,
+  })
+  au("ModeChanged", {
+    pattern = { "*:[iR]*", "[iR]*:*" },
+    callback = function()
+      M.apply(api.nvim_get_current_win())
+    end,
+  })
+  au("FocusLost", {
+    callback = function()
+      focused = false
+      M.apply_all()
+    end,
+  })
+  au("FocusGained", {
+    callback = function()
+      focused = true
+      M.apply_all()
+    end,
+  })
+  -- a plugin sets 'filetype' / 'buftype' and its window options after the buffer is shown: look again
+  au("FileType", {
+    callback = function(ev)
+      apply_buf(ev.buf)
+      vim.schedule(M.apply_all)
+    end,
+  })
+  au("OptionSet", {
+    pattern = "buftype",
+    callback = function()
+      vim.schedule(M.apply_all)
+    end,
+  })
+  au("WinResized", {
+    callback = function()
+      for _, win in ipairs(vim.v.event.windows or {}) do
+        M.apply(win)
+        reset_width(win)
+      end
+    end,
+  })
+  au("VimEnter", {
+    callback = function()
+      M.apply_all()
+    end,
+  })
+  au("User", {
+    pattern = "VeryLazy",
+    callback = function()
+      refresh_config() -- config.ui is up: the ascii marker
+      M.apply_all()
+    end,
+  })
+  au("ColorScheme", { callback = default_highlights })
+end
+
+local setup_done = false
+
+function M.setup()
+  if setup_done then
+    return
+  end
+  setup_done = true
+  init_state()
+  default_highlights()
+  -- LazyVim's options set 'statuscolumn' just before: wrap it (our function calls LazyVim's)
+  vim.o.statuscolumn = M.STATUSCOLUMN
+  autocommands()
+  api.nvim_create_user_command("XynoLineNumbers", command, {
+    nargs = "?",
+    desc = "Line numbers: both | hybrid | relative | absolute | interval | off | cycle | toggle | status | reset",
+    complete = function(lead)
+      local all = vim.list_extend(vim.list_slice(M.MODES), { "cycle", "toggle", "status", "reset" })
+      return vim.tbl_filter(function(m)
+        return vim.startswith(m, lead)
+      end, all)
+    end,
+  })
+end
+
+--- Re-read vim.g.xynovim_line_numbers and apply (the configured mode only when nothing is saved).
+function M.reload()
+  init_state()
+  M.apply_all(true)
+  redraw()
+end
+
+return M

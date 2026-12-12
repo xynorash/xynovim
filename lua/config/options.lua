@@ -26,7 +26,11 @@ if vim.uv.fs_stat(cargo_bin) then
   end
 end
 
+-- Line numbers: absolute and relative side by side in code windows (lua/config/line_numbers.lua,
+-- :XynoLineNumbers, vim.g.xynovim_line_numbers). The global 'relativenumber' stays off: the module sets it
+-- per code window, so special windows keep their look. It also wraps LazyVim's 'statuscolumn' (set just before).
 vim.opt.relativenumber = false
+require("config.line_numbers").setup()
 vim.g.autoformat = false
 
 -- Floats (hover, signature help, diagnostics, completion docs) get a rounded

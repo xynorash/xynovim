@@ -98,6 +98,9 @@ M.HIGH_CONTRAST_GROUPS = {
   "LineNr",
   "LineNrAbove",
   "LineNrBelow",
+  "XynoLineNrAbs",
+  "XynoLineNrRel",
+  "XynoLineNrCurrent",
   "NonText",
   "Whitespace",
   "SpecialKey",
@@ -1357,6 +1360,16 @@ function M.setup()
   local xyno = {
     XynoPopupNormal = { fg = fg, bg = float_bg },
     XynoPopupBorder = { fg = lift(border, float_bg, 3.0), bg = float_bg }, -- non-text: 3:1
+    -- line numbers (config/line_numbers.lua): absolute dimmed (3.5:1), relative brighter (the hint grey,
+    -- 5.3:1: it is what counts like 7j are read from), the cursor line bright and bold on the caret band
+    XynoLineNrAbs = { fg = num },
+    -- high contrast lifts both greys to 7:1, where they look alike: the distance is bold there, so the two
+    -- columns do not differ by colour alone
+    XynoLineNrRel = { fg = C.ANNOTATIONS_COLOR, bold = vim.g.xynovim_contrast == "high" },
+    XynoLineNrAbove = { link = "XynoLineNrRel" },
+    XynoLineNrBelow = { link = "XynoLineNrRel" },
+    -- no bg: it takes the caret band from CursorLineNr, and the DAP stopped line keeps its own band
+    XynoLineNrCurrent = { fg = bright, bold = true },
     XynoPopupTitle = { fg = bright, bg = float_bg, bold = true },
     XynoPopupFooter = { fg = sub, bg = float_bg },
     -- file tree name with an error in it (config/ui_chrome.lua): >= 4.5:1 on the editor background and on the selected row
