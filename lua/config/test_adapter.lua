@@ -426,6 +426,24 @@ function M.results(spec, strategy_result)
       matches = t and { t } or {}
     end
     local result
+    -- a debugged test whose output did not say (the debugger was stopped, the program killed): the exit code does
+    if #matches == 0 and x.dap and info.name then
+      local t = {
+        name = info.name,
+        crate = info.binary,
+        status = strategy_result.code == 0 and "passed" or "failed",
+        output = { ("the debugged test ended with exit code %s"):format(tostring(strategy_result.code)) },
+      }
+      parsed.tests[#parsed.tests + 1] = t
+      matches = { t }
+    end
+    -- one test was debugged: all the program printed is that test's output (libtest ran with --nocapture)
+    if x.dap and #matches == 1 then
+      local all = T.one_test_output(read(log), info.name)
+      if #all > #matches[1].output then
+        matches[1].output = all
+      end
+    end
     if #matches > 0 then
       local status, t = status_of(matches)
       result = {
@@ -507,7 +525,16 @@ function M.wrap(adapter)
       local data = run_args.tree:data()
       local info = data.type == "test" and M.test_info(data)
       if spec and spec.context and info then
-        spec.context.xyno = { infos = { info }, positions = { data }, root = info.root }
+        spec.context.xyno = { infos = { info }, positions = { data }, root = info.root, dap = true }
+        if type(spec.strategy) == "table" then
+          -- the adapter's default is a terminal buffer that neotest never sees, so a failing test came back with
+          -- no output at all: the program writes to the debug console (REPL) and neotest records it
+          if spec.strategy.type == "lldb" then
+            spec.strategy.console = "internalConsole"
+          else
+            spec.strategy.terminal = "console"
+          end
+        end
       end
       return spec
     end

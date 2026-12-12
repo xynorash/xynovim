@@ -157,6 +157,12 @@ local function strip_harness(lines, name)
   return trim_blank(out)
 end
 
+--- The output of a libtest run of exactly one test (a debugged test): everything it printed, without the report
+--- around it.
+function M.one_test_output(text, name)
+  return strip_harness(lines_of(text), name)
+end
+
 --- A nextest output block -> the lines shown under the test: `[stdout]` / `[stderr]` sections that have
 --- something in them.
 local function nextest_output(block, name)
@@ -776,7 +782,9 @@ function M.render(run)
       (s.not_run or 0) > 0 and ("  " .. s.not_run .. " not run") or ""
     )
   local bits = {}
-  if s.time or run.wall then
+  if run.rerun_wall then
+    bits[#bits + 1] = "last rerun " .. secs(run.rerun_wall)
+  elseif s.time or run.wall then
     bits[#bits + 1] = secs(s.time or run.wall) .. (s.time and run.wall and (" (wall " .. secs(run.wall) .. ")") or "")
   end
   local profile = p.profile or run.profile
@@ -903,7 +911,15 @@ function M.render(run)
         )
         if t.status ~= "passed" or #t.output > 0 then
           local ad = t.status == "failed" and M.assert_diff(t.output)
-          if ad then
+          if ad and ad.kind == "ne" then
+            -- assert_ne! failed because the two are the same: there is no difference to show
+            add(
+              ("  assert_ne! failed%s: both sides are %s"):format(ad.message and (": " .. ad.message) or "", ad.left),
+              "Special",
+              entry
+            )
+            add("")
+          elseif ad then
             add(("  assert_%s! failed%s"):format(ad.kind, ad.message and (": " .. ad.message) or ""), "Special", entry)
             for _, d in ipairs(ad.diff) do
               local r = add(
@@ -1310,9 +1326,11 @@ function M.consumer(client)
       end
       table.sort(failed_ids)
     end
+    -- read now: `rerun_failed` clears the flag as soon as neotest returns, before the scheduled part runs
+    local rerun = M.state.rerunning
     vim.schedule(function()
       local prev = M.state.run
-      if M.state.rerunning and prev then
+      if rerun and prev then
         -- a rerun of some tests: they replace their old rows, the rest of the run stays
         parsed, ids, positions, failed_ids = M.merge_rerun(prev, parsed, ids, positions)
         root = root or prev.root
@@ -1322,7 +1340,9 @@ function M.consumer(client)
       M.state.log = log
       local run = {
         parsed = parsed,
-        wall = wall,
+        -- after a rerun of some tests the run's duration is not this one's
+        rerun_wall = rerun and prev and wall or nil,
+        wall = not (rerun and prev) and wall or nil,
         profile = parsed.profile,
         coverage = M.state.coverage,
         ids = ids,
