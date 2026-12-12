@@ -1697,10 +1697,15 @@ describe("README layout and path claims", function()
       env[k] = vim.env[k]
     end
     local r = vim
-      .system(
-        { vim.fn.exepath("nvim"), "--headless", "+checkhealth xynovim", "+w! " .. out, "+qa!" },
-        { env = env, clear_env = true, text = true }
-      )
+      .system({
+        vim.fn.exepath("nvim"),
+        "--headless",
+        "+checkhealth xynovim",
+        -- 0.13 fills the report asynchronously: write it only once it is complete
+        "+lua vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 50)",
+        "+w! " .. out,
+        "+qa!",
+      }, { env = env, clear_env = true, text = true })
       :wait(90000)
     H.eq(0, r.code, "child :checkhealth xynovim: " .. (r.stderr or ""))
     H.match(read(out), "xynovim", true)

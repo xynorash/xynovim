@@ -80,6 +80,7 @@ local ENV_LIMITS = {
   { "xyno_clipboard", "no clipboard tool", "a machine without wl-copy/xclip/xsel" },
   { "vim%.health", "focus%-events", "terminal/tmux option of the machine running the child (headless has no UI)" },
   { "vim%.health", "True color support", "same: no UI in the headless child" },
+  { "vim%.health", "^Graphics protocol: not supported", "0.13's vim.ui.img check: the child has no terminal" },
   -- Neovim / upstream plugin behaviour
   {
     "vim%.pack",
@@ -123,6 +124,28 @@ local BENIGN_MESSAGE = {
   "^xyno%-clipboard: no clipboard tool found",
 }
 
+-- Deprecated Neovim APIs that a THIRD-PARTY plugin still calls on 0.13 (removal in 0.15): { plugin, name,
+-- reason }. Not fixable here (third-party code is not edited); keyed by the caller, so the same API called by
+-- this config or by a xyno plugin still fails. Upstream state as searched on 2026-12-13 is in each reason.
+local KNOWN_UPSTREAM = {
+  { "bufferline.nvim", "vim.F.if_nil", "github.com/akinsho/bufferline.nvim/issues/1054, fix in open PR 1051" },
+  { "diffview.nvim", "vim.F.if_nil", "diffview/path.lua; no issue found, last upstream push 2024-08" },
+  { "kulala.nvim", "vim.F.npcall", "kulala/config/parser.lua; no issue found (now dont-be-evil-company/kulala.nvim)" },
+}
+
+local function known_upstream(d)
+  for _, k in ipairs(KNOWN_UPSTREAM) do
+    if d.from == k[1] and d.name == k[2] then
+      return true
+    end
+  end
+  return false
+end
+
+-- v:errmsg that is Neovim's own: 0.13's vim.lsp health check runs `silent! syntax clear healthLspCurBuf`
+-- before the group exists (runtime/lua/vim/lsp/health.lua), which shows nothing but sets v:errmsg.
+local BENIGN_ERRMSG = "E28: No such highlight group name: healthLspCurBuf"
+
 -- --------------------------------------------------------------------- the child
 
 local CHILD = [[
@@ -130,8 +153,21 @@ local out = assert(vim.env.XYNO_GUARD_OUT)
 local root = assert(vim.env.XYNO_GUARD_ROOT)
 local rec = { deprecations = {}, notes = {}, steps = {} }
 local deprecate = vim.deprecate
+-- the first caller outside Neovim's own runtime: a plugin's directory name, else the file
+local function caller()
+  local runtime = vim.env.VIMRUNTIME
+  for level = 3, 30 do
+    local info = debug.getinfo(level, "S")
+    if not info then break end
+    local src = info.source
+    if src:sub(1, 1) == "@" and not src:find(runtime, 1, true) and not src:find("^@vim/") then
+      return src:match("/(xyno%-[%w]+%.nvim)/") or src:match("/lazy/([^/]+)/") or src:sub(2)
+    end
+  end
+  return "?"
+end
 vim.deprecate = function(name, alt, ver, plugin, backtrace)
-  rec.deprecations[#rec.deprecations + 1] = ("%s -> %s (remove in %s, %s)"):format(name, alt or "?", ver or "?", plugin or "nvim")
+  rec.deprecations[#rec.deprecations + 1] = { from = caller(), name = name, alt = alt or "?", ver = ver or "?" }
   return deprecate(name, alt, ver, plugin, backtrace)
 end
 local function note(msg, level)
@@ -364,7 +400,7 @@ for _, mode in ipairs({ "pinned", "dev" }) do
         end
       end
       H.eq({}, bad, "unexpected :messages lines")
-      H.eq("", d.errmsg or "", "v:errmsg")
+      H.eq("", d.errmsg == BENIGN_ERRMSG and "" or d.errmsg or "", "v:errmsg")
       local codes = {}
       for _, n in ipairs(d.notes) do
         local c = n.msg:match("E%d%d%d+:")
@@ -377,7 +413,13 @@ for _, mode in ipairs({ "pinned", "dev" }) do
 
     it("calls vim.deprecate nowhere and lazy.nvim has no spec notifications", function()
       local d = result(mode)
-      H.eq({}, d.deprecations, "vim.deprecate calls (the API a plugin or this config still uses)")
+      local bad = {}
+      for _, x in ipairs(d.deprecations) do
+        if not known_upstream(x) then
+          bad[("%s: %s -> %s (remove in %s)"):format(x.from, x.name, x.alt, x.ver)] = true
+        end
+      end
+      H.eq({}, vim.tbl_keys(bad), "vim.deprecate calls (the API a plugin or this config still uses)")
       H.eq({}, d.spec_notifs, "lazy.nvim spec notifications")
     end)
 
@@ -450,6 +492,14 @@ describe("warnings guard allowlist", function()
     for _, e in ipairs(ENV_LIMITS) do
       H.ok(#e == 3 and e[3] ~= "", "entry without a reason: " .. vim.inspect(e))
       H.ok(#e[2] >= 3 and e[2] ~= ".*", "catch-all entry: " .. vim.inspect(e))
+    end
+  end)
+  it("excuses a deprecation only for the third-party plugin it names", function()
+    H.ok(known_upstream({ from = "bufferline.nvim", name = "vim.F.if_nil" }))
+    H.not_ok(known_upstream({ from = "xyno-rust.nvim", name = "vim.F.if_nil" }))
+    H.not_ok(known_upstream({ from = "bufferline.nvim", name = "vim.F.npcall" }))
+    for _, k in ipairs(KNOWN_UPSTREAM) do
+      H.ok(#k == 3 and k[3] ~= "" and not k[1]:find("^xyno"), vim.inspect(k))
     end
   end)
   it("lets a made-up finding fail", function()

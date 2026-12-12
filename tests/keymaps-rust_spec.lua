@@ -1058,9 +1058,18 @@ describe("rust_assist", function()
       H.eq(0, #calls)
     end)
 
-    it("18. vim.npcall is shimmed to vim.F.npcall", function()
+    it("18. vim.npcall exists: native on 0.13, shimmed to vim.F.npcall before", function()
       H.ok(vim.npcall, "vim.npcall exists")
-      H.eq(vim.F.npcall, vim.npcall)
+      if vim.fn.has("nvim-0.13") == 0 then
+        H.eq(vim.F.npcall, vim.npcall)
+      end
+      H.is_nil(vim.npcall(error, "boom"))
+      H.eq(
+        2,
+        vim.npcall(function()
+          return 2
+        end)
+      )
     end)
 
     it("18. results land in the quickfix list (real rust-analyzer)", function()
