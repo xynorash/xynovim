@@ -691,17 +691,19 @@ function M.note_saved(root, file, t)
   if not ok then
     return
   end
-  local only = vim.fs.normalize(vim.uv.fs_realpath(file) or file)
+  local changed = {}
   for name, h in pairs(fp.files) do
-    local full = (name:sub(1, 1) == "/" or name:match("^%a:[/\\]")) and name or (key .. "/" .. name)
-    if e.files[name] ~= h and vim.fs.normalize(vim.uv.fs_realpath(full) or full) ~= only then
-      return
+    if e.files[name] ~= h then
+      changed[#changed + 1] = name
     end
   end
   for name in pairs(e.files) do
     if fp.files[name] == nil then
       return
     end
+  end
+  if not require("xynovim.pathid").only_saved(key, changed, file) then
+    return
   end
   session[key] = { hash = fp.hash, files = fp.files }
 end

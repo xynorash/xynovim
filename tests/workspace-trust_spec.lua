@@ -367,10 +367,6 @@ describe("workspace trust gate with live servers", function()
     "an untrusted build.rs does not run; trusting restarts rust-analyzer and it runs; revoking restricts again",
     function()
       H.need_rust()
-      H.known_issue(
-        { "windows" },
-        "live rust-analyzer started in a canary crate reports procMacro.enable true although the workspace is untrusted (windows-latest run 43436212295; cause not diagnosed, live rust-analyzer flows are already a known issue there)"
-      )
       stop_all()
       local canary = H.tmpdir() .. "/canary.txt"
       local dir = canary_crate(canary)
