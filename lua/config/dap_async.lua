@@ -106,11 +106,28 @@ local function restore_view(v)
   vim.fn.winrestview(v.view)
 end
 
+--- Note which sessions have a step under way (a step over a long call keeps the program running).
+function M.setup()
+  local listeners = require("dap").listeners
+  for _, command in ipairs({ "next", "stepIn", "stepOut", "stepBack" }) do
+    listeners.before[command]["xyno_async_step"] = function(session)
+      session.xyno_stepping = true
+    end
+  end
+  listeners.after.event_stopped["xyno_async_step"] = function(session)
+    vim.schedule(function()
+      session.xyno_stepping = nil
+    end)
+  end
+end
+
 --- Is this `stopped` event the answer to our pause, so that continuing undoes only what we did? A
---- breakpoint, a step, or a fault of the program (any signal but SIGSTOP) is the program's own stop.
-function M.is_own_pause(body)
+--- breakpoint, the end of a step the user started, or a fault of the program (any signal but SIGSTOP) is
+--- the program's own stop. The reason CodeLLDB gives a pause varies ("pause", "exception" with SIGSTOP,
+--- "step" on macOS), so it decides nothing by itself.
+function M.is_own_pause(body, stepping)
   local reason = body.reason or ""
-  if body.hitBreakpointIds or reason:find("breakpoint", 1, true) or reason == "step" then
+  if body.hitBreakpointIds or reason:find("breakpoint", 1, true) or (reason == "step" and stepping) then
     return false
   end
   local signal = (body.description or ""):match("SIG%u+")
@@ -136,7 +153,7 @@ local function snapshot_running(dap, session, cb)
     end
     dap.listeners.after.event_stopped[key] = nil
     -- only our own pause is undone: a breakpoint hit at the same moment stays stopped
-    local ours = M.is_own_pause(body)
+    local ours = M.is_own_pause(body, session.xyno_stepping)
     read_stopped(session, function(data)
       data.snapshot = ours or nil
       data.stop = { reason = body.reason, description = body.description }

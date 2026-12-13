@@ -129,6 +129,8 @@ describe("async view: data and drawing", function()
       { reason = "unknown" },
       { reason = "exception", description = "signal SIGSTOP" },
       { reason = "signal", description = "SIGSTOP" },
+      -- macOS (arm64, CI run 49052033838): the pause arrives as "step" although nothing was stepping
+      { reason = "step" },
     }) do
       H.eq(true, A.is_own_pause(body), vim.inspect(body))
     end
@@ -137,12 +139,12 @@ describe("async view: data and drawing", function()
       { reason = "breakpoint" },
       { reason = "function breakpoint" },
       { reason = "data breakpoint" },
-      { reason = "step" },
       { reason = "exception", description = "signal SIGSEGV: invalid address" },
       { reason = "exception", description = "signal SIGABRT" },
     }) do
       H.eq(false, A.is_own_pause(body), vim.inspect(body))
     end
+    H.eq(false, A.is_own_pause({ reason = "step" }, true), "a step that was under way finishing")
   end)
 
   it("without a session the command says so", function()

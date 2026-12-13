@@ -436,6 +436,7 @@ return {
           require("dap").listeners.on_config["xynovim_rust_lldb"] = rust_lldb_init
           require("config.dap_panic").setup()
           require("config.dap_values").setup()
+          require("config.dap_async").setup()
           -- once per project: stack frames are threads; the tasks are in the async view (config/dap_async.lua)
           require("dap").listeners.after.event_initialized["xynovim_tokio_hint"] = function()
             require("config.dap_async").hint()
