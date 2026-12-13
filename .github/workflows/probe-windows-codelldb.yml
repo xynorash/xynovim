@@ -37,63 +37,19 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
       - name: Bootstrap
         run: scripts\bootstrap.ps1
-      - name: Neovim alone - resize a terminal window as its process ends
-        run: |
-          $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
-          foreach ($settle in '0', '1') {
-            foreach ($n in 1..4) {
-              $env:PROBE_SETTLE = $settle
-              $proc = Start-Process nvim -ArgumentList '--clean','--headless','-S',"$ws/probe/term.lua" -NoNewWindow -PassThru -RedirectStandardOutput "t.out" -RedirectStandardError "t.err"
-              if (-not $proc.WaitForExit(120000)) { $proc.Kill(); Write-Host "TIMEOUT term" }
-              $cycles = (Get-Content t.out,t.err -ErrorAction SilentlyContinue | Select-String 'PROBE cycle' | Measure-Object).Count
-              Write-Host ("TERMPROBE settle={0} run {1} exit 0x{2:X8} cycles {3}" -f $settle, $n, $proc.ExitCode, $cycles)
-            }
-          }
-      - name: Session-end crash, before and after
-        if: always()
-        run: |
-          $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
-          $rt = "$env:RUNNER_TEMP" -replace '\\','/'
-          git worktree add "$env:RUNNER_TEMP/old" ce0825b708b2a04a2d2249a31c7b7e388cd3eaa2 2>&1 | Select-Object -Last 1
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/oldcfg" | Out-Null
-          cmd /c mklink /J "$env:RUNNER_TEMP\oldcfg\nvim" "$env:RUNNER_TEMP\old"
-          $env:PROBE_DIR = "$ws/probe"
-          $env:XYNO_TEST_TMP = "$rt/xt"
-          New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
-          $env:XYNO_SPEC = "$ws/probe/crash_base.lua"
-          foreach ($tree in 'old', 'new') {
-            foreach ($wide in '0', '1') {
-              foreach ($n in 1..4) {
-                if ($tree -eq 'old') { $env:XDG_CONFIG_HOME = "$rt/oldcfg"; $runner = "$rt/old/tests/runner.lua" }
-                else { $env:XDG_CONFIG_HOME = $null; $runner = "$ws/tests/runner.lua" }
-                $env:PROBE_WIDE = $wide
-                $name = "$tree-wide$wide-$n"
-                $proc = Start-Process nvim -ArgumentList '--headless','-S',$runner -NoNewWindow -PassThru -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err"
-                if (-not $proc.WaitForExit(300000)) { $proc.Kill(); Write-Host "TIMEOUT $name" }
-                $cycles = (Get-Content "$name.out" -ErrorAction SilentlyContinue | Select-String 'PROBE terminated true' | Measure-Object).Count
-                Write-Host ("CRASHPROBE {0} exit 0x{1:X8} cycles {2}" -f $name, $proc.ExitCode, $cycles)
-              }
-            }
-          }
       - name: Debugger specs
-        if: always()
-        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
-      - name: PDB records of the locals of work()
+        run: scripts\test.ps1 --timeout 400 -v dap-memory debug-async dap-controls dap-neotest-coverage layout-narrow
+      - name: Value spec, three times, traced
         if: always()
         run: |
-          $d = "$env:RUNNER_TEMP/pdbvalues"
-          Copy-Item -Recurse "$env:GITHUB_WORKSPACE/tests/fixtures/debug-values" $d
-          Push-Location $d
-          cargo build --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 2
-          $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe'
-          $pdb = (Get-ChildItem -Recurse -Filter debug_values.pdb target | Select-Object -First 1).FullName
-          $syms = & $pdbutil dump -symbols $pdb
-          $start = ($syms | Select-String 'S_GPROC32.*`debug_values::work`|S_LPROC32.*`debug_values::work`|PROC32.*debug_values::work`' | Select-Object -First 1).LineNumber
-          Write-Host "work at line $start"
-          if ($start) {
-            foreach ($l in ($syms | Select-Object -Skip ($start - 1) -First 260)) {
-              Write-Host "PDB $l"
-              if ($l -match 'S_END') { break }
+          foreach ($n in 1..3) {
+            $env:PROBE_TRACE = "$env:RUNNER_TEMP/trace$n.log" -replace '\\','/'
+            Write-Host "=== run $n"
+            scripts\test.ps1 --timeout 400 -v debug-values
+            Write-Host "--- trace $n (failures and the tail)"
+            if (Test-Path $env:PROBE_TRACE) {
+              Get-Content $env:PROBE_TRACE | Select-String -Pattern 'NOTICE|STEP|NEOTEST|MESSAGES|neotest.log|dap.log|files' -Context 0,8 | Select-Object -First 30
+              Write-Host "--- tail"
+              Get-Content $env:PROBE_TRACE -Tail 60
             }
           }
-          Pop-Location
