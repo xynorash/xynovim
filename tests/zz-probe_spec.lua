@@ -1,4 +1,4 @@
--- xyno-timeout: 900
+-- xyno-timeout: 600
 local H = require("xynotest.helpers")
 local function say(...)
   local t = {}
@@ -11,49 +11,27 @@ local function say(...)
 end
 
 describe("probe", function()
-  it("the raw output of neotest runs on windows", function()
+  it("the size of a job's pseudo console", function()
     H.console_for_ptys()
-    vim.env.RUST_TEST_THREADS = "1"
-    local dir = vim.uv.fs_realpath(H.tmpdir())
-    vim.fn.system({ "cp", "-r", H.fixtures .. "/failing-tests/.", dir })
-    vim.cmd.cd(vim.fn.fnameescape(dir))
-    vim.cmd.edit("src/lib.rs")
-    H.very_lazy()
-    local buf = vim.api.nvim_get_current_buf()
-    H.wait_lsp("rust-analyzer", buf, 120000)
-    local status = require("xyno_rust.lsp_status")
-    vim.wait(180000, function()
-      return status.component():match("^RA ready") ~= nil
-    end, 200)
-    local T = require("config.test_ui")
-    local A = require("config.test_adapter")
-    local real = A.results
-    A.results = function(spec, strategy_result)
-      require("nio").scheduler()
-      local f = io.open(strategy_result.output, "rb")
-      local text = f:read("*a")
-      f:close()
-      say("command", table.concat(spec.command, " "))
-      say("output bytes", #text, "columns", vim.o.columns)
-      for i = 1, math.min(#text, 9000), 700 do
-        say("raw", vim.inspect(text:sub(i, i + 699)))
-      end
-      return real(spec, strategy_result)
+    local function run(cmd, opts)
+      local out = {}
+      local id = vim.fn.jobstart(cmd, vim.tbl_extend("force", { pty = true, on_stdout = function(_, d)
+        out[#out + 1] = table.concat(d, "\n")
+      end }, opts))
+      vim.fn.jobwait({ id }, 30000)
+      vim.wait(500)
+      return table.concat(out)
     end
-    for _, nextest in ipairs({ true, false }) do
-      if not nextest then
-        A.use_nextest = function()
-          return false
-        end
-      end
-      T.state.run = nil
-      require("nio").run(function()
-        require("neotest").run.run(vim.fn.expand("%"))
-      end)
-      vim.wait(150000, function()
-        return T.state.run ~= nil
-      end, 200)
-      vim.wait(5000)
+    local cmd = { "powershell", "-NoProfile", "-Command", "'SIZE ' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight + ' buffer ' + [Console]::BufferWidth + 'x' + [Console]::BufferHeight" }
+    say("120x40", vim.inspect(run(cmd, { width = 120, height = 40 })))
+    say("none", vim.inspect(run(cmd, {})))
+    say("1000x50", vim.inspect(run(cmd, { width = 1000, height = 50 })))
+    require("lazy").load({ plugins = { "neotest" } })
+    say("strategies", require("neotest.config").strategies)
+    local lines = {}
+    for i = 1, 60 do
+      lines[#lines + 1] = "Write-Host line" .. i .. "; "
     end
+    say("scroll", vim.inspect(run({ "powershell", "-NoProfile", "-Command", table.concat(lines) .. "Write-Host; Write-Host; Write-Host end" }, { width = 120, height = 40 })))
   end)
 end)
