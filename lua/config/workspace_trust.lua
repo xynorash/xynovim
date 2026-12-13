@@ -445,6 +445,13 @@ function M.prompt(key)
   if asked[key] then
     return
   end
+  -- the worktree of an agent session (lua/xynovim/sessions): its build.rs is the agent's work, opened to be
+  -- reviewed. It stays restricted without a question in the way (the banner names :RustTrust add).
+  if require("xynovim.sessions.paths").in_worktree(key) then
+    asked[key] = true
+    banner(key)
+    return
+  end
   if not plugin() then
     asked[key] = true
     banner(key)
