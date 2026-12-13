@@ -35,6 +35,11 @@ return {
           require("config.workspace_trust").guard_neotest(client)
           return {}
         end,
+        -- ignored tests and build failures reported as such (config/neotest_results.lua)
+        xyno_results = function()
+          require("config.neotest_results").install()
+          return {}
+        end,
         xyno_panel = function(client)
           require("config.test_ui").consumer(client)
         end,

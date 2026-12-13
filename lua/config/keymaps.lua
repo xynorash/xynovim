@@ -24,6 +24,12 @@ do
   vim.keymap.set({ "n", "x" }, "<leader>r" .. key, not_bound(key), { desc = "which_key_ignore" })
 end
 
+-- One stub is visible to which-key on purpose. With only hidden maps under <leader>r it had nothing to show for
+-- `Space r`, gave the keys back after 'timeoutlen', and Vim read `l` + `r<key>` again: a key typed after a pause
+-- replaced a character and auto-save wrote it (reproduced: `hello` became `hvllo`). With one entry to show,
+-- which-key keeps the popup open and takes the next key itself.
+vim.keymap.set({ "n", "x" }, "<leader>r?", not_bound("?"), { desc = "Rust maps work in Rust buffers" })
+
 -- rust-analyzer commands that rustaceanvim exposes but nothing bound.
 -- Buffer-local, set on rust-analyzer attach (scheduled so we also win over
 -- the lang.rust extra's own on_attach maps). <leader>r is free: the
@@ -127,7 +133,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
       end, "Move item up")
 
       -- Inspect
-      map("n", "<leader>rm", rust("expandMacro"), "Expand macro (recursive)")
+      map("n", "<leader>rm", function()
+        require("config.rust_assist").expand_macro()
+      end, "Expand macro (recursive)")
       map("n", "<leader>rh", function()
         vim.cmd.RustLsp({ "view", "hir" })
       end, "View HIR")
@@ -219,7 +227,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
       -- Server
       map("n", "<leader>rR", rust("reloadWorkspace"), "Reload workspace")
-      map("n", "<leader>rP", rust("rebuildProcMacros"), "Rebuild proc macros")
+      map("n", "<leader>rP", function()
+        require("config.rust_assist").rebuild_proc_macros()
+      end, "Rebuild proc macros")
+      map("n", "<leader>dr", function()
+        require("config.rust_assist").debuggables()
+      end, "Rust Debuggables")
 
       -- (code actions: <leader>ca)
       set_rename(ev.buf)

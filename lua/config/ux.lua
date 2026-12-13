@@ -121,6 +121,11 @@ function M.snippets_allowed(ctx)
   if before:match("[^%.]%.[%w_]*$") then
     return false
   end
+  -- get_node reads the last parsed tree: right after typing `//` or a quote it was still the old one (no
+  -- comment, no string there) and the guard let a snippet through. Parse the cursor line first.
+  pcall(function()
+    vim.treesitter.get_parser(ctx.bufnr):parse({ ctx.cursor[1] - 1, ctx.cursor[1] })
+  end)
   local ok, node = pcall(vim.treesitter.get_node, {
     bufnr = ctx.bufnr,
     pos = { ctx.cursor[1] - 1, math.max(ctx.cursor[2] - 1, 0) },
@@ -145,6 +150,69 @@ function M.snippets_allowed(ctx)
     node = node:parent()
   end
   return true
+end
+
+--- Whether the cursor of a completion context is inside a string or a comment.
+function M.in_literal(ctx)
+  pcall(function()
+    vim.treesitter.get_parser(ctx.bufnr):parse({ ctx.cursor[1] - 1, ctx.cursor[1] })
+  end)
+  local ok, node = pcall(vim.treesitter.get_node, {
+    bufnr = ctx.bufnr,
+    pos = { ctx.cursor[1] - 1, math.max(ctx.cursor[2] - 1, 0) },
+  })
+  while ok and node do
+    local t = node:type()
+    local _, _, erow, ecol = node:range()
+    local behind = t:find("literal$") and erow == ctx.cursor[1] - 1 and ecol <= ctx.cursor[2]
+    if (t:find("string") or t:find("comment")) and not behind then
+      return true
+    end
+    node = node:parent()
+  end
+  return false
+end
+
+--- Whether <CR> takes the highlighted completion item. An item you moved to yourself: always. An item the menu
+--- only preselected: not inside a string or comment (prose: Enter means a new line), and only if what you typed
+--- is how it starts; a fuzzy match (`abt` for `alphabet`) is not something Enter may put into the buffer.
+--- With nothing typed (right after `.` or `::`) the preselected item is taken as before.
+---@param explicit boolean you selected the item
+---@param item { label: string, filterText?: string }
+---@param keyword string what has been typed of the word
+---@param literal boolean the cursor is in a string or comment
+function M.enter_accepts(explicit, item, keyword, literal)
+  if explicit then
+    return true
+  end
+  if literal then
+    return false
+  end
+  keyword = keyword:lower()
+  for _, text in pairs({ item.filterText, item.label }) do
+    if text:lower():sub(1, #keyword) == keyword then
+      return true
+    end
+  end
+  return false
+end
+
+--- blink.cmp's <CR>: accept or fall through to the newline.
+function M.blink_enter(cmp)
+  if not cmp.is_menu_visible() then
+    return
+  end
+  local list = require("blink.cmp.completion.list")
+  local item = list.get_selected_item()
+  if not item then
+    return
+  end
+  local context = require("blink.cmp.completion.trigger.context")
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local literal = M.in_literal({ bufnr = vim.api.nvim_get_current_buf(), cursor = cursor })
+  if M.enter_accepts(list.is_explicitly_selected, item, context.get_keyword(), literal) then
+    return cmp.accept()
+  end
 end
 
 -- Right-click menu --------------------------------------------------------

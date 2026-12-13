@@ -102,11 +102,14 @@ function M.check()
     elseif path then
       vim.health.ok(("%s (%s)%s: %s"):format(bin, where, v and (" " .. v) or "", purpose))
     else
+      local command = require("xynovim.install_hints").command(bin)
       local hint = mason and "install it with :Mason or put it on PATH" or "install it and put it on PATH"
       if bin == "rust-analyzer" then
         hint = "rustup component add rust-analyzer (or put a rust-analyzer binary on PATH)"
       end
-      vim.health[level](("%s not found: %s"):format(bin, purpose), hint)
+      -- the exact command to type, after the purpose
+      local run = command and (" [install: " .. command .. "]") or ""
+      vim.health[level](("%s not found: %s%s"):format(bin, purpose, run), hint)
     end
     ::continue::
   end
@@ -212,6 +215,41 @@ function M.check()
     end
   end
 
+  -- what other plugins' checks report as missing: one place with the command to type
+  local hints = require("xynovim.install_hints")
+  vim.health.start("xynovim: optional tools of plugins")
+  for _, t in ipairs(hints.OPTIONAL) do
+    if vim.fn.executable(t[1]) ~= 1 then
+      local command = hints.command(t[3])
+      vim.health.info(("%s not installed (%s)%s"):format(t[1], t[2], command and (": " .. command) or ""))
+    end
+  end
+  local orphans = hints.orphans()
+  if #orphans > 0 then
+    vim.health.info(
+      ("%d plugin directories the config no longer uses (%s): run :Lazy clean"):format(
+        #orphans,
+        table.concat(orphans, ", ")
+      )
+    )
+  end
+  if vim.env.TMUX then
+    vim.health.start("xynovim: tmux")
+    local missing = hints.tmux_missing(function(option)
+      local o = vim.system({ "tmux", "show-options", "-gqv", option }, { text = true }):wait(5000) -- trust: read-only asks the tmux server for an option
+      if o.code ~= 0 or vim.trim(o.stdout) == "" then
+        o = vim.system({ "tmux", "show-options", "-sqv", option }, { text = true }):wait(5000) -- trust: read-only asks the tmux server for an option
+      end
+      return o.code == 0 and o.stdout or nil
+    end)
+    for _, m in ipairs(missing) do
+      vim.health.info(("add to tmux.conf (%s): %s"):format(m[2], m[1]))
+    end
+    if #missing == 0 then
+      vim.health.ok("the tmux settings the terminal features need are on")
+    end
+  end
+
   vim.health.start("xynovim: blink.cmp binary")
   for _, l in ipairs(require("config.blink_binary").report()) do
     vim.health[l[1]](l[2])
@@ -223,6 +261,7 @@ function M.check()
     return
   end
   local out = vim
+    -- trust: read-only lists installed rustup components, runs no project code
     .system({ "rustup", "component", "list", "--toolchain", "stable", "--installed" }, { text = true })
     :wait(10000)
   if out.code ~= 0 then
@@ -242,6 +281,7 @@ function M.check()
   end
   -- :RustContext's target step lists the installed targets: web/WASM crates need this one
   local targets = vim
+    -- trust: read-only lists installed rustup targets, runs no project code
     .system({ "rustup", "target", "list", "--toolchain", "stable", "--installed" }, { text = true })
     :wait(10000)
   if targets.code == 0 then

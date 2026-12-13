@@ -69,6 +69,22 @@ return {
     "Wansmer/treesj",
     dependencies = { "nvim-treesitter/nvim-treesitter" },
     keys = { { "<leader>cj", "<cmd>TSJToggle<cr>", desc = "Split/join (treesitter)" } },
-    opts = { use_default_keymaps = false, max_join_length = 160 },
+    opts = function()
+      local utils = require("treesj.langs.utils")
+      return {
+        use_default_keymaps = false,
+        max_join_length = 160,
+        -- the upstream Rust preset has no match body: on `match x { .. }` the key did nothing. Arms keep their
+        -- own commas (they are part of the arm node), so split and join both leave valid Rust.
+        langs = {
+          rust = {
+            -- join is not recursive: the stock block preset strips `{ }` from a one-expression arm, which without
+            -- a comma is not Rust any more (`1 => 2 _ => 3`)
+            match_block = utils.set_preset_for_statement({ join = { force_insert = "", recursive = false } }),
+            match_expression = { target_nodes = { "match_block" } },
+          },
+        },
+      }
+    end,
   },
 }

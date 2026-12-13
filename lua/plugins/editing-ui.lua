@@ -14,8 +14,8 @@ return {
           -- the source is part of the format ("if_many" put it in front)
           source = false,
           -- a glyph per severity (shape, not only colour), config/ui.lua
-          prefix = function(d)
-            return require("config.ui").prefix(d)
+          prefix = function(d, i, total)
+            return require("config.ui").prefix(d, i, total)
           end,
           format = function(d)
             return require("config.ux").diagnostic_text(d)
@@ -64,6 +64,15 @@ return {
   {
     "saghen/blink.cmp",
     opts = {
+      -- <CR> takes a completion you chose, or one that starts with what you typed; see config.ux.enter_accepts
+      keymap = {
+        ["<CR>"] = {
+          function(cmp)
+            return require("config.ux").blink_enter(cmp)
+          end,
+          "fallback",
+        },
+      },
       sources = {
         providers = {
           snippets = {
@@ -199,6 +208,24 @@ return {
         "Struct",
         "Trait",
       }
+    end,
+  },
+
+  -- Problems panel: one line per problem. A bacon-ls item carries the whole rendered rustc text (about 14
+  -- lines) and Trouble drew all of them for every entry; the full text is in the float (<leader>cd) and in the
+  -- preview of the location.
+  {
+    "folke/trouble.nvim",
+    opts = function(_, opts)
+      opts.formatters = opts.formatters or {}
+      opts.formatters.xyno_message = function(ctx)
+        local head = vim.split(ctx.item.message or "", "\n", { plain = true, trimempty = true })[1] or ""
+        return { text = head }
+      end
+      opts.modes = opts.modes or {}
+      opts.modes.diagnostics = vim.tbl_deep_extend("force", opts.modes.diagnostics or {}, {
+        format = "{severity_icon} {xyno_message} {item.source} {code} {pos}",
+      })
     end,
   },
 

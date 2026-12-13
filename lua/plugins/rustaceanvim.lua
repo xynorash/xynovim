@@ -63,8 +63,11 @@ return {
         -- the user exported is kept. Only this server: cargo / rustc / other servers are untouched.
         cmd_env = { MALLOC_ARENA_MAX = vim.env.MALLOC_ARENA_MAX or "2" },
         -- A crashed server is restarted (xyno_rust.rust_restart).
-        on_exit = function(...)
-          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(...)
+        on_exit = function(code, signal, client_id)
+          if require("config.ra_standalone").retired[client_id] then
+            return -- replaced by a standalone server that knows more files
+          end
+          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(code, signal, client_id)
         end,
         -- Layer the per-project Cargo context (:RustContext) over the defaults.
         settings = function(root, default_settings)
@@ -74,7 +77,8 @@ return {
           )
           -- nowait: this runs inside rustaceanvim's start, itself often inside another cargo.locate() wait
           local ctx = require("xyno_rust.rust_context")
-          local cargo = ctx.ra_cargo(ctx.get(ctx.root(root and (root .. "/x"), { nowait = true })))
+          local guard = require("config.rust_context_guard")
+          local cargo = ctx.ra_cargo(guard.get(ctx.root(root and (root .. "/x"), { nowait = true })))
           if cargo then
             local ra = settings["rust-analyzer"]
             ra.cargo = vim.tbl_extend("force", ra.cargo or {}, cargo)
@@ -216,6 +220,15 @@ return {
     "mrcjkb/rustaceanvim",
     opts = function(_, opts)
       -- runs when rustaceanvim loads, before its ftplugin creates the client (see the comment on top)
+      require("config.ra_toolchain").install() -- first: the wrappers nest
+      require("config.ra_standalone").install()
+      opts.server = opts.server or {}
+      opts.server.reuse_client = function(client, config)
+        return require("config.ra_standalone").reuse_client(client, config)
+      end
+      opts.server.before_init = function(params, config)
+        require("config.ra_standalone").before_init(params, config)
+      end
       local dir = vim.fn.stdpath("data") .. "/lazy/nvim-dap"
       if not package.loaded["dap"] and vim.uv.fs_stat(dir) then
         vim.opt.rtp:append(dir)

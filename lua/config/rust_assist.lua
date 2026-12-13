@@ -248,8 +248,15 @@ function M.move_item(direction)
   local client = ra.get_active_rustaceanvim_clients(0)[1]
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding or "utf-8")
   params.direction = direction
-  ra.buf_request(0, "experimental/moveItem", params, function(_, edits, ctx)
-    if not edits or #edits == 0 or not vim.api.nvim_buf_is_valid(ctx.bufnr) then
+  ra.buf_request(0, "experimental/moveItem", params, function(err, edits, ctx)
+    if err then
+      return vim.notify("move item: " .. tostring(err.message or err), vim.log.levels.WARN)
+    end
+    if not edits or #edits == 0 then
+      -- the key did something: say why nothing moved
+      return vim.notify("Nothing to move " .. direction:lower() .. " here", vim.log.levels.INFO)
+    end
+    if not vim.api.nvim_buf_is_valid(ctx.bufnr) then
       return
     end
     local cursor = { edits[1].range.start.line }
@@ -278,6 +285,79 @@ function M.move_item(direction)
     end
     vim.lsp.util.apply_text_edits(edits, ctx.bufnr, client.offset_encoding or "utf-8")
     pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, cursor[1]), cursor[2] or 0 })
+  end)
+end
+
+--- <leader>rP: rustaceanvim sends the request and says nothing, ever.
+function M.rebuild_proc_macros()
+  vim.notify(
+    "Rebuilding proc macros ... (the statusline shows rust-analyzer busy until it is done)",
+    vim.log.levels.INFO
+  )
+  vim.cmd.RustLsp("rebuildProcMacros")
+end
+
+--- Derives rust-analyzer has no expansion for: they are compiler built-ins, not proc macros.
+local BUILTIN_DERIVES = {
+  Clone = true,
+  Copy = true,
+  Debug = true,
+  Default = true,
+  Eq = true,
+  Hash = true,
+  Ord = true,
+  PartialEq = true,
+  PartialOrd = true,
+}
+
+--- Whether the cursor is on a built-in derive name inside `#[derive(..)]`.
+function M.on_builtin_derive()
+  local line = vim.api.nvim_get_current_line()
+  local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  local from, to = line:find("#%[derive%b()%]")
+  if not from or col < from or col > to then
+    return false
+  end
+  local s, e = col, col
+  while s > 1 and line:sub(s - 1, s - 1):match("[%w_]") do
+    s = s - 1
+  end
+  while e <= #line and line:sub(e, e):match("[%w_]") do
+    e = e + 1
+  end
+  return BUILTIN_DERIVES[line:sub(s, e - 1)] == true
+end
+
+--- <leader>rm: rust-analyzer answers nothing for built-in derives and the like, and rustaceanvim then says
+--- "No macro under cursor!". :MacroExpand (xyno-macros.nvim) expands those through `cargo expand`.
+function M.expand_macro()
+  if vim.fn.exists(":MacroExpand") == 2 and M.on_builtin_derive() then
+    return vim.cmd("MacroExpand")
+  end
+  vim.cmd.RustLsp("expandMacro")
+end
+
+--- <leader>dr: before rust-analyzer has loaded the project its list of runnables is empty and rustaceanvim
+--- then does nothing at all.
+function M.debuggables()
+  local ra = require("rustaceanvim.rust_analyzer")
+  if not ra.get_active_rustaceanvim_clients(0)[1] then
+    return vim.cmd.RustLsp("debuggables") -- no client to ask first: rustaceanvim's own handling
+  end
+  local params = { textDocument = vim.lsp.util.make_text_document_params(), position = nil }
+  ra.buf_request(0, "experimental/runnables", params, function(err, result)
+    for _, r in ipairs(not err and result or {}) do
+      local args = r.args and r.args.cargoArgs
+      if args and args[1] ~= "check" then
+        return vim.cmd.RustLsp("debuggables")
+      end
+    end
+    vim.notify(
+      "Rust debuggables: none yet"
+        .. (err and (": " .. tostring(err.message or err)) or " (rust-analyzer may still be loading the project)")
+        .. ". Try again when the statusline says rust-analyzer is ready.",
+      vim.log.levels.WARN
+    )
   end)
 end
 

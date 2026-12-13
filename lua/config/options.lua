@@ -81,3 +81,6 @@ require("config.rainbow_boot").setup()
 
 -- Right-click menu, Neovide, opt-in colourblind palette.
 require("config.ux").setup()
+
+-- a restarted bacon-ls must hear about unsaved text again
+require("config.clippy_resync").setup()

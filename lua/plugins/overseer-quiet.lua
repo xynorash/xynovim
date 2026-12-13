@@ -4,6 +4,19 @@
 -- keep the rest (status, disposal); other overseer tasks keep theirs.
 return {
   "stevearc/overseer.nvim",
+  -- cargo tasks get the :RustContext features / target (config/overseer_context.lua)
+  init = function()
+    vim.api.nvim_create_autocmd("User", {
+      pattern = "LazyLoad",
+      callback = function(ev)
+        if ev.data == "overseer.nvim" then
+          vim.schedule(function()
+            require("config.overseer_context").setup()
+          end)
+        end
+      end,
+    })
+  end,
   opts = function(_, opts)
     opts.component_aliases = opts.component_aliases or {}
     opts.component_aliases.default_neotest = opts.component_aliases.default_neotest

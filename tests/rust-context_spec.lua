@@ -205,7 +205,7 @@ describe("rust_context", function()
 
     it("bacon_ls before_init rebuilds init options and settings from bacon_args(ctx)", function()
       local def = plugin_opts("nvim-lspconfig").servers.bacon_ls
-      local root = crate('[package]\nname = "p"\n')
+      local root = crate('[package]\nname = "p"\n[features]\nssr = []\n') -- declares what is stored below
       notes()
       local default_args = { "--workspace", "--all-features", "--no-deps", "--keep-going" }
       H.eq(default_args, def.init_options.cargo.extraArgs, "precondition: defaults")

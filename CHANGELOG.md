@@ -2,6 +2,11 @@
 
 All notable changes to this config are documented here.
 
+## Known gaps fixed
+
+- The entries of `docs/KNOWN_ISSUES.md` under "Fixed since the last version of this list" that start with Keys, Diagnostics and tests, Rust projects, and Editing and UI; each has a spec in `tests/known-issues_spec.lua`.
+- `:checkhealth xynovim` prints the command for every tool it finds missing, the tmux lines, unused plugin directories and how to retry a blink.cmp download.
+
 ## [Unreleased]
 
 - Integration 2026-12-13 (branch `next`, local, not pushed): `chore/pin-xyno-sandbox`, `feat/line-numbers` and `fix/nvim-0.13` merged. One integration fix: the headless "plain session" children of `tests/clipboard-e2e_spec.lua` skip xyno-clipboard's walk for a `herdr` ancestor, so a suite started inside herdr no longer fails 2 checks. Whole suite on Neovim 0.13.0: 1441 passed, 2 failed, 24 skipped (574 s); on 0.12.7: 1436 passed, 3 failed, 28 skipped (615 s). The failures are of the machine (an empty system `rg`; on 0.12.7 also a temporary Neovim binary under `/tmp`, which the sandbox hides), see the README's test section.
