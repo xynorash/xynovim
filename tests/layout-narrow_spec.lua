@@ -108,3 +108,97 @@ describe("dap-ui layouts", function()
     end)
   end)
 end)
+
+-- The file tree took 40 of the 93 columns, stayed open after a file was picked, and spent its first row on the
+-- full path of the project.
+describe("file tree", function()
+  local function project()
+    local dir = vim.fs.normalize(vim.uv.fs_realpath(H.tmpdir())) .. "/myproject"
+    vim.fn.mkdir(dir, "p")
+    vim.fn.writefile({ "alpha" }, dir .. "/alpha.txt")
+    vim.cmd.cd(vim.fn.fnameescape(dir))
+    return dir
+  end
+
+  local function tree_win()
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "neo-tree" then
+        return w
+      end
+    end
+  end
+
+  local function open_tree(dir)
+    vim.cmd("silent! only | enew!")
+    require("lazy").load({ plugins = { "neo-tree.nvim" } })
+    require("neo-tree.command").execute({ action = "focus", dir = dir })
+    local win = H.wait_for(tree_win, 8000, "tree window")
+    H.wait_for(function()
+      local l = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
+      return table.concat(l, "\n"):find("alpha.txt", 1, true)
+    end, 8000, "tree drawn")
+    return win
+  end
+
+  local function close_tree()
+    require("neo-tree.command").execute({ action = "close" })
+  end
+
+  local function open_alpha(win)
+    vim.api.nvim_set_current_win(win)
+    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    for i, l in ipairs(lines) do
+      if l:find("alpha.txt", 1, true) then
+        vim.api.nvim_win_set_cursor(win, { i, 0 })
+      end
+    end
+    H.feed("<cr>")
+    H.wait_for(function()
+      return vim.api.nvim_buf_get_name(0):match("alpha%.txt$")
+    end, 5000, "the file opened")
+  end
+
+  it("is narrower in a narrow editor: a quarter or so, between 24 and 40 columns", function()
+    with_columns(93, function()
+      H.eq(26, narrow.tree_width())
+    end)
+    with_columns(60, function()
+      H.eq(24, narrow.tree_width())
+    end)
+    with_columns(200, function()
+      H.eq(40, narrow.tree_width())
+    end)
+    with_columns(93, function()
+      local win = open_tree(project())
+      H.eq(26, vim.api.nvim_win_get_width(win))
+      close_tree()
+    end)
+  end)
+
+  it("closes after a file is picked at 93 columns, stays open in a wide editor", function()
+    with_columns(93, function()
+      local win = open_tree(project())
+      open_alpha(win)
+      H.wait_for(function()
+        return tree_win() == nil
+      end, 5000, "the tree closed")
+    end)
+    with_columns(200, function()
+      local win = open_tree(project())
+      open_alpha(win)
+      vim.wait(300)
+      H.ok(tree_win(), "the wide editor keeps the tree")
+      close_tree()
+    end)
+  end)
+
+  it("names the project folder on its first row, not the whole path", function()
+    with_columns(93, function()
+      local win = open_tree(project())
+      local first = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, 1, false)[1]
+      H.has(first, "myproject")
+      H.not_ok(first:find("/", 1, true), "a path on the first row: " .. first)
+      close_tree()
+    end)
+  end)
+end)
