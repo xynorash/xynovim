@@ -101,7 +101,8 @@ class NoDebugInfo(Exception):
 
 def is_library(path):
     p = (path or "").replace("\\", "/")
-    return "/cargo/registry/" in p or "/.cargo/git/" in p or p.startswith("/rustc/") or "/lib/rustlib/" in p
+    # by the layout below CARGO_HOME, not its name: it is `~/.cargo` for most people, anything for some
+    return "/registry/src/" in p or "/git/checkouts/" in p or p.startswith("/rustc/") or "/lib/rustlib/" in p
 
 
 def strip_generics(name):

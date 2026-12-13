@@ -91,6 +91,28 @@ describe("async view: data and drawing", function()
     H.has(table.concat(lines, "\n"), "the program is not stopped")
   end)
 
+  it("knows dependency code in the default cargo home and in a moved one", function()
+    for _, home in ipairs({ "/home/u/.cargo", "/opt/sdk/cargo", "C:\\Users\\u\\.cargo" }) do
+      local path = home .. "/registry/src/index.crates.io-1/tokio-1.0.0/src/a.rs"
+      local lines, marks = A.render({
+        ok = true,
+        tasks = {
+          {
+            kind = "spawned",
+            id = 1,
+            state = "waiting",
+            tree = { kind = "async", name = "dep::f", state = "await", file = path, line = 3, children = {} },
+          },
+        },
+      })
+      local dim = false
+      for _, m in ipairs(marks) do
+        dim = dim or (m.group == "Comment" and lines[m.line + 1]:sub(m.col + 1, m.end_col) == "dep::f")
+      end
+      H.ok(dim, "a dependency frame is dimmed: " .. path)
+    end
+  end)
+
   it("shortens dependency and std paths", function()
     H.eq(
       "tokio-1.54.2/src/sync/mutex.rs",
@@ -147,7 +169,16 @@ local function session_setup()
     local dir = vim.uv.fs_realpath(H.tmpdir())
     vim.fn.system({ "cp", "-r", H.fixtures .. "/async-tasks/.", dir })
     H.very_lazy()
-    local b = vim.system({ "cargo", "build" }, { cwd = dir, text = true }):wait(400000)
+    -- dependencies live under `~/.cargo` unless CARGO_HOME says otherwise: build from a home spelled that
+    -- way wherever this machine keeps it, so library frames are told apart in the layout most people have
+    local env
+    if vim.fn.has("win32") ~= 1 then
+      local home = vim.env.CARGO_HOME or (vim.env.HOME .. "/.cargo")
+      local link = vim.uv.fs_realpath(H.tmpdir()) .. "/.cargo"
+      H.ok(vim.uv.fs_symlink(vim.uv.fs_realpath(home), link), "link " .. link .. " to " .. home)
+      env = { CARGO_HOME = link }
+    end
+    local b = vim.system({ "cargo", "build" }, { cwd = dir, text = true, env = env }):wait(400000)
     H.eq(0, b.code, "building the fixture: " .. (b.stderr or ""))
     local line, tag = {}, {}
     for i, l in ipairs(vim.fn.readfile(dir .. "/src/main.rs")) do

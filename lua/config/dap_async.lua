@@ -201,8 +201,9 @@ end
 
 local function is_library(path)
   local p = (path or ""):gsub("\\", "/")
-  return p:find("/cargo/registry/", 1, true) ~= nil
-    or p:find("/.cargo/git/", 1, true) ~= nil
+  -- by the layout below CARGO_HOME, not its name (`~/.cargo` by default)
+  return p:find("/registry/src/", 1, true) ~= nil
+    or p:find("/git/checkouts/", 1, true) ~= nil
     or p:find("^/rustc/") ~= nil
     or p:find("/lib/rustlib/", 1, true) ~= nil
 end
