@@ -147,6 +147,8 @@ function H.checkhealth(name, timeout_ms)
   H.wait_for(function()
     return vim.bo[buf].filetype == "checkhealth"
   end, timeout_ms or 60000, ":checkhealth " .. (name or ""))
+  -- LazyVim maps `q` in the report from a scheduled callback: run it now, or it hits the wiped buffer later
+  vim.wait(100)
   return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 end
 
