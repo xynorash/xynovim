@@ -101,7 +101,8 @@ describe("SECURITY.md", function()
   it("says how to report and what the sandbox is not", function()
     H.match(sec, "Report a vulnerability", true)
     H.match(sec, "seatbelt, not a jail", true)
-    H.match(sec, "The network stays open", true)
+    H.match(sec, "The network is filtered, not closed", true)
+    H.match(sec, "--die-with-parent", true)
     H.match(sec, "No sandbox on Windows or macOS", true)
   end)
 
@@ -278,5 +279,26 @@ describe("scripts/ts_locks.lua (macOS treesitter 'Lock file appears stale')", fu
     local clear = text:find("ts_locks.clear_all", 1, true)
     local install = text:find("TS.install(missing", 1, true)
     H.ok(clear < install, "before TS.install")
+  end)
+end)
+
+describe("scripts/ts_half.lua (a parser build killed before its queries were installed)", function()
+  it("names the languages that have a parser but not the queries nvim-treesitter ships for them", function()
+    local root = H.tmpdir()
+    local parsers, queries, src = root .. "/parser", root .. "/queries", root .. "/src"
+    for _, d in ipairs({ parsers, queries .. "/whole", src .. "/whole", src .. "/half", src .. "/absent" }) do
+      vim.fn.mkdir(d, "p")
+    end
+    for _, lang in ipairs({ "whole", "half", "noqueries" }) do
+      vim.fn.writefile({ "" }, parsers .. "/" .. lang .. ".so")
+    end
+    local half = dofile(repo .. "/scripts/ts_half.lua")
+    H.eq({ "half" }, half.find({ "whole", "half", "noqueries", "absent" }, parsers, queries, src))
+  end)
+
+  it("provision.lua counts them as missing and reinstalls with force (a plain install skips them)", function()
+    local text = read("scripts/provision.lua")
+    H.match(text, "ts_half.find(", true)
+    H.match(text, "TS.install(missing, { force = true, summary = true })", true)
   end)
 end)
