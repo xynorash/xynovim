@@ -118,6 +118,7 @@ describe("async view: data and drawing", function()
       "tokio-1.54.2/src/sync/mutex.rs",
       A.short_path("/c/registry/src/index.crates.io-1949/tokio-1.54.2/src/sync/mutex.rs")
     )
+    H.eq("src/main.rs", A.short_path(vim.fn.getcwd() .. "\\src\\main.rs"))
     H.eq("library/core/src/a.rs", A.short_path("/rustc/abc123/library/core/src/a.rs"))
   end)
 

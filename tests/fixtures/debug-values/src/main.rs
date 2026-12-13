@@ -29,6 +29,7 @@ fn work() {
     let unit = Shape::Unit;
     let slice: &[i32] = &v[1..];
     let long = "x".repeat(600);
+    std::hint::black_box(&long); // a PDB build lists `long` only from here on
     std::hint::black_box((&owned, &borrowed, &m, &some, &none, &ok, &err, &rc2, &arc, &cell, &shape, &unit, slice, &long)); // STOP
 }
 

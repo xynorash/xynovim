@@ -231,7 +231,8 @@ function M.short_path(path)
   if std then
     return std
   end
-  return vim.fn.fnamemodify(path, ":.")
+  -- one spelling everywhere: Windows' `:.` answers with backslashes (seen with Neovim 0.12)
+  return (vim.fn.fnamemodify(p, ":."):gsub("\\", "/"))
 end
 
 local function is_library(path)

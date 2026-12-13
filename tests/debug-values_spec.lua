@@ -54,12 +54,8 @@ local function session_setup()
       end
     end
   end
-  S = {
-    dir = dir,
-    bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or ""),
-    buf = vim.api.nvim_get_current_buf(),
-    lines = lines,
-  }
+  local bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or "")
+  S = { dir = dir, bin = bin, buf = vim.api.nvim_get_current_buf(), lines = lines }
   return S
 end
 
@@ -575,7 +571,10 @@ describe("variable types (real codelldb)", function()
     end
     launch()
     s = stopped()
-    H.eq("alloc::vec::Vec<int, alloc::alloc::Global>", locals(s).v.type)
+    -- the adapter's own name: lldb's C words from DWARF, rustc's from a PDB
+    local full = H.is_win and "alloc::vec::Vec<i32,alloc::alloc::Global>"
+      or "alloc::vec::Vec<int, alloc::alloc::Global>"
+    H.eq(full, locals(s).v.type)
     wait_gone()
   end)
 end)
