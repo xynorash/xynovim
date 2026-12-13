@@ -146,7 +146,22 @@ local function stop_all_clients()
   vim.wait(10000, function()
     return #all() == 0
   end, 20)
-  assert(#live() == 0, "a language server of the previous test is still running")
+  assert(#live() == 0, "a language server of the previous test is still running: " .. vim
+    .inspect(vim.tbl_map(function(c)
+      return {
+        id = c.id,
+        name = c.name,
+        root = c.root_dir,
+        initialized = c.initialized,
+        folders = vim.tbl_map(function(f)
+          return f.name
+        end, c.workspace_folders or {}),
+        buffers = vim.tbl_map(function(b)
+          return vim.api.nvim_buf_get_name(b)
+        end, vim.tbl_keys(c.attached_buffers or {})),
+      }
+    end, live()))
+    :gsub("%s+", " "))
 end
 
 local function reset_world()
