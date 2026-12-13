@@ -190,6 +190,27 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
         dap.continue()
       end, 1000)
     end
+    local function step(x)
+      local f = io.open(vim.env.XYNO_STEPS or (vim.fn.tempname()), "a")
+      f:write(os.date("%H:%M:%S ") .. x .. "\n")
+      f:close()
+    end
+    dap.set_log_level("TRACE")
+    local tick = vim.uv.new_timer()
+    tick:start(2000, 5000, function()
+      local m = vim.api.nvim_get_mode()
+      step("tick mode=" .. m.mode .. " blocking=" .. tostring(m.blocking))
+    end)
+    for _, ev in ipairs({ "event_initialized", "event_output", "event_stopped", "event_continued", "event_exited", "event_terminated", "launch", "disconnect" }) do
+      dap.listeners.after[ev].xynoprobe = function(_, a, b)
+        step(ev .. " " .. vim.inspect(a, { newline = " ", indent = "" }):sub(1, 300) .. " " .. vim.inspect(b, { newline = " ", indent = "" }):sub(1, 300))
+      end
+    end
+    dap.listeners.on_config.xynoprobe = function(c)
+      step("config " .. vim.inspect(c, { newline = " ", indent = "" }):sub(1, 1500))
+      return c
+    end
+    step("run")
     T.state.run = nil
     require("nio").run(function()
       require("neotest").run.run({ H.native(dir .. "/alpha/src/lib.rs") .. "::tests::vec_mismatch", strategy = "dap" })
@@ -197,6 +218,8 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     H.wait_for(function()
       return T.state.run ~= nil
     end, 180000, "the debugged test to finish")
+    step("results in")
+    tick:stop()
     dap.listeners.after.event_stopped.xynotest = nil
     dap.clear_breakpoints()
     H.eq(line, frame_line, "stopped at the breakpoint")
