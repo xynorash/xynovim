@@ -8,16 +8,6 @@ local function say(msg)
   io.stdout:write("provision: " .. msg .. "\n")
 end
 
--- before Mason is loaded (its own installs start with it): locks of installs that were cut off by the
--- quits of the earlier bootstrap steps (scripts/mason_repair.lua)
-local mason_repair = dofile(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)) .. "/mason_repair.lua")
-do
-  local removed = mason_repair.locks(vim.fn.stdpath("data") .. "/mason/staging")
-  if #removed > 0 then
-    say("removed stale Mason lock(s): " .. table.concat(removed, ", "))
-  end
-end
-
 require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspconfig", "mason-lspconfig.nvim" } })
 
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
@@ -79,6 +69,11 @@ end, 100)
 -- Language servers and tools the README promises. LazyVim only installs the
 -- server of a filetype when you first open such a file; do it up front so the
 -- specs (and a first Rust session) do not wait for downloads.
+-- The earlier bootstrap steps quit while LazyVim's own installs run. A cut-off install leaves its lock file
+-- ("Lockfile exists, installation is already running") and the files it had linked ('".../bin/codelldb" is
+-- already linked'), and every later install stops there: codelldb stayed missing on macOS and Windows,
+-- retries included. Mason's --force passes over both; only packages that are not installed get it.
+local FORCE = { force = true }
 local TOOLS = {
   "bacon-ls",
   "taplo",
@@ -103,9 +98,8 @@ for _, name in ipairs(TOOLS) do
     and pkg:is_installed()
     and pkg:get_installed_version() ~= pkg:get_latest_version()
   if ok and (stale or not pkg:is_installed()) and not pkg:is_installing() then
-    mason_repair.links(pkg, vim.fn.stdpath("data") .. "/mason")
     say("installing Mason package " .. name)
-    pkg:install()
+    pkg:install(FORCE)
   end
 end
 local quiet_since
@@ -132,13 +126,9 @@ for round = 1, 2 do
   for _, name in ipairs(TOOLS) do
     local ok, pkg = pcall(reg.get_package, name)
     if ok and not pkg:is_installed() then
-      local unlinked = mason_repair.links(pkg, vim.fn.stdpath("data") .. "/mason")
-      if #unlinked > 0 then
-        say("removed the links of the unfinished install: " .. table.concat(unlinked, ", "))
-      end
       say(("retrying Mason package %s (round %d)"):format(name, round))
       local started, h = pcall(function()
-        return pkg:install()
+        return pkg:install(FORCE)
       end)
       if started and h then
         handles[#handles + 1] = h

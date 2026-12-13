@@ -322,83 +322,19 @@ describe("scripts/ts_locks.lua (macOS treesitter 'Lock file appears stale')", fu
   end)
 end)
 
-describe("scripts/mason_repair.lua (codelldb missing after the bootstrap)", function()
-  local repair = dofile(repo .. "/scripts/mason_repair.lua")
-
-  it("removes the lock of a process that is gone, keeps a running one's and other files", function()
-    local dir = H.tmpdir()
-    local gone = vim.system({ vim.v.progpath, "--clean", "--headless", "+qa" })
-    gone:wait(30000)
-    vim.fn.writefile({ tostring(gone.pid) }, dir .. "/codelldb.lock", "b")
-    vim.fn.writefile({ "" }, dir .. "/empty.lock")
-    vim.fn.writefile({ tostring(vim.uv.os_getpid()) }, dir .. "/taplo.lock", "b")
-    vim.fn.writefile({ "x" }, dir .. "/notes.txt")
-    local removed = repair.locks(dir)
-    table.sort(removed)
-    H.eq({ "codelldb.lock", "empty.lock" }, removed)
-    H.ok(vim.uv.fs_stat(dir .. "/taplo.lock"), "a running install keeps its lock")
-    H.ok(vim.uv.fs_stat(dir .. "/notes.txt"))
-    H.eq({}, repair.locks(dir .. "/missing"), "a missing directory is not an error")
-  end)
-
-  local function package(installed, installing)
-    return {
-      spec = { bin = { codelldb = "exec:extension/adapter/codelldb" } },
-      is_installed = function()
-        return installed
-      end,
-      is_installing = function()
-        return installing
-      end,
-    }
-  end
-
-  --- A Mason root with what a cut-off install leaves: a link (Windows: a .cmd wrapper) and no receipt.
-  local function root_with_link()
-    local root = H.tmpdir()
-    vim.fn.mkdir(root .. "/bin", "p")
-    local rel = H.is_win and "bin/codelldb.cmd" or "bin/codelldb"
-    if H.is_win then
-      vim.fn.writefile({ "@echo off" }, root .. "/" .. rel)
-    else
-      assert(vim.uv.fs_symlink(root .. "/packages/codelldb/codelldb", root .. "/" .. rel))
-    end
-    return root, rel
-  end
-
-  it("removes the links of an unfinished install only", function()
-    local root, rel = root_with_link()
-    H.eq({}, repair.links(package(true, false), root), "an installed package keeps them")
-    H.eq({}, repair.links(package(false, true), root), "so does one being installed")
-    H.eq({ rel }, repair.links(package(false, false), root))
-    H.is_nil(vim.uv.fs_lstat(root .. "/" .. rel))
-    if not H.is_win then
-      vim.fn.writefile({ "mine" }, root .. "/bin/codelldb")
-      H.eq({}, repair.links(package(false, false), root), "a real file is not a link")
-    end
-  end)
-
-  it("removes the links below a directory entry too (codelldb's opt/lldb)", function()
-    H.need_posix("symlinks need privileges on Windows")
-    local root = H.tmpdir()
-    vim.fn.mkdir(root .. "/opt/lldb/lib/python", "p")
-    assert(vim.uv.fs_symlink(root .. "/nowhere/a.py", root .. "/opt/lldb/lib/python/a.py"))
-    vim.fn.mkdir(root .. "/share/keep", "p")
-    assert(vim.uv.fs_symlink(root .. "/nowhere/b", root .. "/share/keep/b"))
-    vim.fn.writefile({ "mine" }, root .. "/share/keep/mine")
-    local pkg = package(false, false)
-    pkg.spec = { opt = { ["lldb/"] = "extension/lldb/" }, share = { ["keep/"] = "x/" } }
-    local removed = repair.links(pkg, root)
-    table.sort(removed)
-    H.eq({ "opt/lldb/lib/python/a.py", "share/keep/b" }, removed)
-    H.is_nil(vim.uv.fs_lstat(root .. "/opt/lldb"), "the emptied directories are gone")
-    H.ok(vim.uv.fs_stat(root .. "/share/keep/mine"), "a real file stays")
-  end)
-
-  it("provision.lua clears locks before Mason is loaded and links before a retry", function()
+describe("scripts/provision.lua and cut-off Mason installs (codelldb missing after the bootstrap)", function()
+  it("installs what is not installed with --force: past the stale lock and the leftover links", function()
     local text = read("scripts/provision.lua")
-    local locks = H.ok(text:find("mason_repair.locks(", 1, true))
-    H.ok(locks < H.ok(text:find('require("lazy").load', 1, true)))
-    H.ok(H.ok(text:find("mason_repair.links(", 1, true)) < H.ok(text:find("retrying Mason package", 1, true)))
+    H.match(text, "local FORCE = { force = true }", true)
+    H.match(text, "pkg:install(FORCE)", true)
+    H.match(text, "return pkg:install(FORCE)", true)
+    H.not_ok(text:find("pkg:install()", 1, true), "an install without it")
+  end)
+
+  it("Mason passes over both with that option", function()
+    require("lazy").load({ plugins = { "mason.nvim" } })
+    local dir = vim.fs.dirname(debug.getinfo(require("mason-core.installer.linker").link, "S").source:sub(2))
+    H.match(table.concat(vim.fn.readfile(dir .. "/linker.lua"), "\n"), "if context.opts.force then", true)
+    H.match(table.concat(vim.fn.readfile(dir .. "/InstallRunner.lua"), "\n"), "if force ~= true and", true)
   end)
 end)
