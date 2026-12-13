@@ -30,6 +30,12 @@ end
 -- which-key keeps the popup open and takes the next key itself.
 vim.keymap.set({ "n", "x" }, "<leader>r?", not_bound("?"), { desc = "Rust maps work in Rust buffers" })
 
+-- "run current", one key that repeats: the current file's cargo target; in the run terminal, Cargo.toml or any
+-- other buffer the last run again. Global for that reason (xyno-rust.nvim; an older pin has no such command).
+if vim.fn.exists(":RustRunCurrent") == 2 then
+  vim.keymap.set("n", "<leader>r.", "<cmd>RustRunCurrent<cr>", { desc = "Run current target (elsewhere: repeat)" })
+end
+
 -- rust-analyzer commands that rustaceanvim exposes but nothing bound.
 -- Buffer-local, set on rust-analyzer attach (scheduled so we also win over
 -- the lang.rust extra's own on_attach maps). <leader>r is free: the
