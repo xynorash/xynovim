@@ -120,15 +120,14 @@ local function button(group, fn, glyph)
 end
 
 --- The snacks column `base` with the icons of the line: the run icon in the blank cell behind the git sign, the
---- debug icon after it. `entry` is the line's runnables (nil: two cells of nothing).
+--- debug icon after it. `entry` is the line's runnables (nil: two blank cells).
+--- The two click regions are on every row, blank ones too: Neovim 0.12 keeps one set of click regions for the
+--- whole column (that of the row drawn last), so a region only on the rows with an icon did not answer there.
 ---@param base string statusline syntax ending in "%T"
 function M.decorate(base, entry)
-  local run, debug = " ", " "
-  if entry then
-    local r, d = icons()
-    run = entry.kinds.run and button("XynoRunIcon", "run", r) or " "
-    debug = entry.kinds.debug and button("XynoDebugIcon", "debug", d) or " "
-  end
+  local r, d = icons()
+  local run = button("XynoRunIcon", "run", entry and entry.kinds.run and r or " ")
+  local debug = button("XynoDebugIcon", "debug", entry and entry.kinds.debug and d or " ")
   local out, n = base:gsub(" %%%*%%T$", function()
     return "%*" .. run .. debug .. "%T"
   end)
@@ -177,6 +176,11 @@ local function click(kind, mouse_button)
   local buf = api.nvim_win_get_buf(pos.winid)
   local entry = M.rows(buf)[pos.line]
   if not entry then
+    -- a blank cell: what a click anywhere else in the column does
+    local ok, column = pcall(require, "snacks.statuscolumn")
+    if ok then
+      column.click_fold()
+    end
     return
   end
   api.nvim_set_current_win(pos.winid)

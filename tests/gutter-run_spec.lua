@@ -170,6 +170,22 @@ describe("run / test / debug icons in the gutter", function()
     H.eq(2, #lua("return _G.offered"))
   end)
 
+  it("a click on a blank icon cell still does what the column does: it toggles a fold", function()
+    H.need_rust()
+    local lua, chan = start()
+    wait_icons(lua)
+    lua([[vim.wo.foldmethod = "manual"
+      vim.cmd("6,8fold")]])
+    local s = screen(lua)
+    local r = H.ok(row_of(s, "fn area(&self) -> u32 {") or row_of(s, "fn area"), "the folded line")
+    local col = s.wincol - 1 + s.textoff - 2 -- the run icon's cell: blank on this line
+    vim.rpcrequest(chan, "nvim_input_mouse", "left", "press", "", 0, r.row - 1, col)
+    vim.rpcrequest(chan, "nvim_input_mouse", "left", "release", "", 0, r.row - 1, col)
+    H.wait_for(function()
+      return lua("return vim.fn.foldclosed(6)") == -1
+    end, 4000, "the fold opened")
+  end)
+
   it("ascii mode draws plain-text icons", function()
     H.need_rust()
     local lua = start([[vim.g.xynovim_icons = "ascii"]])
