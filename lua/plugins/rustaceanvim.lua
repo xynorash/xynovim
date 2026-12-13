@@ -115,6 +115,10 @@ return {
             -- scripts, proc-macros) so they never contend for the build-dir
             -- file lock with terminal `cargo run`/`cargo test`.
             cargo = { targetDir = true },
+            -- rust-analyzer watches the files itself. LazyVim's rust extra asks for the editor's watcher,
+            -- which Neovim offers on macOS and Windows and which also reports what is below target/: every
+            -- shadow bacon-ls made there (the first edit of a session) reloaded and reindexed the workspace.
+            files = { watcher = "server" },
             -- Inline type/lifetime annotations (inspired by JetBrains' inlay hints).
             inlayHints = {
               closureReturnTypeHints = { enable = "with_block" },

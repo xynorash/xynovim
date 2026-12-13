@@ -338,6 +338,50 @@ describe("rust-analyzer effective settings", function()
     H.eq({}, children)
   end)
 
+  -- Neovim offers file watching on macOS and Windows (not on Linux). Its watcher also reports what is below
+  -- target/, so every shadow bacon-ls made there (the first edit of a session) reloaded the whole workspace.
+  it("3b. rust-analyzer watches the files itself, also where Neovim offers to (macOS, Windows)", function()
+    local protocol = vim.lsp.protocol
+    local make, register = protocol.make_client_capabilities, vim.lsp.handlers["client/registerCapability"]
+    local registered = {}
+    protocol.make_client_capabilities = function(...)
+      local c = make(...)
+      c.workspace.didChangeWatchedFiles.dynamicRegistration = true
+      return c
+    end
+    vim.lsp.handlers["client/registerCapability"] = function(err, params, ctx)
+      local client = vim.lsp.get_client_by_id(ctx.client_id)
+      if client and client.name == "rust-analyzer" then
+        for _, r in ipairs(params.registrations) do
+          registered[r.method] = true
+        end
+      end
+      return register(err, params, ctx)
+    end
+    local ok, err = pcall(function()
+      for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer", _uninitialized = true })) do
+        c:stop(true)
+      end
+      H.wait_for(function()
+        return #vim.lsp.get_clients({ name = "rust-analyzer", _uninitialized = true }) == 0
+      end, 10000, "the earlier server to stop")
+      local dir = H.fixture("basic")
+      vim.cmd.cd(vim.fn.fnameescape(dir))
+      local client = H.wait_lsp("rust-analyzer", H.open(dir .. "/src/lib.rs"))
+      vim.wait(8000, function()
+        return registered["workspace/didChangeWatchedFiles"] ~= nil
+      end, 100)
+      H.eq("server", client.settings["rust-analyzer"].files.watcher)
+      H.is_nil(registered["workspace/didChangeWatchedFiles"], "rust-analyzer asked Neovim to watch the files")
+    end)
+    protocol.make_client_capabilities, vim.lsp.handlers["client/registerCapability"] = make, register
+    for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer" })) do
+      c:stop(true)
+    end
+    session = nil -- the next test starts its own again
+    H.ok(ok, tostring(err))
+  end)
+
   it("4. effective client.settings['rust-analyzer'] (measured)", function()
     local ra = ra_settings()
     H.eq(4, ra.cachePriming.numThreads)
@@ -353,7 +397,7 @@ describe("rust-analyzer effective settings", function()
     H.eq(true, ra.completion.fullFunctionSignatures.enable)
     H.eq(true, ra.completion.termSearch.enable)
     H.eq(true, ra.diagnostics.enable)
-    H.eq("client", ra.files.watcher)
+    H.eq("server", ra.files.watcher) -- LazyVim's "client" reloaded the workspace on macOS / Windows (test 3b)
     local excl = vim.deepcopy(ra.files.exclude)
     table.sort(excl)
     local want = { ".direnv", ".git", ".jj", ".github", ".gitlab", "bin", "node_modules", "target", "venv", ".venv" }

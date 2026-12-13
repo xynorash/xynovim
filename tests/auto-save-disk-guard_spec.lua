@@ -12,21 +12,11 @@ local dg = require("xyno_guard")
 -- --------------------------------------------------------------- local utils
 
 local function read(path)
-  local probe = io.open(path, "rb")
-  if probe then
-    probe:close()
-  else -- temporary
-    io.stdout:write("DIAG missing " .. path .. " " .. vim.inspect(vim.fn.readdir(vim.fs.dirname(path))) .. "\n")
-    for _, s in ipairs({ "typing", "undo" }) do
-      local r = vim
-        .system(
-          { "tmux", "-L", (vim.env.XYNO_TMUX_PREFIX or "") .. "-" .. s, "capture-pane", "-p", "-t", "t" },
-          { text = true }
-        )
-        :wait(5000)
-      io.stdout:write("DIAG pane " .. s .. "\n" .. (r.stdout or "") .. "\n")
-    end
-  end
+  -- where Neovim saves by renaming the old file away (backupcopy=auto picks that on macOS), there is no file
+  -- at `path` for an instant: a reader that hits it looks again
+  vim.wait(1000, function()
+    return vim.uv.fs_stat(path) ~= nil
+  end, 5)
   local f = assert(io.open(path, "rb"))
   local s = f:read("*a")
   f:close()
