@@ -39,7 +39,6 @@ local function need()
   if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
-  H.known_issue_live_debug()
 end
 
 local function session_setup()
@@ -233,7 +232,13 @@ describe("Rust type names (real codelldb)", function()
       end
       for _, item in ipairs(list) do
         local t = item[2].type or ""
-        if t:find("unsigned") or t:find("__int") or t:find("%*$") or t:find("char32_t") or t:find("%f[%w]long%f[%W]") then
+        if
+          t:find("unsigned")
+          or t:find("__int")
+          or t:find("%*$")
+          or t:find("char32_t")
+          or t:find("%f[%w]long%f[%W]")
+        then
           c[#c + 1] = item[1] .. ": " .. t
         end
       end
@@ -286,5 +291,20 @@ describe("Rust type names (real codelldb)", function()
     local second = locals(s)
     H.eq("i8", second.value.type)
     H.eq("-1", second.value.value)
+  end)
+end)
+
+describe("types without debug names to read (an MSVC build)", function()
+  it("`&x` stays a reference, other C pointers stay raw", function()
+    T.setup()
+    local before = require("dap").listeners.before
+    local session = { config = { type = "codelldb", sourceLanguages = { "rust" } } }
+    session.xyno_types = { refs = {}, ips = {}, own = {}, names = {}, queue = {}, wanted_refs = { [7] = true } }
+    local body = { type = "alloc::string::String *" }
+    before.evaluate.xynovim_types(session, nil, body, {}, 7)
+    H.eq("&String", body.type)
+    local raw = { type = "unsigned short *" }
+    before.evaluate.xynovim_types(session, nil, raw, {}, 8)
+    H.eq("*const u16", raw.type)
   end)
 end)

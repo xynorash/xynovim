@@ -62,7 +62,6 @@ local function need()
   if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
-  H.known_issue_live_debug()
 end
 
 local MAIN = table.concat({
@@ -77,7 +76,7 @@ local MAIN = table.concat({
   "    let c = b + 1;", -- 9
   "    let d = c + 1;", -- 10
   "    std::thread::sleep(std::time::Duration::from_secs(30));", -- 11
-  "    println!(\"{d}\");",
+  '    println!("{d}");',
   "}",
   "",
 }, "\n")

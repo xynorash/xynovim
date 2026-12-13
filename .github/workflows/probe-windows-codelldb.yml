@@ -8,15 +8,13 @@ permissions:
   contents: read
 
 jobs:
-  probe:
+  specs:
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - nvim: v0.12.5
-          - nvim: v0.13.0
+        nvim: [v0.12.5, v0.13.0]
     defaults:
       run:
         shell: pwsh
@@ -24,6 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Neovim
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
@@ -38,41 +37,75 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
       - name: Bootstrap
         run: scripts\bootstrap.ps1
-      - name: Probes
-        env:
-          PROBE_DIR: ${{ github.workspace }}/probe
+      - name: Debugger specs, the Windows skips gone
+        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
+      - name: Session-end crash, before and after
+        if: always()
         run: |
           $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
+          $rt = "$env:RUNNER_TEMP" -replace '\\','/'
+          $dumps = "$env:RUNNER_TEMP\dumps"
+          New-Item -ItemType Directory -Force $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\nvim.exe'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps | Out-Null
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
+          New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 3 | Out-Null
+          git worktree add "$env:RUNNER_TEMP/old" ce0825b708b2a04a2d2249a31c7b7e388cd3eaa2 2>&1 | Select-Object -Last 1
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/oldcfg" | Out-Null
+          cmd /c mklink /J "$env:RUNNER_TEMP\oldcfg\nvim" "$env:RUNNER_TEMP\old"
           $env:PROBE_DIR = "$ws/probe"
-          $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
+          $env:XYNO_TEST_TMP = "$rt/xt"
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
-          $runs = @('variants:widebase', 'variants:widekeepui', 'variants:widecloselater', 'variants:widestopjob', 'variants:wideunshow')
-          foreach ($r in $runs) {
-            $p, $v = $r -split ':'
-            $env:XYNO_SPEC = "$ws/probe/$p.lua"
-            $env:PROBE_VARIANT = $v
-            $name = "$p$v"
-            Write-Host "=== $name"
-            $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err"
-            if (-not $proc.WaitForExit(600000)) { $proc.Kill(); Write-Host "TIMEOUT $name" }
-            Write-Host ("EXIT {0} 0x{1:X8}" -f $name, $proc.ExitCode)
-            Get-Content "$name.out","$name.err" | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL|^ok|access' } | Select-Object -Last 100
+          $env:XYNO_SPEC = "$ws/probe/crash_base.lua"
+          foreach ($tree in 'old', 'new') {
+            foreach ($wide in '0', '1') {
+              foreach ($n in 1..4) {
+                if ($tree -eq 'old') { $env:XDG_CONFIG_HOME = "$rt/oldcfg"; $runner = "$rt/old/tests/runner.lua" }
+                else { $env:XDG_CONFIG_HOME = $null; $runner = "$ws/tests/runner.lua" }
+                $env:PROBE_WIDE = $wide
+                $name = "$tree-wide$wide-$n"
+                $proc = Start-Process nvim -ArgumentList '--headless','-S',$runner -NoNewWindow -PassThru -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err"
+                if (-not $proc.WaitForExit(300000)) { $proc.Kill(); Write-Host "TIMEOUT $name" }
+                $cycles = (Get-Content "$name.out" -ErrorAction SilentlyContinue | Select-String 'PROBE terminated true' | Measure-Object).Count
+                Write-Host ("CRASHPROBE {0} exit 0x{1:X8} cycles {2}" -f $name, $proc.ExitCode, $cycles)
+              }
+            }
           }
-          Write-Host "=== MSVC PDB of the async fixture: what line information do the coroutine types carry?"
-          $d = "$env:RUNNER_TEMP/pdbprobe"
-          Copy-Item -Recurse "$env:GITHUB_WORKSPACE/tests/fixtures/async-tasks" $d
-          Push-Location $d
-          cargo build --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 2
-          $pdbutil = (Get-Command llvm-pdbutil -ErrorAction SilentlyContinue).Source
-          if (-not $pdbutil) { $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe' }
-          Write-Host "pdbutil: $pdbutil"
-          if (Test-Path $pdbutil) {
-            $types = & $pdbutil dump -types (Get-ChildItem -Recurse -Filter async_tasks.pdb target | Select-Object -First 1).FullName
-            Write-Host ("LF_UDT_SRC_LINE records: {0}" -f ($types | Select-String 'LF_UDT_SRC_LINE|LF_UDT_MOD_SRC_LINE' | Measure-Object).Count)
-            $types | Select-String -Context 0,3 'async_tasks::(middle|leaf)' | Select-String 'LF_STRUCTURE|LF_UNION|Suspend|async_fn_env' | Select-Object -First 30
-            $types | Select-String -Context 0,6 'LF_UDT_(MOD_)?SRC_LINE' | Select-Object -First 4
-            $types | Select-String 'LF_MEMBER' | Select-String '__awaitee' | Select-Object -First 5
+          $env:XDG_CONFIG_HOME = $null
+          Write-Host "=== dumps"
+          $files = Get-ChildItem $dumps -ErrorAction SilentlyContinue
+          $files | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+          $bin = Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin'
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'nvim') -Recurse -Filter *.pdb | ForEach-Object { Write-Host "pdb: $($_.FullName)" }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          Write-Host "cdb present: $(Test-Path $cdb)"
+          if ((Test-Path $cdb) -and $files) {
+            $files | Select-Object -First 2 | ForEach-Object {
+              & $cdb -z $_.FullName -y "$bin;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols" -c ".ecxr; r rip; kn 40; lmv m nvim; q" 2>&1 | Select-Object -Last 90
+            }
           }
-          Pop-Location
-          Write-Host "=== crash dumps"
-          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message -split "`n" | Select-Object -First 8 }
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Neovim
+        run: |
+          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-arm64.tar.gz"
+          mkdir -p "$HOME/nvim"
+          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - name: Config link
+        run: |
+          mkdir -p "$HOME/.config"
+          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+      - name: Rust
+        run: rustup component add rust-analyzer rust-src clippy
+      - name: Bootstrap
+        run: scripts/bootstrap.sh
+      - name: Debugger specs
+        run: nvim --clean -l scripts/test.lua --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow

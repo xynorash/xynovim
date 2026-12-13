@@ -65,8 +65,7 @@ function M.run(dap, dir, extra)
     local x = dap.session()
     return x ~= nil and x.stopped_thread_id ~= nil and x.current_frame ~= nil
   end, 50)
-  local term = dap.session() and dap.session().term_buf
-  OUT("stopped", ok, "term_buf", tostring(term), "shown in", term and #vim.fn.win_findbuf(term) or 0, "cols", vim.o.columns)
+  OUT("stopped", ok, "term_buf", tostring(dap.session() and dap.session().term_buf))
   return ok and dap.session()
 end
 function M.finish(dap)

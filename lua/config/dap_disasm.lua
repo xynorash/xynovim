@@ -67,7 +67,12 @@ function M.render(instructions, ip, breaks, bytes)
       current = #lines
     end
     if mark == "●" then
-      marks[#marks + 1] = { line = #lines - 1, col = head:find("●", 1, true) - 1, end_col = head:find("●", 1, true) + 2, group = "DapBreakpoint" }
+      marks[#marks + 1] = {
+        line = #lines - 1,
+        col = head:find("●", 1, true) - 1,
+        end_col = head:find("●", 1, true) + 2,
+        group = "DapBreakpoint",
+      }
     end
   end
   return lines, marks, rows, current

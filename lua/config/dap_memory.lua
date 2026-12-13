@@ -239,22 +239,30 @@ function M.open(expr, cb)
   require("config.dap_types").address(session, expr, function(where)
     vim.schedule(function()
       if where then
-        return go(where.address, where.size, expr .. " : " .. require("config.dap_values").type_short(where.type or "?"))
+        return go(
+          where.address,
+          where.size,
+          expr .. " : " .. require("config.dap_values").type_short(where.type or "?")
+        )
       end
       -- not a path the debug info names: the adapter evaluates it, and an address is an address
       local frame = session.current_frame
-      session:request("evaluate", { expression = expr, context = "watch", frameId = frame and frame.id }, function(err, r)
-        vim.schedule(function()
-          local address = not err and r and (r.memoryReference or M.address_in(r.result))
-          if not address then
-            return V.notify(
-              ("%s has no address to show%s"):format(expr, err and (": " .. (err.message or "")) or ""),
-              vim.log.levels.WARN
-            )
-          end
-          go(address, 0, expr)
-        end)
-      end)
+      session:request(
+        "evaluate",
+        { expression = expr, context = "watch", frameId = frame and frame.id },
+        function(err, r)
+          vim.schedule(function()
+            local address = not err and r and (r.memoryReference or M.address_in(r.result))
+            if not address then
+              return V.notify(
+                ("%s has no address to show%s"):format(expr, err and (": " .. (err.message or "")) or ""),
+                vim.log.levels.WARN
+              )
+            end
+            go(address, 0, expr)
+          end)
+        end
+      )
     end)
   end)
 end

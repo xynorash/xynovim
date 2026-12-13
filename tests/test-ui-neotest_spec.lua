@@ -85,7 +85,10 @@ describe("neotest run -> results panel", function()
       return m[4].virt_text ~= nil
     end, vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true, type = "virt_text" }))
     for _, m in ipairs(texts) do
-      H.not_ok(m[4].ns_id == vim.api.nvim_get_namespaces()["neotest-status"], "status printed twice: " .. vim.inspect(m[4].virt_text))
+      H.not_ok(
+        m[4].ns_id == vim.api.nvim_get_namespaces()["neotest-status"],
+        "status printed twice: " .. vim.inspect(m[4].virt_text)
+      )
     end
     H.match(text, "FAIL tests::vec_mismatch  src/lib.rs:", true)
     H.match(text, "assert_eq!: ports differ", true)

@@ -28,7 +28,6 @@ local function need()
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then
     H.skip_file("Mason's codelldb package is missing")
   end
-  H.known_issue_live_debug()
 end
 
 local function session_setup()
@@ -55,7 +54,12 @@ local function session_setup()
       end
     end
   end
-  S = { dir = dir, bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or ""), buf = vim.api.nvim_get_current_buf(), lines = lines }
+  S = {
+    dir = dir,
+    bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or ""),
+    buf = vim.api.nvim_get_current_buf(),
+    lines = lines,
+  }
   return S
 end
 

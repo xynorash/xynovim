@@ -195,8 +195,8 @@ class Module:
             sections = self._from_dsym(path)
         if "info" not in sections:
             raise NoDebugInfo(
-                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files; a release build needs "
-                "debug = true)" % os.path.basename(path)
+                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files: build for "
+                "x86_64-pc-windows-gnu to use this view; a release build needs debug = true)" % os.path.basename(path)
             )
         self.dwarf = D.Dwarf(sections)
         self.types = D.Types(self.dwarf)

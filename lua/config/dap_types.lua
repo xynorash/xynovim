@@ -133,7 +133,7 @@ end
 local function state(session)
   local s = session.xyno_types
   if not s then
-    s = { refs = {}, ips = {}, own = {}, names = {}, queue = {} }
+    s = { refs = {}, ips = {}, own = {}, names = {}, queue = {}, wanted_refs = {} }
     session.xyno_types = s
   end
   return s
@@ -233,8 +233,7 @@ local function plan(session, decoded)
           path[#path + 1] = v.name
         end
         if (v.variablesReference or 0) > 0 then
-          s.refs[v.variablesReference] =
-            { ip = from.ip, path = path, ref = from.ref, deref = from.deref }
+          s.refs[v.variablesReference] = { ip = from.ip, path = path, ref = from.ref, deref = from.deref }
         end
       end
       items[i] = { path = path, ref = from and from.ref, deref = from and from.deref }
@@ -247,6 +246,7 @@ local function plan(session, decoded)
     if not parsed then
       return nil
     end
+    s.wanted_refs[decoded.request_seq] = parsed.ref > 0 or nil
     local ip = args.frameId and s.ips[args.frameId]
     if (body.variablesReference or 0) > 0 then
       s.refs[body.variablesReference] = { ip = ip, path = parsed.path, deref = parsed.deref }
@@ -262,15 +262,18 @@ local function apply(session, body, request_seq)
     return
   end
   local s = state(session)
-  local names = s.names[request_seq] or {}
-  s.names[request_seq] = nil
+  local names, refs = s.names[request_seq] or {}, s.wanted_refs[request_seq]
+  s.names[request_seq], s.wanted_refs[request_seq] = nil, nil
   local short = require("config.dap_values").type_short
   local function set(holder, i)
     local name = names[i]
     if type(name) == "string" then
       holder.type = short(name)
     elseif holder.type then
-      holder.type = short(M.from_c(short(holder.type)))
+      local t = short(holder.type)
+      -- `&x` is a reference even where only C's `T *` says so (an MSVC build has no DWARF)
+      local target = refs and i == 1 and t:match("^(.-) %*$")
+      holder.type = short(target and ("&" .. M.from_c(target)) or M.from_c(t))
     end
   end
   if body.variables then
