@@ -1303,4 +1303,27 @@ describe("redraw cost", function()
       return g[3]:match("^S ") and g[4]:match("^q ") and folded and g[2]:match("^  ")
     end, 4000, "sign, mark and fold on their lines: " .. vim.inspect(c:gutter(8)))
   end)
+
+  it("a closed fold and a sign show in a window that does not have the focus", function()
+    local c = start()
+    c:file(200, 1)
+    c:lua([[
+      vim.cmd("vsplit")
+      local other = vim.fn.win_getid(vim.fn.winnr("#"))
+      vim.api.nvim_win_call(other, function()
+        vim.wo.foldmethod = "manual"
+        vim.cmd("5,8fold")
+      end)
+      local ns = vim.api.nvim_create_namespace("cost_spec2")
+      vim.api.nvim_buf_set_extmark(0, ns, 2, 0, { sign_text = "S", sign_hl_group = "DiagnosticSignError" })
+      _G.other = other
+    ]])
+    local other = c:lua("return _G.other")
+    H.wait_for(function()
+      local g = c:gutter(8, other)
+      return g[3]:match("^S ")
+        and vim.trim(vim.fn.strcharpart(g[5], vim.fn.strchars(g[5]) - 2, 2)) ~= ""
+        and vim.trim(vim.fn.strcharpart(g[4], vim.fn.strchars(g[4]) - 2, 2)) == ""
+    end, 4000, "the other window's sign and fold: " .. vim.inspect(c:gutter(8, other)))
+  end)
 end)

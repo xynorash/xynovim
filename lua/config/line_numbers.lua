@@ -470,27 +470,43 @@ local function shareable()
     and not (config.folds and config.folds.open)
 end
 
---- Is there a sign on line `lnum`? Asked for a block of lines at a time: a column is drawn top to bottom.
-local function has_sign(f, lnum)
-  local s = f.signs
-  if not s or lnum < s.from or lnum > s.to then
-    s = { from = lnum, to = lnum + 127, lines = {} }
-    for _, mark in ipairs(api.nvim_buf_get_extmarks(f.buf, -1, { s.from - 1, 0 }, { s.to - 1, -1 }, { type = "sign" })) do
-      s.lines[mark[2] + 1] = true
-    end
-    f.signs = s
+--- The lines from `from` to `to` that have a sign or are the line of a closed fold. The folds are asked of the
+--- window being drawn: while its column is evaluated another window may be the current one.
+local function busy_lines(f, from, to)
+  local lines = {}
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(f.buf, -1, { from - 1, 0 }, { to - 1, -1 }, { type = "sign" })) do
+    lines[mark[2] + 1] = true
   end
-  return s.lines[lnum] == true
+  api.nvim_win_call(f.win, function()
+    local last = math.min(to, vim.fn.line("$"))
+    local lnum = from
+    while lnum <= last do
+      local start = vim.fn.foldclosed(lnum)
+      if start == -1 then
+        lnum = lnum + 1
+      else
+        lines[start] = true
+        lnum = vim.fn.foldclosedend(lnum) + 1
+      end
+    end
+  end)
+  return lines
 end
 
---- Does line `lnum` of the window have nothing of its own in the column? (Asked while that window is drawn:
---- it is the current one then.)
+--- Does line `lnum` of the window have nothing of its own in the column? Signs and folds are asked for a block of
+--- lines at a time: a column is drawn top to bottom.
 local function plain_line(f, lnum)
   f.marked = f.marked or marked_lines(f.buf)
-  if f.marked[lnum] or vim.fn.foldclosed(lnum) == lnum then
+  if f.marked[lnum] then
     return false
   end
-  return not has_sign(f, lnum)
+  local block = f.block
+  if not block or lnum < block.from or lnum > block.to then
+    block = { from = lnum, to = lnum + 127 }
+    block.lines = busy_lines(f, block.from, block.to)
+    f.block = block
+  end
+  return not block.lines[lnum]
 end
 
 --- snacks' column for the screen row being drawn, shared between rows that have nothing of their own.
@@ -641,7 +657,7 @@ local function facts(win)
   if f then
     return f
   end
-  f = { show = false }
+  f = { show = false, win = win }
   if M.kind(win) == "code" then
     -- run / debug icons (config/gutter_run.lua), whatever the number mode
     local gutter = package.loaded["config.gutter_run"]
@@ -666,7 +682,6 @@ local function facts(win)
       local relative = f.style == "both" or f.style == "hybrid" or f.style == "relative"
       if state.wrapped and rnu and relative and get(win, "wrap") then
         local line, row = cursor_row(win)
-        f.win = win
         f.screen = { line = line, row = row, offset = { [line] = 0 }, above = line, below = line }
       end
       f.last = f.style == "interval" and api.nvim_buf_line_count(f.buf) or nil
