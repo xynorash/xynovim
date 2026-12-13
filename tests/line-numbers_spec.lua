@@ -951,7 +951,7 @@ describe("command and keys", function()
     local text = c:lua("return require('config.line_numbers').describe()")
     H.match(text, "mode: both (from the config; configured: both)", true)
     H.match(text, "this window: shows both; column widths: number 6, relative 2", true)
-    H.match(text, state_file, true)
+    H.match(text, vim.fs.normalize(state_file), true) -- the report writes one spelling (Windows)
     local mode = function()
       return c:lua("return require('config.line_numbers').mode()")
     end
