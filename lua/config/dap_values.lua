@@ -14,10 +14,15 @@ local function notify(msg, level)
   vim.notify(msg, level or vim.log.levels.INFO, { title = "dap" })
 end
 
+--- Absolute path of one of scripts/lldb's files, nil when the checkout lacks it.
+function M.script(name)
+  local p = root .. "/scripts/lldb/" .. name
+  return vim.uv.fs_stat(p) and p or nil
+end
+
 --- Absolute path of the preview script, nil when the checkout lacks it.
 function M.preview_script()
-  local p = root .. "/scripts/lldb/xyno_rust_preview.py"
-  return vim.uv.fs_stat(p) and p or nil
+  return M.script("xyno_rust_preview.py")
 end
 
 -- ------------------------------------------------------------------ names

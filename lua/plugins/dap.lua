@@ -231,6 +231,16 @@ local function rust_lldb_init(config)
     cmds[#cmds + 1] = panic_breakpoint
   end
   config.initCommands = cmds
+  -- MSVC builds: a watch or hover on a name that is not there hung the adapter for good (scripts/lldb/xyno_windows.py)
+  local guard = vim.fn.has("win32") == 1 and require("config.dap_values").script("xyno_windows.py")
+  if guard then
+    local pre = vim.deepcopy(type(config.preRunCommands) == "table" and config.preRunCommands or {})
+    local line = 'command script import "' .. guard .. '"'
+    if not vim.tbl_contains(pre, line) then
+      pre[#pre + 1] = line
+    end
+    config.preRunCommands = pre
+  end
   return config
 end
 
