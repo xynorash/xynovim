@@ -201,7 +201,13 @@ function M.address(session, expression, cb)
   item.address = true
   lookup(session, frame.instructionPointerReference, { item }, function(names)
     local where = names and names[1]
-    cb(type(where) == "table" and where or nil)
+    if type(where) ~= "table" then
+      return cb(nil)
+    end
+    if where.c then -- an MSVC build: the name is in C's words
+      where.type = M.from_c(where.type)
+    end
+    cb(where)
   end)
 end
 
