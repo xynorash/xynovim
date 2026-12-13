@@ -310,7 +310,11 @@ describe("flow (d): an ambiguous Error import with a remembered choice", functio
     -- the project remembers a choice (what :ImportName does after a pick)
     local root = cm.root(dir .. "/src/main.rs")
     E.remember(root, "Error", "std::io::Error")
-    H.eq(1, run())
+    -- a run while rust-analyzer is still taking in the last change finds no candidate and does nothing (seen on
+    -- Windows); the editor's own runs come again with its next answer, so this one does too
+    H.wait_for(function()
+      return run() == 1
+    end, 120000, "the remembered std::io::Error to be imported")
     H.match(text(buf), "use std::io::Error;", true)
     vim.cmd("silent write")
     local r = cargo_check(dir, true)

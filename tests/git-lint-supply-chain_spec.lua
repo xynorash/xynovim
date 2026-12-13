@@ -197,7 +197,7 @@ describe("gitsigns attach_to_untracked", function()
     local b = H.open(dir .. "/new.txt")
     H.wait_for(function()
       return sign_count(b) == 3
-    end, 15000, "3 gitsigns extmarks on the untracked file")
+    end, 60000, "3 gitsigns extmarks on the untracked file") -- a cold, loaded Windows runner needs over 15 s
 
     -- same file with the default (false): nothing attaches
     local gs = require("gitsigns")
