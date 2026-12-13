@@ -1112,7 +1112,7 @@ M.PRIORITY = {
 
 local function wide(name)
   return function()
-    return M.width() >= M.PRIORITY[name]
+    return M.width() >= M.PRIORITY[name] and not require("config.statusline_fit").dropped(name)
   end
 end
 
@@ -1170,21 +1170,38 @@ function M.lualine(opts)
       -- (3 parent folders, then 2, then none: pretty_path's own length=1 drops the name)
       pretty = pretty or {}
       local keep = vim.deepcopy(c)
-      keep[1] = function(self)
+      local function path(self)
         local w = M.width()
-        if w < 80 then
+        -- config/statusline_fit.lua: less of the path when the line would not fit
+        local form = require("config.statusline_fit").path_form()
+        if w < 80 or form then
           local name = vim.fn.expand("%:t")
           if name == "" then
             return ""
           end
-          return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
+          local dir = ""
+          if form == "short" and w >= 80 and vim.fn.expand("%:.:h") ~= "." then
+            dir = "…/"
+          end
+          return dir
+            .. LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
             .. (vim.bo.readonly and " RO" or "")
         end
         local len = w >= 100 and 3 or 2
         pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
         return pretty[len](self)
       end
+      keep[1] = function(self)
+        local s = path(self)
+        return s ~= "" and s .. "%<" or s -- if anything has to be cut, it is what follows the name
+      end
       return keep
+    elseif type(c) == "table" and c[1] == "navic" then
+      local crumbs = vim.deepcopy(c)
+      crumbs.fmt = function(str)
+        return require("config.statusline_fit").crumbs(str)
+      end
+      return crumbs
     end
   end)
   each(s.lualine_x, function(c)
@@ -1234,6 +1251,9 @@ function M.lualine_x_components()
         return M.hints_status()
       end,
       cond = function()
+        if require("config.statusline_fit").dropped("hints") then
+          return false
+        end
         return M.hints_status() ~= "" and (M.width() >= M.PRIORITY.hints or not M.hints_enabled(0))
       end,
       color = function()
