@@ -641,13 +641,74 @@ function M.wrap_dap()
   end
 end
 
+--- `cargo test ...` of a rust-analyzer runnable -> `nextest run ...` for the Run codelens, :RustLsp testables /
+--- runnables. rustaceanvim adds its own `--profile rustaceanvim --config-file`, which replaces the project's
+--- .config/nextest.toml and overrules the picked profile, and drops `--exact` (running `tests::a` also ran
+--- `tests::a_b`). The terminal those run in shows the output, so nothing needs its junit profile.
+function M.runnable_command(args)
+  local split = #args + 1
+  for i, a in ipairs(args) do
+    if a == "--" then
+      split = i
+      break
+    end
+  end
+  local cmd = { "nextest", "run" }
+  for i = 2, split - 1 do
+    cmd[#cmd + 1] = args[i] == "--profile" and "--cargo-profile" or args[i]
+  end
+  local names, exact, ignored = {}, false, false
+  for i = split + 1, #args do
+    local a = args[i]
+    if a == "--exact" then
+      exact = true
+    elseif a == "--include-ignored" then
+      ignored = true
+    elseif a ~= "" and not a:match("^%-%-") then
+      names[#names + 1] = a
+    end
+  end
+  cmd[#cmd + 1] = "--no-fail-fast"
+  if exact then
+    -- the one test that was pointed at: it runs whatever the default filter says, and its prints show
+    vim.list_extend(cmd, { "--no-capture", "--ignore-default-filter" })
+  end
+  if #names > 0 then
+    cmd[#cmd + 1] = "--"
+    if exact then
+      cmd[#cmd + 1] = "--exact"
+    end
+    vim.list_extend(cmd, names)
+    if ignored then
+      cmd[#cmd + 1] = "--include-ignored"
+    end
+  end
+  return cmd
+end
+
+--- Both changes to rustaceanvim itself (once).
+function M.wrap_rustaceanvim()
+  M.wrap_dap()
+  local ok, overrides = pcall(require, "rustaceanvim.overrides")
+  if ok and not overrides._xyno then
+    overrides._xyno = true
+    local stock = overrides.maybe_nextest_transform
+    overrides.maybe_nextest_transform = function(args)
+      if vim.fn.executable("cargo-nextest") == 1 and args[1] == "test" then
+        return M.runnable_command(args)
+      end
+      return stock(args)
+    end
+  end
+end
+
 --- Put the above in front of rustaceanvim's adapter (once; the module table neotest holds).
 function M.wrap(adapter)
   if adapter._xyno then
     return adapter
   end
   adapter._xyno = true
-  M.wrap_dap()
+  M.wrap_rustaceanvim()
   local stock_build, stock_results = adapter.build_spec, adapter.results
 
   adapter.build_spec = function(run_args)

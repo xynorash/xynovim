@@ -18,14 +18,15 @@ return {
           vim.g.xynovim_very_lazy_done = true
         end,
       })
-      -- debugged tests run in their package directory (config/test_adapter.lua); before the first Debug codelens
+      -- debugged tests run in their package directory, the Run codelens keeps the project's nextest settings
+      -- (config/test_adapter.lua): before the first codelens of a session
       vim.api.nvim_create_autocmd("LspAttach", {
-        group = vim.api.nvim_create_augroup("xynovim_debug_cwd", { clear = true }),
+        group = vim.api.nvim_create_augroup("xynovim_test_runnables", { clear = true }),
         callback = function(ev)
           local client = vim.lsp.get_client_by_id(ev.data.client_id)
           if client and client.name == "rust-analyzer" then
             vim.schedule(function()
-              require("config.test_adapter").wrap_dap()
+              require("config.test_adapter").wrap_rustaceanvim()
             end)
           end
         end,

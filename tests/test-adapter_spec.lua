@@ -108,6 +108,53 @@ describe("commands", function()
   end)
 end)
 
+describe("the Run codelens / testables command", function()
+  local function line(args)
+    return table.concat(A.runnable_command(args), " ")
+  end
+
+  it("one test: exact, output shown, no config file or profile of its own", function()
+    H.eq(
+      "nextest run --package p --lib --all-features --no-fail-fast --no-capture --ignore-default-filter"
+        .. " -- --exact tests::a --include-ignored",
+      line({
+        "test",
+        "--package",
+        "p",
+        "--lib",
+        "--all-features",
+        "--",
+        "tests::a",
+        "--exact",
+        "--nocapture",
+        "--include-ignored",
+      })
+    )
+  end)
+
+  it("a module or a whole target: the filter as it is, the crate root none", function()
+    H.eq(
+      "nextest run --package p --lib --no-fail-fast -- tests",
+      line({ "test", "--package", "p", "--lib", "--", "tests", "--nocapture" })
+    )
+    H.eq(
+      "nextest run --package p --test api --no-fail-fast",
+      line({ "test", "--package", "p", "--test", "api", "--", "", "--show-output" })
+    )
+  end)
+
+  it("rustaceanvim uses it: its runnables command keeps the project's settings", function()
+    if vim.fn.executable("cargo-nextest") ~= 1 then
+      return skip("cargo-nextest is not installed")
+    end
+    A.wrap_rustaceanvim()
+    local out =
+      require("rustaceanvim.overrides").maybe_nextest_transform({ "test", "--package", "p", "--", "t::a", "--exact" })
+    H.no_match(table.concat(out, " "), "--config-file", true)
+    H.match(table.concat(out, " "), "-- --exact t::a", true)
+  end)
+end)
+
 describe("live marks while a run is going", function()
   local T = require("config.test_ui")
   local ids = {
