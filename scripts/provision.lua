@@ -13,11 +13,29 @@ require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspcon
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
 local TS = require("nvim-treesitter")
 local want = LazyVim.opts("nvim-treesitter").ensure_installed or {}
-local function absent()
+local here = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
+local ts_missing = dofile(here .. "/ts_missing.lua")
+local plugin = require("lazy.core.config").plugins["nvim-treesitter"].dir
+local function set(list)
+  local out = {}
+  for _, l in ipairs(list) do
+    out[l] = true
+  end
+  return out
+end
+--- Not installed at all, and cut short (a parser without queries or the reverse: ts_missing.lua).
+local function todo()
   LazyVim.treesitter.get_installed(true)
-  return vim.tbl_filter(function(lang)
-    return not LazyVim.treesitter.have(lang)
-  end, want)
+  local info = require("nvim-treesitter.parsers")
+  return ts_missing.split(want, set(TS.get_installed("parsers")), set(TS.get_installed("queries")), function(lang)
+    return info[lang] and info[lang].requires
+  end, function(lang)
+    return vim.uv.fs_stat(plugin .. "/runtime/queries/" .. lang) ~= nil
+  end)
+end
+local function absent()
+  local none, partial = todo()
+  return vim.list_extend(none, partial)
 end
 -- Loading nvim-treesitter makes LazyVim start the same installs itself, in the
 -- background. A second, concurrent set makes two tree-sitter builds of one
@@ -38,7 +56,7 @@ local function settle(max_ms)
   end, 1000)
 end
 settle(900000)
-local ts_locks = dofile(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)) .. "/ts_locks.lua")
+local ts_locks = dofile(here .. "/ts_locks.lua")
 local missing
 for round = 1, 3 do
   missing = absent()
@@ -51,7 +69,14 @@ for round = 1, 3 do
     say(("removed %d stale tree-sitter lock file(s)"):format(cleared))
   end
   say(("installing %d treesitter parsers (round %d): %s"):format(#missing, round, table.concat(missing, ", ")))
-  TS.install(missing, { summary = true }):wait(900000)
+  local fresh, partial = todo()
+  if #partial > 0 then
+    say("reinstalling parsers whose install was cut short: " .. table.concat(partial, ", "))
+    TS.install(partial, { force = true, summary = true }):wait(900000)
+  end
+  if #fresh > 0 then
+    TS.install(fresh, { summary = true }):wait(900000)
+  end
   settle(300000)
 end
 local still = absent()

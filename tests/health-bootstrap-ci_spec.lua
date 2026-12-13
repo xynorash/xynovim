@@ -431,6 +431,7 @@ local function mkcheckout(opts)
   vim.fn.mkdir(root .. "/home", "p")
   sh({ "cp", repo .. "/scripts/bootstrap.sh", ck .. "/scripts/bootstrap.sh" })
   sh({ "cp", repo .. "/scripts/provision.lua", ck .. "/scripts/provision.lua" })
+  sh({ "cp", repo .. "/scripts/ts_missing.lua", ck .. "/scripts/ts_missing.lua" })
   vim.fn.writefile(vim.split(LOCK_ORIG:sub(1, -2), "\n"), ck .. "/lazy-lock.json")
   if not opts.nolink then
     vim.uv.fs_symlink(ck, root .. "/cfg/nvim")
