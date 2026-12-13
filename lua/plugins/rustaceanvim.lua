@@ -63,8 +63,11 @@ return {
         -- the user exported is kept. Only this server: cargo / rustc / other servers are untouched.
         cmd_env = { MALLOC_ARENA_MAX = vim.env.MALLOC_ARENA_MAX or "2" },
         -- A crashed server is restarted (xyno_rust.rust_restart).
-        on_exit = function(...)
-          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(...)
+        on_exit = function(code, signal, client_id)
+          if require("config.ra_standalone").retired[client_id] then
+            return -- replaced by a standalone server that knows more files
+          end
+          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(code, signal, client_id)
         end,
         -- Layer the per-project Cargo context (:RustContext) over the defaults.
         settings = function(root, default_settings)
@@ -222,6 +225,9 @@ return {
       opts.server = opts.server or {}
       opts.server.reuse_client = function(client, config)
         return require("config.ra_standalone").reuse_client(client, config)
+      end
+      opts.server.before_init = function(params, config)
+        require("config.ra_standalone").before_init(params, config)
       end
       local dir = vim.fn.stdpath("data") .. "/lazy/nvim-dap"
       if not package.loaded["dap"] and vim.uv.fs_stat(dir) then

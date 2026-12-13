@@ -1,23 +1,56 @@
 -- A .rs file outside any Cargo project, opened while rust-analyzer already runs for a crate, got no
 -- diagnostics: rustaceanvim adds the file's directory to the running client as a workspace folder, and a folder
--- without a manifest is not a project rust-analyzer loads. Such a file gets its own standalone server, the one
--- it would get if it were opened first.
+-- without a manifest is not a project rust-analyzer loads. Such files get a standalone server.
+--
+-- ONE standalone server for all of them: rust-analyzer takes a list in `detachedFiles`, but only when it
+-- starts. A file the running standalone server does not know starts a new one with every open standalone file,
+-- which takes over the buffers of the old one, and the old one is stopped. (A server per file grew without
+-- bound: dozens of rust-analyzer processes from opening files one after another.)
 local M = {}
+
+--- client ids of standalone servers that were replaced: their exit is not a crash
+M.retired = {}
 
 --- Is `path` outside every Cargo / rust-project.json project?
 function M.detached(path)
   return path ~= "" and vim.fs.root(path, { "Cargo.toml", "rust-project.json" }) == nil
 end
 
---- vim.lsp's client reuse, but a standalone server only serves the files it was started for.
+--- Every loaded Rust file buffer that belongs to no project.
+function M.files()
+  local out = {}
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(b)
+    if
+      vim.api.nvim_buf_is_loaded(b)
+      and vim.bo[b].buftype == ""
+      and vim.bo[b].filetype == "rust"
+      and vim.uv.fs_stat(name)
+      and M.detached(name)
+    then
+      out[#out + 1] = name
+    end
+  end
+  return out
+end
+
+local function detached_files(config)
+  return vim.tbl_get(config, "init_options", "detachedFiles")
+end
+
+--- vim.lsp's client reuse, but a standalone server only serves the files it was started with.
 function M.reuse_client(client, config)
-  if client.name ~= config.name then
+  if client.name ~= config.name or M.retired[client.id] then
     return false
   end
-  local a = vim.tbl_get(client.config, "init_options", "detachedFiles")
-  local b = vim.tbl_get(config, "init_options", "detachedFiles")
+  local a, b = detached_files(client.config), detached_files(config)
   if a or b then
-    return vim.deep_equal(a, b)
+    if not (a and b) then
+      return false
+    end
+    return vim.iter(b):all(function(f)
+      return vim.tbl_contains(a, f)
+    end)
   end
   if client.root_dir == config.root_dir then
     return true
@@ -28,6 +61,44 @@ function M.reuse_client(client, config)
     end
   end
   return false
+end
+
+--- server.before_init: a standalone server is started with every open standalone file.
+function M.before_init(params, config)
+  local own = detached_files(config)
+  if not own then
+    return
+  end
+  local all = vim.deepcopy(own)
+  for _, f in ipairs(M.files()) do
+    if not vim.tbl_contains(all, f) then
+      all[#all + 1] = f
+    end
+  end
+  config.init_options.detachedFiles = all
+  if params.initializationOptions then
+    params.initializationOptions.detachedFiles = all
+  end
+end
+
+--- The standalone server `id` replaces every older one.
+function M.retire_older(id)
+  local new = id and vim.lsp.get_client_by_id(id)
+  if not (new and detached_files(new.config)) then
+    return
+  end
+  for _, old in ipairs(vim.lsp.get_clients({ name = new.name })) do
+    if old.id < id and detached_files(old.config) and not M.retired[old.id] then
+      M.retired[old.id] = true
+      for buf in pairs(vim.deepcopy(old.attached_buffers or {})) do
+        if vim.api.nvim_buf_is_loaded(buf) then
+          vim.lsp.buf_detach_client(buf, old.id)
+          vim.lsp.buf_attach_client(buf, id)
+        end
+      end
+      old:stop()
+    end
+  end
 end
 
 --- Wrap rustaceanvim's root lookup: while it starts a detached file, the running clients are not offered to it.
@@ -48,11 +119,13 @@ function M.install()
       ra.get_active_rustaceanvim_clients = function()
         return {}
       end
-      local done, err = pcall(callback, nil)
+      local done, id = pcall(callback, nil)
       ra.get_active_rustaceanvim_clients = running
       if not done then
-        error(err, 0)
+        error(id, 0)
       end
+      M.retire_older(id)
+      return id
     end)
   end
 end

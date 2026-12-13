@@ -772,12 +772,43 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
       vim.wait(40000, function() return #vim.diagnostic.get(0) > 0 end, 200)
       io.write("\nSOLO=" .. #vim.diagnostic.get(0) .. "\n")
       io.write("CLIENTS=" .. #vim.lsp.get_clients({ name = "rust-analyzer" }) .. "\n")
+      -- more standalone files share ONE standalone server, and each still gets diagnostics
+      local bufs = { vim.api.nvim_get_current_buf() }
+      for i = 1, 6 do
+        local f = vim.fn.tempname() .. ".rs"
+        vim.fn.writefile({ "fn lonely" .. i .. "() -> i32 { \"no\" }" }, f)
+        vim.cmd("edit " .. vim.fn.fnameescape(f))
+        bufs[#bufs + 1] = vim.api.nvim_get_current_buf()
+      end
+      local function servers() return #vim.lsp.get_clients({ name = "rust-analyzer" }) end
+      vim.wait(90000, function()
+        return servers() == 2 and vim.iter(bufs):all(function(b) return #vim.diagnostic.get(b) > 0 end)
+      end, 300)
+      for n, b in ipairs(bufs) do io.write("BUF" .. n .. "=" .. #vim.diagnostic.get(b) .. "\n") end
+      io.write("AFTER=" .. servers() .. "\n")
+      local procs = 0
+      for _, pid in ipairs(vim.api.nvim_get_proc_children(vim.uv.os_getpid())) do
+        local p = vim.api.nvim_get_proc(pid)
+        if p and p.name == "rust-analyzer" then procs = procs + 1 end
+      end
+      io.write("PROCS=" .. procs .. "\n")
+      vim.wait(2000)
+      for _, note in ipairs(Snacks.notifier.get_history()) do io.write("NOTE " .. tostring(note.msg) .. "\n") end
     ]]):format(solo),
-      150000
+      200000
     )
     H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
     H.match(out, "SOLO=%d*[1-9]", false, out)
     H.match(out, "CLIENTS=2", true)
+    H.match(out, "AFTER=2", true, out)
+    for n = 1, 7 do
+      H.match(out, "BUF" .. n .. "=%d*[1-9]", false, out)
+    end
+    local procs = tonumber(out:match("PROCS=(%d+)"))
+    H.ok(procs and procs <= 2, "rust-analyzer processes: " .. tostring(procs))
+    -- replacing the standalone server is silent: no crash notice, no restart
+    H.no_match(out, "quit with exit code", true)
+    H.no_match(out, "restarting", true)
   end)
 end)
 
