@@ -46,7 +46,7 @@ jobs:
           nvim --version | Select-Object -First 1
 
       - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer clippy
+        run: rustup component add rust-analyzer rust-src clippy
 
       - name: Restore plugins from the lockfile
         run: scripts\bootstrap.ps1
@@ -103,7 +103,10 @@ jobs:
           "$HOME/nvim/bin/nvim" --version | head -1
 
       - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer clippy
+        run: rustup component add rust-analyzer rust-src clippy
+
+      - name: tmux (for the specs that drive a real terminal)
+        run: brew install tmux
 
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh

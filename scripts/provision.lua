@@ -8,6 +8,10 @@ local function say(msg)
   io.stdout:write("provision: " .. msg .. "\n")
 end
 
+-- blink.cmp's library (step 3): the earlier bootstrap steps quit while it downloads, and the attempt on record
+-- would keep it from being tried again for hours
+require("config.blink_binary").retry_now()
+
 require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspconfig", "mason-lspconfig.nvim" } })
 
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
@@ -104,6 +108,11 @@ end, 100)
 -- Language servers and tools the README promises. LazyVim only installs the
 -- server of a filetype when you first open such a file; do it up front so the
 -- specs (and a first Rust session) do not wait for downloads.
+-- The earlier bootstrap steps quit while LazyVim's own installs run. A cut-off install leaves its lock file
+-- ("Lockfile exists, installation is already running") and the files it had linked ('".../bin/codelldb" is
+-- already linked'), and every later install stops there: codelldb stayed missing on macOS and Windows,
+-- retries included. Mason's --force passes over both; only packages that are not installed get it.
+local FORCE = { force = true }
 local TOOLS = {
   "bacon-ls",
   "taplo",
@@ -121,9 +130,15 @@ local TOOLS = {
 }
 for _, name in ipairs(TOOLS) do
   local ok, pkg = pcall(reg.get_package, name)
-  if ok and not pkg:is_installed() and not pkg:is_installing() then
+  -- an earlier install of the bacon-ls that hangs on Windows (lua/xynovim/mason_registry) is replaced
+  local stale = ok
+    and name == "bacon-ls"
+    and vim.fn.has("win32") == 1
+    and pkg:is_installed()
+    and pkg:get_installed_version() ~= pkg:get_latest_version()
+  if ok and (stale or not pkg:is_installed()) and not pkg:is_installing() then
     say("installing Mason package " .. name)
-    pkg:install()
+    pkg:install(FORCE)
   end
 end
 local quiet_since
@@ -152,7 +167,7 @@ for round = 1, 2 do
     if ok and not pkg:is_installed() then
       say(("retrying Mason package %s (round %d)"):format(name, round))
       local started, h = pcall(function()
-        return pkg:install()
+        return pkg:install(FORCE)
       end)
       if started and h then
         handles[#handles + 1] = h
@@ -179,6 +194,15 @@ for _, name in ipairs(TOOLS) do
   elseif not pkg:is_installed() then
     say("Mason package NOT installed: " .. name .. " (see :MasonLog; a Mason failure only warns)")
   end
+end
+
+-- 3. blink.cmp's native fuzzy library (the first start would download it in the background; on Windows the
+--    bootstrap left none behind)
+local blink = require("config.blink_binary")
+require("lazy").load({ plugins = { "blink.cmp" } })
+vim.wait(180000, blink.ready, 500)
+if not blink.ready() then
+  say("blink.cmp fuzzy library NOT downloaded (the editor tries again; the Lua matcher until then)")
 end
 
 if #still > 0 then

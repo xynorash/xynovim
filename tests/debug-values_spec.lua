@@ -20,15 +20,18 @@ after_each(function()
 end)
 
 local S -- { dir, bin, buf, lines = { STOP, LOOP, IN_TEST } }
+-- how lldb names `i32`: from DWARF "int", from the MSVC debug information of Windows "i32"
+local INT = H.is_win and "i32" or "int"
 
 local function need()
   H.need_rust()
-  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+  if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then
     H.skip_file("Mason's codelldb package is missing")
   end
+  H.known_issue_live_debug()
 end
 
 local function session_setup()
@@ -267,7 +270,7 @@ describe("value float, hover, inline text (real codelldb)", function()
     vim.api.nvim_win_close(w, true)
     DV.show_value("m")
     lines = H.wait_for(float_lines, 10000, "the map float")
-    H.eq("m : HashMap<String, int>", lines[1])
+    H.eq("m : HashMap<String, " .. INT .. ">", lines[1])
     H.match(table.concat(lines, "\n"), "size=1", true)
     H.match(table.concat(lines, "\n"), '"a"', true)
     _, w = float_lines()
@@ -365,6 +368,14 @@ describe("value float, hover, inline text (real codelldb)", function()
       "HashMap<String, int>",
       DV.type_short(
         "std::collections::hash::map::HashMap<alloc::string::String, int, std::hash::random::RandomState, alloc::alloc::Global>"
+      )
+    )
+    -- the MSVC spelling (Windows): no space after the commas
+    H.eq("Vec<i32>", DV.type_short("alloc::vec::Vec<i32,alloc::alloc::Global>"))
+    H.eq(
+      "HashMap<String, i32>",
+      DV.type_short(
+        "std::collections::hash::map::HashMap<alloc::string::String,i32,std::hash::random::RandomState,alloc::alloc::Global>"
       )
     )
   end)
@@ -465,7 +476,7 @@ describe("breakpoints and stepping (real codelldb)", function()
       local f = s.current_frame
       return f and f.name:find("debug_values::main", 1, true) and f
     end, 20000, "main() to be selected")
-    H.match(cur.source.path, "src/main.rs", true)
+    H.match(vim.fs.normalize(cur.source.path), "src/main.rs", true)
     wait_gone()
     _ = s0
   end)
@@ -550,8 +561,8 @@ describe("variable types (real codelldb)", function()
     launch()
     local s = stopped()
     local v = locals(s)
-    H.eq("Vec<int>", v.v.type)
-    H.eq("HashMap<String, int>", v.m.type)
+    H.eq("Vec<" .. INT .. ">", v.v.type)
+    H.eq("HashMap<String, " .. INT .. ">", v.m.type)
     H.eq("Rc<String>", v.rc.type)
     H.eq("Option<i32>", v.some.type)
     wait_gone()

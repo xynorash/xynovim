@@ -46,16 +46,28 @@ local bacon_ls_settings = {
 
 local no_cargo_told = false
 
+--- Windows: Mason's bin/bacon-ls.cmd runs the server under cmd.exe, so the process Neovim knows is cmd.exe:
+--- :RustRestart could not kill a hung bacon-ls and a killed client left the server behind. Mason's own
+--- bacon-ls.exe is started instead. nil elsewhere (and before it is installed): lspconfig's `bacon-ls`.
+local function windows_cmd()
+  if vim.fn.has("win32") ~= 1 then
+    return nil
+  end
+  local exe = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "packages", "bacon-ls", "bin", "bacon-ls.exe")
+  return vim.uv.fs_stat(exe) and { exe } or nil
+end
+
 return {
   "neovim/nvim-lspconfig",
   opts = {
     servers = {
       bacon_ls = {
-        -- Uses Mason's bacon-ls (>= 0.31.0). The run-abort / stale-diagnostics
+        -- Uses Mason's bacon-ls (>= 0.31.0; on Windows 0.32.0, lua/plugins/mason-pin.lua). The run-abort / stale-diagnostics
         -- fixes we needed were merged upstream as crisidev/bacon-ls#139 and
         -- shipped in 0.31.0, so the old local patched-build `cmd` override
         -- (~/.cargo/bin/bacon-ls) is gone.
         init_options = bacon_ls_settings,
+        cmd = windows_cmd(),
         -- One client per Cargo WORKSPACE, rooted at the outermost manifest
         -- with a [workspace] table (xyno_rust.rust_context.root), not at the
         -- nearest Cargo.toml: bacon-ls mirrors its root into a shadow, so a

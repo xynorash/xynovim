@@ -2,10 +2,10 @@
 -- xyno_rust.rust_restart, xyno_rust.rust_context.
 -- Needs rust-analyzer and cargo (skipped with a message otherwise); the
 -- bacon-ls binary is Mason's, from the real XDG_DATA_HOME.
--- xyno-os: linux,macos (bacon_ls never attaches on windows-latest, run 39655339161: three live tests time out after 63 s and the file after 240 s; cause not found)
 local H = require("xynotest.helpers")
 
 local mason_bin = vim.fn.stdpath("data") .. "/mason/bin"
+local mason_exe = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "packages", "bacon-ls", "bin", "bacon-ls.exe")
 
 --- The plugin spec's bacon_ls server table, evaluated fresh (own upvalues).
 local function plugin_server()
@@ -56,10 +56,6 @@ describe("bacon-ls config", function()
 
   -- 1
   it("declares the bacon_ls server with the cargo/clippy settings", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local srv = plugin_server()
     local want = {
       backend = "cargo",
@@ -78,15 +74,15 @@ describe("bacon-ls config", function()
     local cfg = vim.lsp.config.bacon_ls
     H.eq(want, cfg.init_options)
     H.eq(want, cfg.settings.bacon_ls)
-    H.eq(nil, srv.cmd, "no cmd override in the plugin spec")
+    if H.is_win then -- Mason's own .exe, not the cmd.exe wrapper (plugins/bacon-ls.lua)
+      H.eq({ mason_exe }, srv.cmd)
+    else
+      H.eq(nil, srv.cmd, "no cmd override in the plugin spec")
+    end
   end)
 
   -- 2 + 3
   it("sends updateOnInsert in init_options and runs Mason's bacon-ls >= 0.31.0", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local _, _, c = open_bacon("basic", "src/lib.rs")
     H.eq(true, c.config.init_options.cargo.updateOnInsert)
     -- advertised sync kind (TextDocumentSyncKind.Full = 1)
@@ -95,7 +91,7 @@ describe("bacon-ls config", function()
     H.eq(1, change, "Full didChange sync advertised")
     -- the binary: resolved through $PATH to Mason's, nothing under ~/.cargo
     local bin = vim.fn.exepath(c.config.cmd[1])
-    H.eq(vim.uv.fs_realpath(mason_bin .. "/bacon-ls"), vim.uv.fs_realpath(bin))
+    H.eq(vim.uv.fs_realpath(H.is_win and mason_exe or mason_bin .. "/bacon-ls"), vim.uv.fs_realpath(bin))
     H.no_match(table.concat(c.config.cmd, " "), ".cargo", true)
     local v = vim.system({ mason_bin .. "/bacon-ls", "--version" }, { text = true }):wait(10000).stdout
     local maj, min = v:match("(%d+)%.(%d+)")
@@ -104,10 +100,6 @@ describe("bacon-ls config", function()
 
   -- 4
   it("roots a workspace member at the outermost [workspace] and keeps ONE client", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local dir = H.fixture("workspace")
     vim.cmd.cd(vim.fn.fnameescape(dir))
     local b1 = H.open(dir .. "/core/src/lib.rs")
@@ -313,7 +305,8 @@ describe("bacon-ls config", function()
     local pid
     for _, p in ipairs(kids) do
       -- the newest one is this test's client (older ones may still be exiting)
-      if (vim.api.nvim_get_proc(p) or {}).name == "bacon-ls" and (not pid or p > pid) then
+      local name = ((vim.api.nvim_get_proc(p) or {}).name or ""):gsub("%.exe$", "") -- Windows names carry it
+      if name == "bacon-ls" and (not pid or (H.is_win or p > pid)) then
         pid = p
       end
     end
@@ -417,7 +410,13 @@ describe("bacon-ls config", function()
   it("stops the client of a deleted workspace on FocusGained (rust_restart.sweep)", function()
     local dir, buf, c = open_bacon("basic", "src/lib.rs")
     vim.cmd.cd("/")
-    H.eq(0, vim.fn.delete(dir, "rf"))
+    if H.is_win then
+      -- Windows does not remove a directory a running server has as its working directory: the root loses
+      -- its Cargo.toml, which is the other thing the sweep looks for
+      H.eq(0, vim.fn.delete(dir .. "/Cargo.toml"))
+    else
+      H.eq(0, vim.fn.delete(dir, "rf"))
+    end
     vim.cmd("doautocmd FocusGained")
     H.wait_for(function()
       return #vim.lsp.get_clients({ name = "bacon_ls" }) == 0
@@ -458,10 +457,6 @@ describe("bacon-ls config", function()
 
   -- 15
   it("has the Mason tools the README names", function()
-    H.known_issue(
-      { "macos" },
-      "codelldb does not install through Mason on macos-latest (run 39647013043: install aborted, retries return at once)"
-    )
     for _, t in ipairs({
       "bacon-ls",
       "codelldb",
@@ -476,13 +471,13 @@ describe("bacon-ls config", function()
       "vscode-json-language-server",
       "lua-language-server",
     }) do
-      H.ok(exists(mason_bin .. "/" .. t), t .. " missing from " .. mason_bin)
+      H.ok(exists(mason_bin .. "/" .. t .. (H.is_win and ".cmd" or "")), t .. " missing from " .. mason_bin)
     end
     local v = vim.system({ mason_bin .. "/bacon-ls", "--version" }, { text = true }):wait(10000)
     H.match(v.stdout, "^0%.3[1-9]")
     -- Mason's tree-sitter CLI is only installed by LazyVim's treesitter setup once it has run on this machine
     -- (not on a fresh checkout or an install that never reached it): every other check above ran, so say so.
-    if not exists(mason_bin .. "/tree-sitter") then
+    if not exists(mason_bin .. "/tree-sitter" .. (H.is_win and ".cmd" or "")) then
       skip(
         "all other Mason tools present; the tree-sitter CLI is not in "
           .. mason_bin

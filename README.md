@@ -224,12 +224,12 @@ The shell scripts (`scripts/bootstrap.sh`, `scripts/test.sh`) are bash convenien
 
 Linux-only by design, so nothing of it works on Windows or macOS: the **99 agent sandbox** (bubblewrap; without a backend 99 refuses to start, see [The AI agent, sandboxed](#the-ai-agent-sandboxed)), the remote clipboard, the **tmux-based** and bash-stub test tooling (`scripts/test.sh`, `--coverage`; use `scripts/test.lua` or `scripts/test.ps1` elsewhere) and the **mold** linker setup (a Linux speed-up; `mold` and `clang` are optional anyway).
 
-Not demonstrated on Windows or macOS (specs skipped there or failing there; the full list is in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)): Local History (the headline safety net has no Windows evidence at all), startup options, new Rust and egui project creation, the bacon-ls attach on Windows, live rust-analyzer flows on Windows, and debugging through codelldb (it does not install through Mason on either). Treat Windows and macOS as "the config starts and the portable parts pass", not as "every feature works".
+Not demonstrated on Windows or macOS (specs skipped there; the reasons are in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)): the remote clipboard on either; on Windows also debugging through codelldb (not reliable yet, Neovim can crash when a session ends), the neotest results and doc-test panels, the workspace-trust fingerprint, and whatever needs a real terminal (no tmux). Treat Windows and macOS as "what the specs that ran cover works there", not as "every feature works".
 
 Prerequisites (`scripts/bootstrap.sh` checks the ones it needs itself (see the script) and prints what is missing; `:checkhealth xynovim` checks the rest later, with what each one is for):
 
 - Required to bring the config up: `nvim` 0.12, `git`, `curl`, `tar`, `unzip`, `gcc` (tree-sitter parsers), the `tree-sitter` CLI (nvim-treesitter builds parsers with it; Mason installs it as the tree-sitter-cli package, `:checkhealth xynovim` warns when it is missing), `gzip`, `node` and `npm` (Mason's `markdownlint-cli2`, `markdown-toc`, `yaml-language-server`).
-- Required for the Rust workflow: `cargo`, `rustup` (with the `stable` toolchain, its `clippy` and `llvm-tools` components) and `rust-analyzer` on PATH (`rustup component add rust-analyzer`).
+- Required for the Rust workflow: `cargo`, `rustup` (with the `stable` toolchain, its `clippy`, `rust-src` and `llvm-tools` components) and `rust-analyzer` on PATH (`rustup component add rust-analyzer rust-src`). Without `rust-src` there is no standard library for rust-analyzer; it tries to add it itself, and two servers starting at once can leave one of them without it.
 - Installed by Mason (`scripts/bootstrap.sh` step 3 runs `scripts/provision.lua`, which also downloads the treesitter parsers; otherwise they come with the first interactive start): `bacon-ls` >= 0.31.0, `codelldb`, `taplo`, `wgsl-analyzer`, `marksman`, `lua-language-server`, `json-lsp`, `yaml-language-server`, `tree-sitter-cli`, `markdownlint-cli2`, `markdown-toc`, `stylua`, `shfmt`. Their versions are fixed by pinning the Mason **registry** to a release tag (`lua/plugins/mason-pin.lua`; LazyVim's `ensure_installed` takes no `name@version`); that fixes which version Mason resolves, it does not audit the downloads. The `bacon` package is a separate Mason package (also pulled in with `bacon-ls`); its binary is **not** used: bacon-ls runs cargo/clippy directly. `bootstrap.sh` stops without `cargo`, `rustup` or `rust-analyzer`; `BOOTSTRAP_SKIP_PREREQS=1` goes on anyway (a machine without Rust).
 - Optional, each one only costs its feature: `mold` + `clang` (linker, see below), `cargo-nextest`, `cargo-deny`, `cargo-expand`, `lazygit`, `delta`, `bwrap` (the 99 sandbox, Linux only; without it 99 refuses to run, see above).
 
@@ -242,7 +242,7 @@ On Windows (PowerShell; the shape CI runs, with the checkout linked as `%LOCALAP
 
 ```powershell
 winget install Neovim.Neovim Git.Git OpenJS.NodeJS.LTS Rustlang.Rustup   # or scoop; a C compiler is needed too, e.g. zig.zig
-rustup component add rust-analyzer clippy
+rustup component add rust-analyzer rust-src clippy
 git clone https://github.com/xynorash/xynovim $env:USERPROFILE\xynovim
 $env:USERPROFILE\xynovim\scripts\bootstrap.ps1
 ```

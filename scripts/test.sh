@@ -53,7 +53,8 @@ for f in "$repo"/tests/*_spec.lua; do
 done
 
 if [ $list = 1 ]; then
-  printf '%s\n' "${specs[@]}"
+  # (bash 3.2, the /bin/bash of macOS: "${specs[@]}" of an empty list is an "unbound variable" under set -u)
+  printf '%s\n' ${specs[@]+"${specs[@]}"}
   exit 0
 fi
 if [ ${#specs[@]} -eq 0 ]; then
@@ -111,6 +112,16 @@ else
 fi
 [ $cov = 1 ] && echo "  coverage: on"
 
+# GNU timeout (on macOS: coreutils' gtimeout). A stock macOS has neither: the loop below then enforces the
+# limit itself, the same way (TERM, KILL 5 s later, exit 124).
+limiter=()
+for t in timeout gtimeout; do
+  if command -v "$t" >/dev/null 2>&1; then
+    limiter=("$t" -k 5)
+    break
+  fi
+done
+
 set -m # every nvim gets its own process group, so leftovers can be killed
 tot_pass=0 tot_fail=0 tot_skip=0 failed_files=()
 t_all=$(date +%s)
@@ -130,13 +141,13 @@ for rel in "${specs[@]}"; do
   [ -n "$spec_to" ] && [ "$spec_to" -gt "$eff_to" ] && eff_to=$spec_to
   # (a subshell, so bash does not print "Killed" when the timeout has to use -9)
   (env XYNO_SPEC="$repo/$rel" ${extra[@]+"${extra[@]}"} \
-    timeout -k 5 "$eff_to" nvim "${args[@]}" -S "$repo/tests/runner.lua" \
+    ${limiter[@]+"${limiter[@]}" "$eff_to"} nvim "${args[@]}" -S "$repo/tests/runner.lua" \
     </dev/null >"$log" 2>&1) &
   pid=$!
   # A spec that printed its result but whose nvim does not exit (seen once in a
   # while, cause unknown) must not eat the whole timeout: 30 s of grace, then the
   # process group is killed and the printed result counts, with a note.
-  seen="" hung=0
+  seen="" hung=0 late=0 started=$SECONDS
   while kill -0 "$pid" 2>/dev/null; do
     if [ -z "$seen" ] && grep -aq '^XYNO_RESULT ' "$log"; then seen=$SECONDS; fi
     if [ -n "$seen" ] && [ $((SECONDS - seen)) -ge 30 ]; then
@@ -146,11 +157,22 @@ for rel in "${specs[@]}"; do
       kill -KILL -- "-$pid" 2>/dev/null
       break
     fi
+    if [ ${#limiter[@]} = 0 ] && [ $((SECONDS - started)) -ge "$eff_to" ]; then
+      late=1
+      kill -TERM -- "-$pid" 2>/dev/null
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+      done
+      kill -KILL -- "-$pid" 2>/dev/null
+      break
+    fi
     sleep 0.5
   done
   wait "$pid"
   rc=$?
   [ $hung = 1 ] && rc=0
+  [ $late = 1 ] && rc=124
   kill -TERM -- "-$pid" 2>/dev/null || true # stragglers (language servers...)
   secs=$(($(date +%s) - t0))
 

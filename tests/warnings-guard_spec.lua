@@ -1,7 +1,6 @@
 -- Warnings and errors guard: a clean start of the real config in BOTH plugin modes (pinned plugins, and
 -- the local clones through XYNOVIM_DEV_PLUGINS) must print nothing unexpected. Needs cargo and
 -- rust-analyzer; the dev mode skips with a message without the clones (default ~/projects/xyno-plugins).
--- xyno-os: linux (health output and tool environment are the Linux ones)
 -- xyno-timeout: 700
 --
 -- Per mode one child nvim starts with EMPTY state and cache directories (a first start), trusts and opens
@@ -89,7 +88,7 @@ local ENV_LIMITS = {
   },
   {
     "lazy",
-    "found existing packages at .*site/pack/core",
+    "found existing packages at .*site[/\\]pack[/\\]core", -- (backslashes on Windows)
     "the empty directory that `:checkhealth vim.pack` just created (same cause)",
   },
   {

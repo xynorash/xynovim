@@ -2,7 +2,7 @@
 -- fresh crate, and what the LSP log says when one does not. Prints only.
 local dir = vim.fs.joinpath(vim.uv.os_tmpdir(), "xyno-diag-" .. vim.uv.os_getpid())
 vim.fn.mkdir(dir .. "/src", "p")
-vim.fn.writefile({ '[package]', 'name = "diag"', 'version = "0.1.0"', 'edition = "2021"' }, dir .. "/Cargo.toml")
+vim.fn.writefile({ "[package]", 'name = "diag"', 'version = "0.1.0"', 'edition = "2021"' }, dir .. "/Cargo.toml")
 vim.fn.writefile({ "fn main() {}" }, dir .. "/src/main.rs")
 print("exepath bacon-ls: " .. vim.fn.exepath("bacon-ls"))
 print("exepath bacon: " .. vim.fn.exepath("bacon"))
@@ -30,7 +30,15 @@ vim.wait(90000, function()
   return #vim.lsp.get_clients({ name = "bacon_ls" }) > 0
 end, 500)
 for _, c in ipairs(vim.lsp.get_clients()) do
-  print(("client %s id=%d root=%s cmd=%s initialized=%s"):format(c.name, c.id, tostring(c.root_dir), vim.inspect(c.config.cmd), tostring(c.initialized)))
+  print(
+    ("client %s id=%d root=%s cmd=%s initialized=%s"):format(
+      c.name,
+      c.id,
+      tostring(c.root_dir),
+      vim.inspect(c.config.cmd),
+      tostring(c.initialized)
+    )
+  )
 end
 local log = vim.lsp.log.get_filename()
 print("lsp log: " .. log)

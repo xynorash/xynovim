@@ -68,6 +68,13 @@ local TOOLS = {
   },
 }
 
+--- bacon-ls before 0.32.0 never answers `initialize` on Windows (lua/xynovim/mason_registry/bacon_ls.lua):
+--- a Mason install made before that override keeps the hanging one until it is installed again.
+function M.bacon_ls_hangs(version_line, windows)
+  local v = windows and (version_line or ""):match("%d+%.%d+%.%d+")
+  return v ~= nil and v ~= false and vim.version.lt(v, "0.32.0")
+end
+
 -- Not needed (or not available) on Windows: Mason there unpacks with PowerShell / tar,
 -- mold is a Linux linker, bubblewrap is Linux only (99 then refuses to run).
 local WIN_SKIP = { unzip = true, gzip = true, mold = true, clang = true, bwrap = true }
@@ -98,6 +105,11 @@ function M.check()
       vim.health[level](
         ("%s found (%s: %s) but `%s` fails: %s"):format(bin, where, path, table.concat(vargs, " "), purpose),
         bin == "rust-analyzer" and "rustup component add rust-analyzer" or "reinstall it"
+      )
+    elseif bin == "bacon-ls" and M.bacon_ls_hangs(v, win) then
+      vim.health.error(
+        ("bacon-ls %s (%s) never starts on Windows: no clippy diagnostics"):format(v, where),
+        "run :MasonInstall bacon-ls (this config's registry builds 0.32.0)"
       )
     elseif path then
       vim.health.ok(("%s (%s)%s: %s"):format(bin, where, v and (" " .. v) or "", purpose))
@@ -272,6 +284,7 @@ function M.check()
   for _, c in ipairs({
     { "clippy", "clippy", "clippy tier and rust-analyzer lints" },
     { "llvm%-tools", "llvm-tools", "cargo-llvm-cov coverage (<leader>tc)" },
+    { "rust%-src", "rust-src", "rust-analyzer's standard library (std completion, go to definition, builtin macros)" },
   }) do
     if comps:find("\n" .. c[1]) or comps:find("^" .. c[1]) then
       vim.health.ok(("stable has %s: %s"):format(c[2], c[3]))

@@ -461,10 +461,6 @@ describe("Guarded.make_request", function()
   end)
 
   it("takes a forced 'before 99 request' snapshot of the buffer path before the request starts", function()
-    H.need_os(
-      { "linux" },
-      "times out waiting for the snapshot commit on macos-latest (run 38912021512), cause not diagnosed"
-    )
     local dir = H.open_fixture("basic", "src/main.rs", { git = true })
     local lh = require("xyno_history")
     local order, snap = {}, nil
@@ -490,7 +486,7 @@ describe("Guarded.make_request", function()
     H.eq(0, rec.n, "the agent must wait for the checkpoint")
     H.wait_for(function()
       return rec.n == 1
-    end, 20000, "the request to start after the snapshot")
+    end, 90000, "the request to start after the snapshot") -- a cold, loaded Windows runner needs over 15 s
     H.eq("done", order[2], "claude started before the snapshot finished")
     H.eq("claude", rec.order[1])
     H.eq(buf_path, snap.path)
@@ -509,6 +505,57 @@ describe("Guarded.make_request", function()
         end
       end
     end, 20000, "refs/lochist commit 'before 99 request'")
+  end)
+
+  -- It used to start after 15 s anyway: on a loaded Windows or macOS machine the checkpoint takes longer, and
+  -- the agent then rewrote files that were not in it yet.
+  it("a slow checkpoint is waited for, however long it takes beyond the old 15 s", function()
+    H.open_fixture("basic", "src/main.rs", { git = true })
+    local done
+    patch(require("xyno_history"), {
+      snapshot = function(opts)
+        done = opts.done
+      end,
+    })
+    guarded():make_request("q", new_context(), new_observer())
+    vim.wait(16500, function()
+      return rec.n > 0
+    end, 50)
+    H.eq(0, rec.n, "the agent was started without its checkpoint")
+    done("deadbeef")
+    H.eq(1, rec.n)
+    rec.observers[1].on_complete("success", "")
+  end)
+
+  it("a checkpoint that never ends: the agent is not started, the request fails, auto-save comes back", function()
+    H.open_fixture("basic", "src/main.rs", { git = true })
+    local done
+    patch(require("xyno_history"), {
+      snapshot = function(opts)
+        done = opts.done
+      end,
+    })
+    local notes = {}
+    patch(vim, {
+      notify = function(m, l)
+        notes[#notes + 1] = { m, l }
+      end,
+    })
+    vim.g.xynovim_99_checkpoint_timeout_ms = 200
+    local obs = new_observer()
+    guarded():make_request("q", new_context(), obs)
+    local ok = vim.wait(5000, function()
+      return #obs.completed > 0
+    end, 20)
+    vim.g.xynovim_99_checkpoint_timeout_ms = nil
+    H.ok(ok, "the request was left hanging")
+    H.eq("failed", obs.completed[1][1])
+    H.has(obs.completed[1][2], "checkpoint")
+    H.eq(vim.log.levels.ERROR, notes[#notes][2])
+    H.eq(0, rec.n)
+    H.eq(true, autosave().enabled())
+    done("late") -- a checkpoint that ends after all starts nothing
+    H.eq(0, rec.n)
   end)
 
   it("starts the agent only from the checkpoint's done callback; a cancel before that never starts it", function()

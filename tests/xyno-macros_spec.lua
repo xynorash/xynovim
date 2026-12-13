@@ -5,7 +5,6 @@
 -- snippets still follow config/ux.lua's snippets_allowed(), project schemas still come from
 -- .xynovim/macro_attrs, and no local copy (nor data/) is left. The lexer, schemas, matcher and windows
 -- are specced in the xyno-macros.nvim repository.
--- xyno-os: linux,macos
 local H = require("xynotest.helpers")
 
 after_each(function()

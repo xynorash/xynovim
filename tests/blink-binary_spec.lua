@@ -116,6 +116,35 @@ describe("blink binary: once-only across processes", function()
     H.is_nil(vim.uv.fs_stat(lock_path()))
   end)
 
+  -- the bootstrap's earlier steps quit while blink downloads: the attempt is on record, the library is not
+  it("retry_now forgets an earlier attempt, so the next start downloads at once (the bootstrap)", function()
+    B.note_attempt()
+    local disabled = vim.g.xynovim_blink_download
+    vim.g.xynovim_blink_download = nil
+    H.eq("backoff", B.plan(B.env()).state)
+    B.retry_now()
+    H.eq("download", B.plan(B.env()).state)
+    H.not_ok(B.ready(), "no library in an empty directory")
+    vim.fn.mkdir(tmp .. "/target/release", "p")
+    local ext = vim.fn.has("mac") == 1 and ".dylib" or (vim.fn.has("win32") == 1 and ".dll" or ".so")
+    vim.fn.writefile({ "x" }, tmp .. "/target/release/libblink_cmp_fuzzy" .. ext)
+    vim.fn.writefile({ "v0.0.0" }, tmp .. "/target/release/version")
+    H.not_ok(B.ready(), "still downloading")
+    vim.fn.writefile({ "v1.2.3" }, tmp .. "/target/release/version")
+    H.ok(B.ready())
+    vim.g.xynovim_blink_download = disabled
+  end)
+
+  it("provision.lua downloads the library during the bootstrap", function()
+    local f = assert(io.open(H.repo .. "/scripts/provision.lua"))
+    local text = f:read("*a")
+    f:close()
+    local forget = H.ok(text:find('require("config.blink_binary").retry_now()', 1, true))
+    H.ok(forget < H.ok(text:find('require("lazy").load', 1, true)), "before anything can load blink.cmp")
+    H.match(text, 'require("lazy").load({ plugins = { "blink.cmp" } })', true)
+    H.match(text, "blink.ready", true)
+  end)
+
   it("release only drops our own lock", function()
     child = vim.system({ "sleep", "20" })
     write_lock(child.pid)

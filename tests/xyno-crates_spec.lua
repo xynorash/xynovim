@@ -4,7 +4,6 @@
 -- hint off, the crates.io source of "Add crate X and import" is registered on the import engine, and no
 -- local copy is left. The modules themselves (scan, picker flow, manifest editor, code actions, import)
 -- are specced in the xyno-crates.nvim repository.
--- xyno-os: linux,macos
 local H = require("xynotest.helpers")
 
 local saved_old = vim.g.xynovim_crate_check

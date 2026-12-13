@@ -29,6 +29,21 @@ return {
       vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim or {}, {
         dap = { autoload_configurations = false },
       })
+      -- On Windows LazyVim's adapter names a liblldb that does not exist (config/codelldb.lua). Its value
+      -- gives way to one set here.
+      local lldb_exe, lldb_dll = require("config.codelldb").windows()
+      if lldb_exe then
+        vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim, {
+          dap = {
+            adapter = {
+              type = "server",
+              host = "127.0.0.1",
+              port = "${port}",
+              executable = { command = lldb_exe, args = { "--liblldb", lldb_dll, "--port", "${port}" } },
+            },
+          },
+        })
+      end
       -- rustaceanvim's toast for an unhealthy server says "Failed to load workspaces" and nothing else (and
       -- "Failed to discover workspace" for every lone .rs file). xyno_rust.lsp_status.explain asks cargo
       -- what is wrong (a TOML parse error with its line, a bad feature) and says that instead; the toast is
@@ -92,10 +107,14 @@ return {
           end
           -- Restricted mode (config/workspace_trust.lua): in a workspace nobody trusted, no build
           -- scripts, no proc macros, no cargo check; trusted workspaces keep the settings above as is.
-          return require("config.workspace_trust").settings_for(
+          settings = require("config.workspace_trust").settings_for(
             ctx.root(root and (root .. "/x"), { nowait = true }),
             settings
           )
+          -- rustaceanvim would now add this workspace to any running server, whose settings are another
+          -- workspace's: only to one with these same settings (config/ra_workspaces.lua)
+          require("config.ra_workspaces").expect(root, settings)
+          return settings
         end,
         default_settings = {
           ["rust-analyzer"] = {
@@ -115,6 +134,10 @@ return {
             -- scripts, proc-macros) so they never contend for the build-dir
             -- file lock with terminal `cargo run`/`cargo test`.
             cargo = { targetDir = true },
+            -- rust-analyzer watches the files itself. LazyVim's rust extra asks for the editor's watcher,
+            -- which Neovim offers on macOS and Windows and which also reports what is below target/: every
+            -- shadow bacon-ls made there (the first edit of a session) reloaded and reindexed the workspace.
+            files = { watcher = "server" },
             -- Inline type/lifetime annotations (inspired by JetBrains' inlay hints).
             inlayHints = {
               closureReturnTypeHints = { enable = "with_block" },

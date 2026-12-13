@@ -3,7 +3,6 @@
 -- diagnostic tiers, codelens/inlay hints, taplo, wgsl-analyzer, kulala.
 -- Needs rust-analyzer and cargo (run with TEST_TIMEOUT=600); tests that need Mason's taplo / wgsl-analyzer,
 -- the network, curl or python3 skip with a message when those are missing.
--- xyno-os: linux (scans /proc and runs python3 http.server)
 local H = require("xynotest.helpers")
 local harness = require("xynotest.harness")
 
@@ -78,12 +77,19 @@ local function ra_settings()
 end
 
 local function request(buf, method, params, timeout)
-  local res = vim.lsp.buf_request_sync(buf, method, params, timeout or 10000)
-  for _, r in pairs(res or {}) do
-    if r.err then
+  -- ContentModified (-32801): the server's state moved under the request (still loading, seen on macOS);
+  -- the protocol's answer is to ask again, as the editor does
+  local deadline = vim.uv.now() + 60000
+  while true do
+    local res = vim.lsp.buf_request_sync(buf, method, params, timeout or 10000)
+    local _, r = next(res or {})
+    if not r or not r.err then
+      return r and r.result
+    end
+    if r.err.code ~= -32801 or vim.uv.now() > deadline then
       error(method .. " failed: " .. vim.inspect(r.err))
     end
-    return r.result
+    vim.wait(500)
   end
 end
 
@@ -174,7 +180,7 @@ describe("rustaceanvim spec", function()
     local function with_ctx(c)
       local orig_get = ctx.get
       ctx.get = function(r)
-        return r == real_root and c or orig_get(r)
+        return ctx.canon(r) == ctx.canon(real_root) and c or orig_get(r) -- (one spelling per directory on Windows)
       end
     end
     local orig_get = ctx.get
@@ -324,38 +330,59 @@ describe("rust-analyzer effective settings", function()
   it("3. no `cargo test --no-run --all-targets` child after attach (dap autoload off)", function()
     basic()
     vim.wait(4000) -- rustaceanvim would start it right after the attach
-    local pid = tostring(vim.uv.os_getpid())
-    local children = {}
-    local function ppid(p)
-      local f = io.open("/proc/" .. p .. "/stat")
-      if not f then
-        return
-      end
-      local s = f:read("*a")
-      f:close()
-      return s:match("^%d+ %b() %S (%d+)")
-    end
-    for _, name in ipairs(vim.fn.readdir("/proc")) do
-      if name:match("^%d+$") then
-        local f = io.open("/proc/" .. name .. "/cmdline")
-        local cmd = f and f:read("*a") or ""
-        if f then
-          f:close()
-        end
-        if cmd:find("--no-run", 1, true) then
-          -- belongs to this nvim when it is in its process tree
-          local p, depth = name, 0
-          while p and p ~= "1" and depth < 10 do
-            if p == pid then
-              children[#children + 1] = cmd:gsub("%z", " ")
-              break
-            end
-            p, depth = ppid(p), depth + 1
-          end
-        end
+    local children, seen = {}, false
+    for _, p in ipairs(H.descendants()) do
+      seen = seen or p.cmd:find("rust-analyzer", 1, true) ~= nil
+      if p.cmd:find("--no-run", 1, true) then
+        children[#children + 1] = p.cmd
       end
     end
+    H.ok(seen, "precondition: rust-analyzer is one of this nvim's processes")
     H.eq({}, children)
+  end)
+
+  -- Neovim offers file watching on macOS and Windows (not on Linux). Its watcher also reports what is below
+  -- target/, so every shadow bacon-ls made there (the first edit of a session) reloaded the whole workspace.
+  it("3b. rust-analyzer watches the files itself, also where Neovim offers to (macOS, Windows)", function()
+    local protocol = vim.lsp.protocol
+    local make, register = protocol.make_client_capabilities, vim.lsp.handlers["client/registerCapability"]
+    local registered = {}
+    protocol.make_client_capabilities = function(...)
+      local c = make(...)
+      c.workspace.didChangeWatchedFiles.dynamicRegistration = true
+      return c
+    end
+    vim.lsp.handlers["client/registerCapability"] = function(err, params, ctx)
+      local client = vim.lsp.get_client_by_id(ctx.client_id)
+      if client and client.name == "rust-analyzer" then
+        for _, r in ipairs(params.registrations) do
+          registered[r.method] = true
+        end
+      end
+      return register(err, params, ctx)
+    end
+    local ok, err = pcall(function()
+      for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer", _uninitialized = true })) do
+        c:stop(true)
+      end
+      H.wait_for(function()
+        return #vim.lsp.get_clients({ name = "rust-analyzer", _uninitialized = true }) == 0
+      end, 10000, "the earlier server to stop")
+      local dir = H.fixture("basic")
+      vim.cmd.cd(vim.fn.fnameescape(dir))
+      local client = H.wait_lsp("rust-analyzer", H.open(dir .. "/src/lib.rs"))
+      vim.wait(8000, function()
+        return registered["workspace/didChangeWatchedFiles"] ~= nil
+      end, 100)
+      H.eq("server", client.settings["rust-analyzer"].files.watcher)
+      H.is_nil(registered["workspace/didChangeWatchedFiles"], "rust-analyzer asked Neovim to watch the files")
+    end)
+    protocol.make_client_capabilities, vim.lsp.handlers["client/registerCapability"] = make, register
+    for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer" })) do
+      c:stop(true)
+    end
+    session = nil -- the next test starts its own again
+    H.ok(ok, tostring(err))
   end)
 
   it("4. effective client.settings['rust-analyzer'] (measured)", function()
@@ -373,7 +400,7 @@ describe("rust-analyzer effective settings", function()
     H.eq(true, ra.completion.fullFunctionSignatures.enable)
     H.eq(true, ra.completion.termSearch.enable)
     H.eq(true, ra.diagnostics.enable)
-    H.eq("client", ra.files.watcher)
+    H.eq("server", ra.files.watcher) -- LazyVim's "client" reloaded the workspace on macOS / Windows (test 3b)
     local excl = vim.deepcopy(ra.files.exclude)
     table.sort(excl)
     local want = { ".direnv", ".git", ".jj", ".github", ".gitlab", "bin", "node_modules", "target", "venv", ".venv" }
@@ -695,7 +722,7 @@ describe("editing-ui and domain specs", function()
   end)
 
   it("14b. taplo roots a lone Cargo.toml (no .git) and reports `edtion` (optional: network)", function()
-    if vim.fn.executable("taplo") ~= 1 and vim.fn.filereadable(vim.fn.stdpath("data") .. "/mason/bin/taplo") ~= 1 then
+    if vim.fn.executable("taplo") ~= 1 and not H.mason_bin("taplo") then
       harness.skip("taplo not installed")
     end
     local dir = H.tmpdir()
@@ -736,8 +763,7 @@ describe("editing-ui and domain specs", function()
   end)
 
   local function wgsl_available()
-    return vim.fn.executable("wgsl-analyzer") == 1
-      or vim.fn.filereadable(vim.fn.stdpath("data") .. "/mason/bin/wgsl-analyzer") == 1
+    return vim.fn.executable("wgsl-analyzer") == 1 or H.mason_bin("wgsl-analyzer") ~= nil
   end
 
   it("15b. wgsl-analyzer attaches to a .wgsl file and reports a type mismatch", function()
@@ -802,9 +828,17 @@ describe("editing-ui and domain specs", function()
     end
   end)
 
-  it("17b. kulala sends a GET to a local http.server and shows Status 200 (needs curl, python3)", function()
-    if vim.fn.executable("curl") ~= 1 or vim.fn.executable("python3") ~= 1 then
-      harness.skip("curl or python3 missing")
+  it("17b. kulala sends a GET to a local http.server and shows Status 200 (needs curl, python)", function()
+    -- (on Windows `python3` is often only the Store's placeholder: one that runs http.server is wanted)
+    local python
+    for _, exe in ipairs({ "python3", "python", "py" }) do
+      if vim.fn.executable(exe) == 1 and vim.system({ exe, "-c", "import http.server" }):wait(20000).code == 0 then
+        python = exe
+        break
+      end
+    end
+    if vim.fn.executable("curl") ~= 1 or not python then
+      harness.skip("curl or python missing")
     end
     local dir = H.tmpdir()
     vim.fn.writefile({ "hello" }, dir .. "/index.html")
@@ -813,12 +847,20 @@ describe("editing-ui and domain specs", function()
     srv:bind("127.0.0.1", 0)
     local port = srv:getsockname().port
     srv:close()
-    H.spawn({ "python3", "-m", "http.server", tostring(port), "--bind", "127.0.0.1", "--directory", dir })
+    H.spawn({ python, "-m", "http.server", tostring(port), "--bind", "127.0.0.1", "--directory", dir })
     H.wait_for(function()
       return vim
-        .system({ "curl", "-s", "-m", "2", "-o", "/dev/null", ("http://127.0.0.1:%d/index.html"):format(port) })
+        .system({
+          "curl",
+          "-s",
+          "-m",
+          "2",
+          "-o",
+          H.is_win and "NUL" or "/dev/null",
+          ("http://127.0.0.1:%d/index.html"):format(port),
+        })
         :wait(5000).code == 0
-    end, 10000, "the http.server")
+    end, 60000, "the http.server") -- python looks its own host name up first (slow on macOS runners)
     vim.fn.writefile({ ("GET http://127.0.0.1:%d/index.html HTTP/1.1"):format(port) }, dir .. "/req.http")
     vim.cmd.cd(vim.fn.fnameescape(dir))
     local buf = H.open(dir .. "/req.http")

@@ -159,6 +159,8 @@ def __lldb_init_module(debugger, _dict):
         (r"^(alloc::([a-z_]+::)+)Vec<.+>$", "seq_summary"),
         (r"^(alloc::([a-z_]+::)+)VecDeque<.+>$", "seq_summary"),
         (r"^&(mut )?\[.+\]$", "seq_summary"),
+        # the same slice as MSVC debug information names it (Windows)
+        (r"^ref(_mut)?\$<slice2\$<.+> >$", "seq_summary"),
         (r"^(std::collections::([a-z_]+::)+)HashMap<.+>$", "map_summary"),
         (r"^(std::collections::([a-z_]+::)+)HashSet<.+>$", "set_summary"),
         (r"^(alloc::([a-z_]+::)+)Rc<.+>$", "rc_summary"),

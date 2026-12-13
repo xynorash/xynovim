@@ -131,10 +131,51 @@ describe("Mason registry pin", function()
   it("the registry is a release tag of mason-org/mason-registry and reaches mason.setup", function()
     local plugin = H.ok(require("lazy.core.config").plugins["mason.nvim"], "mason.nvim in the spec")
     local opts = require("lazy.core.plugin").values(plugin, "opts", false)
-    H.eq(1, #(opts.registries or {}), "exactly one registry")
-    H.match(opts.registries[1], "^github:mason%-org/mason%-registry@%d%d%d%d%-%d%d%-%d%d%-[%a%-]+$")
+    local registries = vim.list_extend({}, opts.registries or {})
+    if H.is_win then -- the one override of this repository comes first (checked below)
+      H.eq("lua:xynovim.mason_registry", table.remove(registries, 1))
+    end
+    H.eq(1, #registries, "exactly one registry")
+    H.match(registries[1], "^github:mason%-org/mason%-registry@%d%d%d%d%-%d%d%-%d%d%-[%a%-]+$")
     -- the version lines in the file's comment name the tools the specs and README rely on
     H.match(read("lua/plugins/mason-pin.lua"), "bacon-ls 0.31.0", true)
+  end)
+
+  -- bacon-ls 0.31.0 (the newest on crates.io, what the registry names) never answers `initialize` on
+  -- Windows: the clippy tier was missing there altogether. 0.32.0 is upstream's "Windows support" release.
+  it("on Windows, and only there, bacon-ls is 0.32.0 built from upstream's commit (a local registry)", function()
+    local plugin = require("lazy.core.config").plugins["mason.nvim"]
+    local has = vim.fn.has
+    local function registries(windows)
+      vim.fn.has = function(feature)
+        if feature == "win32" then
+          return windows and 1 or 0
+        end
+        return has(feature)
+      end
+      plugin._.cache = nil -- lazy.nvim keeps the merged opts
+      local ok, opts = pcall(require("lazy.core.plugin").values, plugin, "opts", false)
+      vim.fn.has = has
+      plugin._.cache = nil
+      H.ok(ok, tostring(opts))
+      return opts.registries
+    end
+    H.eq(1, #registries(false))
+    local win = registries(true)
+    H.eq({ "lua:xynovim.mason_registry", registries(false)[1] }, win)
+
+    local index = require("xynovim.mason_registry")
+    H.eq({ "bacon-ls" }, vim.tbl_keys(index), "nothing else is overridden")
+    local spec = require(index["bacon-ls"])
+    spec.schema = spec.schema or "registry+v1"
+    require("lazy").load({ plugins = { "mason.nvim" } })
+    local parsed = require("mason-core.installer.compiler").parse(spec, {}):get_or_throw()
+    H.eq("https://github.com/crisidev/bacon-ls", parsed.source.git.url)
+    H.eq(true, parsed.source.git.rev, "a commit, not a tag: a tag can be moved")
+    H.match(parsed.purl.version, "^" .. ("%x"):rep(40) .. "$")
+    H.eq(true, parsed.source.locked, "cargo install --locked")
+    H.eq("cargo:bacon-ls", spec.bin["bacon-ls"])
+    H.eq("bacon_ls", spec.neovim.lspconfig)
   end)
 
   it("the tag in the file is the one Mason has cached, when a cache exists", function()
@@ -238,8 +279,7 @@ describe("docs/plugin-ci-templates", function()
   end)
 
   it("apply.sh copies the files into a plugin checkout and keeps existing ones", function()
-    H.need_posix("apply.sh is a bash script")
-    local dest = H.tmpdir()
+    local dest = vim.fs.normalize(H.tmpdir())
     vim.fn.mkdir(dest .. "/lua", "p")
     vim.fn.writefile({ "keep" }, dest .. "/.stylua.toml")
     local r = vim.system({ H.bash, repo .. "/docs/plugin-ci-templates/apply.sh", dest }, { text = true }):wait(20000)
@@ -250,7 +290,7 @@ describe("docs/plugin-ci-templates", function()
     H.eq({ "keep" }, vim.fn.readfile(dest .. "/.stylua.toml"), "an existing file is kept")
     H.match(r.stdout, "kept    .stylua.toml", true)
     local bad = vim
-      .system({ H.bash, repo .. "/docs/plugin-ci-templates/apply.sh", H.tmpdir() }, { text = true })
+      .system({ H.bash, repo .. "/docs/plugin-ci-templates/apply.sh", vim.fs.normalize(H.tmpdir()) }, { text = true })
       :wait(20000)
     H.eq(2, bad.code, "a directory without lua/ is refused")
   end)
@@ -357,5 +397,22 @@ describe("scripts/ts_missing.lua (a parser install cut short by a quitting nvim)
     local text = read("scripts/provision.lua")
     H.match(text, "ts_missing.split(", true)
     H.match(text, "TS.install(partial, { force = true", true)
+  end)
+end)
+
+describe("scripts/provision.lua and cut-off Mason installs (codelldb missing after the bootstrap)", function()
+  it("installs what is not installed with --force: past the stale lock and the leftover links", function()
+    local text = read("scripts/provision.lua")
+    H.match(text, "local FORCE = { force = true }", true)
+    H.match(text, "pkg:install(FORCE)", true)
+    H.match(text, "return pkg:install(FORCE)", true)
+    H.not_ok(text:find("pkg:install()", 1, true), "an install without it")
+  end)
+
+  it("Mason passes over both with that option", function()
+    require("lazy").load({ plugins = { "mason.nvim" } })
+    local dir = vim.fs.dirname(debug.getinfo(require("mason-core.installer.linker").link, "S").source:sub(2))
+    H.match(table.concat(vim.fn.readfile(dir .. "/linker.lua"), "\n"), "if context.opts.force then", true)
+    H.match(table.concat(vim.fn.readfile(dir .. "/InstallRunner.lua"), "\n"), "if force ~= true and", true)
   end)
 end)

@@ -4,7 +4,6 @@
 -- snacks dashboard entries (New Rust Binary / Library / Workspace on b, i, w and New egui Project on e)
 -- are in the merged preset and render at several window sizes (tmux). The project flows themselves
 -- (:RustNewBin, :EguiNew, ...) are specced in the xyno-new.nvim repository.
--- xyno-os: linux,macos (tmux dashboard)
 local H = require("xynotest.helpers")
 
 describe("xyno-new.nvim glue", function()

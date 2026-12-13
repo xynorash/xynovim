@@ -1,4 +1,3 @@
--- xyno-os: linux (a fake `claude` shell script on PATH)
 -- A failed agent run (sandboxed claude exits non-zero) used to raise an unhandled Lua error with a stack
 -- trace (99's base provider calls logger:fatal = assert(false) in the exit callback) and showed the whole
 -- vim.inspect of the result. Now: no error, one message with Claude's real reason and a hint.
@@ -15,12 +14,12 @@ then
 end
 
 local notified
-local function run_failing(script)
+--- A stand-in `claude` (the sh script; on Windows the same in Rust) and one failing request.
+local function run_failing(script, rust)
   local dir = H.tmpdir()
-  vim.fn.writefile({ "#!/bin/sh", script }, dir .. "/claude")
-  vim.uv.fs_chmod(dir .. "/claude", 493)
+  H.fake_program(dir, "claude", script, rust)
   local saved_path, saved_g = vim.env.PATH, vim.g.xynovim_99_sandbox
-  vim.env.PATH = dir .. ":" .. vim.env.PATH
+  H.path_prepend(dir)
   vim.g.xynovim_99_sandbox = false -- the unsandboxed path shares the exit handling; no bwrap needed
   local restore_notify = vim.notify
   vim.notify = function(m)
@@ -65,7 +64,10 @@ end
 describe("a failed agent run", function()
   it("shows Claude's real reason and a hint, with no Lua error or stack trace", function()
     H.clear_messages()
-    local ok, err, done, errmsg = run_failing("echo 'Not logged in · Please run /login'; exit 1")
+    local ok, err, done, errmsg = run_failing(
+      "echo 'Not logged in · Please run /login'; exit 1",
+      'println!("Not logged in · Please run /login"); std::process::exit(1);'
+    )
     H.ok(ok, tostring(err))
     H.eq("failed", done[1])
     H.has(done[2], "Not logged in")
@@ -80,14 +82,21 @@ describe("a failed agent run", function()
   end)
 
   it("huge output does not end up in the message", function()
-    local _, _, done = run_failing("yes 'lots of agent output' | head -c 3000000; echo 'boom at the end' >&2; exit 2")
+    local _, _, done = run_failing(
+      "yes 'lots of agent output' | head -c 3000000; echo 'boom at the end' >&2; exit 2",
+      'let out = "lots of agent output\\n".repeat(150_000); let _ = std::io::stdout().write_all(out.as_bytes());'
+        .. ' eprintln!("boom at the end"); std::process::exit(2);'
+    )
     H.eq("failed", done[1])
     H.has(done[2], "boom at the end")
     H.ok(#done[2] < 800, "message is " .. #done[2] .. " bytes")
   end)
 
   it("a blocked user namespace gets its own hint", function()
-    local _, _, done = run_failing("echo 'bwrap: No permissions to create new namespace' >&2; exit 1")
+    local _, _, done = run_failing(
+      "echo 'bwrap: No permissions to create new namespace' >&2; exit 1",
+      'eprintln!("bwrap: No permissions to create new namespace"); std::process::exit(1);'
+    )
     H.has(done[2], "namespaces")
   end)
 end)

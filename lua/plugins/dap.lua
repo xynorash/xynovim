@@ -171,6 +171,12 @@ local function lldb_lookup_script()
   return sysroot_script or nil
 end
 
+--- With the MSVC debug information of Windows the usual "after the prologue" address of `rust_panic` lies in
+--- its abort path (the inlined abort_internal), which a panic never runs: the program ended with exit 101 and
+--- no stop. The breakpoint goes on the function's first instruction there.
+local panic_breakpoint = vim.fn.has("win32") == 1 and "breakpoint set --skip-prologue false -n rust_panic"
+  or "breakpoint set -n rust_panic"
+
 --- Every codelldb launch of Rust code (configs 1-3 below, <leader>dr via
 --- rustaceanvim, <leader>dR, launch.json: all carry sourceLanguages = rust)
 --- gets rust's lldb formatters and a breakpoint on `rust_panic`, so a panic
@@ -220,8 +226,8 @@ local function rust_lldb_init(config)
     end
     config.postRunCommands = post
   end
-  if not vim.tbl_contains(cmds, "breakpoint set -n rust_panic") then
-    cmds[#cmds + 1] = "breakpoint set -n rust_panic"
+  if not vim.tbl_contains(cmds, panic_breakpoint) then
+    cmds[#cmds + 1] = panic_breakpoint
   end
   config.initCommands = cmds
   return config
@@ -422,6 +428,12 @@ return {
           -- definition" and then "Couldn't connect to 127.0.0.1:${port}": a message for the author of the
           -- config, and a second one with an unexpanded placeholder. One message with the way out instead.
           local adapter = require("dap").adapters.codelldb
+          -- Windows: the adapter itself, not Mason's .cmd wrapper (config/codelldb.lua)
+          local exe = require("config.codelldb").windows()
+          if exe and type(adapter) == "table" and adapter.executable then
+            adapter = vim.tbl_deep_extend("force", adapter, { executable = { command = exe } })
+            require("dap").adapters.codelldb = adapter
+          end
           if type(adapter) == "table" and adapter.executable and adapter.executable.command then
             require("dap").adapters.codelldb = function(on_adapter)
               local cmd = adapter.executable.command

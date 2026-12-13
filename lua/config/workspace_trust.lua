@@ -473,12 +473,6 @@ function M.prompt(key)
   end)
 end
 
-local function rust_buffers()
-  return vim.tbl_filter(function(b)
-    return vim.api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == "rust" and vim.bo[b].buftype == ""
-  end, vim.api.nvim_list_bufs())
-end
-
 local function key_of_buf(b)
   local name = vim.api.nvim_buf_get_name(b)
   -- nowait: this runs from the statusline. A cold cargo.locate() there waited (vim.wait) inside the
@@ -486,56 +480,6 @@ local function key_of_buf(b)
   -- editor froze on the first Rust file of an untrusted workspace with the plugin clones.
   local root = name ~= "" and M.workspace(name, { nowait = true })
   return root and key_of(root) or nil
-end
-
-local function restart_ra(keys)
-  local clients = vim.lsp.get_clients({ name = "rust-analyzer" })
-  if #clients == 0 then
-    return
-  end
-  local ids = {}
-  for _, c in ipairs(clients) do
-    ids[#ids + 1] = c.id
-    -- graceful (shutdown + exit, code 0): a forced stop ends the process by SIGTERM and rust_restart's
-    -- on_exit then reported "rust-analyzer exited (code 0, signal 15); restarting" as a WARN for what
-    -- is a deliberate restart. A server that is still there after 2 s is forced below.
-    c:stop()
-  end
-  local tries = 0
-  local timer = vim.uv.new_timer()
-  timer:start(
-    100,
-    100,
-    vim.schedule_wrap(function()
-      tries = tries + 1
-      local alive = false
-      for _, id in ipairs(ids) do
-        alive = alive or vim.lsp.get_client_by_id(id) ~= nil
-      end
-      if alive and tries == 20 then
-        for _, id in ipairs(ids) do
-          local c = vim.lsp.get_client_by_id(id)
-          if c then
-            c:stop(true)
-          end
-        end
-      end
-      if alive and tries < 50 then
-        return
-      end
-      timer:stop()
-      timer:close()
-      local ok, lsp = pcall(require, "rustaceanvim.lsp")
-      if not ok then
-        return
-      end
-      for _, b in ipairs(rust_buffers()) do
-        if vim.api.nvim_buf_is_valid(b) and #vim.lsp.get_clients({ bufnr = b, name = "rust-analyzer" }) == 0 then
-          lsp.start(b)
-        end
-      end
-    end)
-  )
 end
 
 --- Compare what the servers were started with and what the trust list says now; restart rust-analyzer
@@ -571,7 +515,9 @@ function M.refresh()
       { title = "xynovim" }
     )
   end
-  restart_ra(changed)
+  -- every server, also one still initializing: it would keep the settings of before
+  local workspaces = require("config.ra_workspaces")
+  workspaces.restart(workspaces.clients())
   for _, key in ipairs(changed) do
     if not M.trusted(key) then
       M.prompt(key)

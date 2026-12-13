@@ -96,6 +96,10 @@ local function fresh_setup()
   return spec, dap.configurations.rust, dap.listeners.on_config["xynovim_rust_lldb"]
 end
 
+-- Windows: on the first instruction (MSVC debug information puts "after the prologue" in the abort path)
+local PANIC_BP = vim.fn.has("win32") == 1 and "breakpoint set --skip-prologue false -n rust_panic"
+  or "breakpoint set -n rust_panic"
+
 local function by_name(list, name)
   for _, c in ipairs(list) do
     if c.name == name then
@@ -508,7 +512,7 @@ describe("lldb_lookup_script (sysroot cache)", function()
       listener({ type = "codelldb", sourceLanguages = { "rust" } })
     end)
     H.eq(1, n)
-    H.eq({ "breakpoint set -n rust_panic" }, out.initCommands)
+    H.eq({ PANIC_BP }, out.initCommands)
   end)
 
   it("a toolchain without lldb_lookup.py is cached as missing too", function()
@@ -521,7 +525,7 @@ describe("lldb_lookup_script (sysroot cache)", function()
       listener({ type = "codelldb", sourceLanguages = { "rust" } })
     end)
     H.eq(1, n)
-    H.eq({ "breakpoint set -n rust_panic" }, out.initCommands)
+    H.eq({ PANIC_BP }, out.initCommands)
   end)
 end)
 
@@ -542,7 +546,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq({
       'command script import "' .. script .. '"',
       'command script import "' .. preview .. '"',
-      "breakpoint set -n rust_panic",
+      PANIC_BP,
     }, out.initCommands)
     H.eq({ "type category enable XynoRust" }, out.postRunCommands)
     for _, c in ipairs(out.initCommands) do
@@ -563,7 +567,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
       'command script import "' .. require("config.dap_values").preview_script() .. '"',
       "settings set x y",
       "log enable lldb all",
-      "breakpoint set -n rust_panic",
+      PANIC_BP,
     }, out.initCommands)
   end)
 
@@ -575,7 +579,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq(mine, out.initCommands[1])
     H.eq(3, #out.initCommands)
     H.match(out.initCommands[2], "xyno_rust_preview.py", true, "the content previews still load")
-    H.eq("breakpoint set -n rust_panic", out.initCommands[3])
+    H.eq(PANIC_BP, out.initCommands[3])
   end)
 
   it("is idempotent: a second call adds nothing", function()
@@ -587,7 +591,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq(snapshot, twice.initCommands)
     local n = 0
     for _, c in ipairs(twice.initCommands) do
-      if c == "breakpoint set -n rust_panic" then
+      if c == PANIC_BP then
         n = n + 1
       end
     end
@@ -643,10 +647,6 @@ describe("dap-ui opts", function()
   it(
     "the console is re-scrolled when its topline is at or past the buffer end; breakpoint signs use the theme's groups",
     function()
-      H.need_os(
-        { "linux" },
-        "topline never resets on macos-latest and windows-latest (run 38912021512), cause not diagnosed"
-      )
       require("lazy").load({ plugins = { "nvim-dap-ui" } })
       local dap = require("dap")
       H.wait_for(function()
@@ -987,17 +987,19 @@ describe("rustaceanvim dap settings", function()
     local dir = bin_crate("adapterpkg")
     edit(dir .. "/src/main.rs")
     H.very_lazy()
-    local mason_bin = vim.fn.stdpath("data") .. "/mason/bin/codelldb"
-    if not vim.uv.fs_stat(mason_bin) then
+    local mason_bin = H.mason_bin("codelldb")
+    if not mason_bin then
       H.skip_file("Mason's codelldb is not installed")
     end
-    H.ok(vim.uv.fs_stat(mason_bin), "mason/bin/codelldb")
     local a = vim.g.rustaceanvim.dap.adapter
     H.eq("table", type(a), "LazyVim sets the adapter when mason.nvim is present")
     H.eq("server", a.type)
     H.eq("${port}", a.port)
     H.eq("127.0.0.1", a.host)
-    H.eq(vim.uv.fs_realpath(mason_bin), vim.uv.fs_realpath(a.executable.command))
+    -- Windows: the adapter itself, not the .cmd link (config/codelldb.lua)
+    local want = H.is_win and vim.fn.stdpath("data") .. "/mason/packages/codelldb/extension/adapter/codelldb.exe"
+      or mason_bin
+    H.eq(vim.uv.fs_realpath(want):lower(), vim.uv.fs_realpath(a.executable.command):lower())
     local args = a.executable.args
     H.eq("--liblldb", args[1])
     H.match(args[2], "liblldb", true)
@@ -1234,10 +1236,12 @@ describe("coverage honours :RustContext", function()
       items = o.items
     end)
     require("xyno_rust.rust_tasks").tools()
-    -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous
+    -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous.
+    -- (The picker opens within a second; while rust-analyzer reloads, Neovim drains its events for longer
+    -- than that before vim.wait looks again - over 10 s seen on a 3-core macOS runner.)
     H.wait_for(function()
       return items
-    end, 10000, "the tools picker")
+    end, 90000, "the tools picker")
     H.ok(items, "the tools picker was opened")
     local cov
     for _, i in ipairs(items) do
@@ -1252,7 +1256,7 @@ describe("coverage honours :RustContext", function()
     require("xyno_rust.rust_tasks").tools()
     H.wait_for(function()
       return items
-    end, 10000, "the tools picker (second call)")
+    end, 90000, "the tools picker (second call)")
     for _, i in ipairs(items) do
       if i.text:find("coverage report", 1, true) then
         H.eq({ "cargo", "llvm-cov", "--workspace", "--ignore-run-fail", "--summary-only", "--all-features" }, i.cmd)
@@ -1300,9 +1304,10 @@ describe("real debug session (codelldb + cargo)", function()
   local isolated_cargo
   local function need()
     H.need_rust()
-    if vim.fn.stdpath("data") and not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+    if not H.mason_bin("codelldb") then
       H.skip_file("Mason's codelldb is not installed")
     end
+    H.known_issue_live_debug()
     -- Hermetic: the spec brings its own CARGO_HOME with the profile it needs (locals need full debuginfo), so
     -- neither the user's ~/.cargo/config.toml nor $CARGO_HOME/config.toml decides whether this runs. The fixture
     -- crate has no dependencies, so an empty registry is fine; RUSTUP_HOME is untouched (the toolchain stays).
@@ -1402,7 +1407,7 @@ describe("real debug session (codelldb + cargo)", function()
   it("configs 1 and 3 stop in rust_panic with the locals of the check frame", function()
     need()
     local s0 = session()
-    vim.cmd("only")
+    vim.cmd("silent! only!") -- best effort: a window of the last session (its terminal) may refuse to close (E445)
     local _, cfgs = (function()
       local p = require("lazy.core.config").plugins["mason-nvim-dap.nvim"]
       p.opts.handlers.codelldb(codelldb_cfg())
@@ -1425,7 +1430,7 @@ describe("real debug session (codelldb + cargo)", function()
   it("after a panic stop the selected frame is the workspace's check(), not the runtime's rust_panic", function()
     need()
     local s0 = session()
-    vim.cmd("only")
+    vim.cmd("silent! only!") -- best effort: a window of the last session (its terminal) may refuse to close (E445)
     local p = require("lazy.core.config").plugins["mason-nvim-dap.nvim"]
     p.opts.handlers.codelldb(codelldb_cfg())
     local dap = require("dap")
@@ -1436,7 +1441,7 @@ describe("real debug session (codelldb + cargo)", function()
       local f = s.current_frame
       return f and f.name and f.name:find("check", 1, true) and f
     end, 20000, "the session to select check() (the first non-runtime frame)")
-    H.match(frame.source.path, "src/main.rs", true, "the selected frame is in the project's source")
+    H.match(vim.fs.normalize(frame.source.path), "src/main.rs", true, "the selected frame is in the project's source")
     -- the full stack is still there: the runtime frame stays frame 1
     local _, frames = locals_of(s, "check")
     H.match(frames[1].name, "rust_panic", true, "top frame of the stack")
@@ -1516,7 +1521,7 @@ describe("real debug session (codelldb + cargo)", function()
 
   it("<leader>dr (rustaceanvim debuggables) stops in rust_panic with the same locals", function()
     need()
-    vim.cmd("only")
+    vim.cmd("silent! only!") -- best effort: a window of the last session (its terminal) may refuse to close (E445)
     session()
     handler_run()
     H.wait_for(function()
