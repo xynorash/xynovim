@@ -101,7 +101,51 @@ function M.retire_older(id)
   end
 end
 
---- Wrap rustaceanvim's root lookup: while it starts a detached file, the running clients are not offered to it.
+--- The newest live standalone server, or nil.
+function M.current()
+  local best
+  for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer" })) do
+    if detached_files(c.config) and not M.retired[c.id] and not c:is_stopped() and (not best or c.id > best.id) then
+      best = c
+    end
+  end
+  return best
+end
+
+--- How long no further standalone file must arrive before the server is replaced by one that knows them all.
+M.settle_ms = 1000
+
+local timer, forcing
+
+--- Replace the standalone server when open standalone files are missing from it.
+function M.refresh()
+  local current = M.current()
+  local known = current and detached_files(current.config) or {}
+  for _, f in ipairs(M.files()) do
+    if not vim.tbl_contains(known, f) then
+      forcing = true
+      local ok, err = pcall(require("rustaceanvim.lsp").start, vim.fn.bufnr(f))
+      forcing = false
+      if not ok then
+        vim.notify("rust-analyzer for the standalone files: " .. tostring(err), vim.log.levels.WARN)
+      end
+      return
+    end
+  end
+end
+
+--- Several files opened one after another restart the server once, not once each.
+local function schedule_refresh()
+  if timer and not timer:is_closing() then
+    timer:stop()
+  else
+    timer = assert(vim.uv.new_timer())
+  end
+  timer:start(M.settle_ms, 0, vim.schedule_wrap(M.refresh))
+end
+
+--- Wrap rustaceanvim's root lookup: a detached file never joins a project's server. The first one starts the
+--- standalone server; a later one is attached to it at once and the server is replaced when things settle.
 function M.install()
   local ok, cargo = pcall(require, "rustaceanvim.cargo")
   if not ok or cargo.xynovim_standalone then
@@ -113,7 +157,19 @@ function M.install()
     if not callback or not M.detached(file_name) then
       return orig(client_config, file_name, callback)
     end
+    local force = forcing
     return orig(client_config, file_name, function()
+      local current = M.current()
+      if current and not force then
+        local buf = vim.fn.bufnr(file_name)
+        if buf > 0 and vim.api.nvim_buf_is_loaded(buf) then
+          vim.lsp.buf_attach_client(buf, current.id)
+          if not vim.tbl_contains(detached_files(current.config), file_name) then
+            schedule_refresh()
+          end
+        end
+        return current.id
+      end
       local ra = require("rustaceanvim.rust_analyzer")
       local running = ra.get_active_rustaceanvim_clients
       ra.get_active_rustaceanvim_clients = function()

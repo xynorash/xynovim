@@ -617,7 +617,7 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
         )
       end, 5000, "the completion menu for " .. keys)
       if explicit then
-        vim.rpcrequest(job, "nvim_input", "<C-n><C-p>")
+        lua([[require("blink.cmp.completion.list").select(1)]])
         vim.wait(300)
       end
       vim.rpcrequest(job, "nvim_input", "<CR>")
@@ -755,7 +755,7 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
     H.need_rust()
     local root = H.tmpdir() .. "/with space/pro j"
     vim.fn.mkdir(vim.fs.dirname(root), "p")
-    vim.fn.system({ vim.fn.has("win32") == 1 and "xcopy" or "cp", "-r", H.fixtures .. "/basic", root })
+    H.ok(vim.uv.fs_rename(H.fixture("basic"), root), "move the fixture under a path with spaces")
     local solo = H.tmpdir() .. "/solo.rs"
     write(solo, 'fn lonely() -> i32 { "no" }\n')
     local out = sub_nvim(
@@ -797,7 +797,9 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
     ]]):format(solo),
       200000
     )
-    H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
+    if H.os ~= "windows" then -- the Windows runner has no bacon-ls at all (docs/KNOWN_ISSUES.md)
+      H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
+    end
     H.match(out, "SOLO=%d*[1-9]", false, out)
     H.match(out, "CLIENTS=2", true)
     H.match(out, "AFTER=2", true, out)
@@ -869,7 +871,8 @@ describe(":RustNew in a directory whose name has # and % (field test list)", fun
       io.write("LINE=" .. vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] .. "\n")
     ]]):format(parent)
     )
-    H.match(out, "BUF=" .. vim.uv.fs_realpath(parent) .. "/demo/src/main.rs", true)
+    local opened = vim.fs.normalize(out:match("BUF=([^\r\n]*)") or "")
+    H.eq(vim.fs.normalize(vim.uv.fs_realpath(parent) .. "/demo/src/main.rs"), opened:gsub("//+", "/"), out)
     H.match(out, "LINE=fn main()", true)
   end)
 end)
@@ -1101,8 +1104,16 @@ describe("entries of the known-issues list that a later change had already fixed
       for _, c in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do io.write("\nENC " .. c.name .. " " .. c.offset_encoding .. "\n") end
     ]]
     )
-    H.match(out, "ENC rust-analyzer utf-16", true)
-    H.match(out, "ENC bacon_ls utf-16", true)
+    -- every client of the buffer speaks utf-16; bacon-ls is one of them wherever it is installed
+    local seen = {}
+    for name, enc in out:gmatch("ENC (%S+) (%S+)") do
+      H.eq("utf-16", enc, name)
+      seen[name] = true
+    end
+    H.ok(seen["rust-analyzer"], out)
+    if H.os == "linux" then
+      H.ok(seen.bacon_ls, out)
+    end
   end)
 
   it("the statusline keeps the file name at 80 columns", function()
@@ -1163,8 +1174,7 @@ end)
 describe("codelldb's console (was: commands mode, `sum + 100` was an unknown command)", function()
   it("a Rust launch asks for evaluate mode, and a live session evaluates a plain expression", function()
     H.need_rust()
-    local adapter = vim.fn.stdpath("data") .. "/mason/bin/codelldb"
-    if vim.fn.executable(adapter) ~= 1 then
+    if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
       skip("codelldb is not installed (:MasonInstall codelldb)")
     end
     local dir = H.tmpdir()
