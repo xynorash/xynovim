@@ -507,9 +507,12 @@ function M.results(spec, strategy_result)
       f:close()
     end
   end
-  -- a debugged program whose output went to a file (see build_spec): it belongs to the run's log
-  if x.stdio and vim.uv.fs_stat(x.stdio) then
-    raw = raw .. "\n" .. read(x.stdio):gsub("\r\n", "\n")
+  -- a debugged program whose streams went to files (see capture_output): they belong to the run's log
+  if x.stdio then
+    for _, file in ipairs(x.stdio) do
+      raw = raw .. "\n" .. read(file):gsub("\r\n", "\n")
+      os.remove(file)
+    end
     local f = io.open(log, "wb")
     if f then
       f:write(raw)
@@ -653,6 +656,20 @@ function M.results(spec, strategy_result)
   return results
 end
 
+--- Windows: LLDB has no pseudo terminal for the debugged program there, so nothing it prints reaches the debug
+--- console, which is what neotest records; codelldb applies a launch's `stdio` only when it has a terminal. LLDB's
+--- own settings redirect the two streams, each to a file of its own (one file opened twice is overwritten).
+--- Changes `config`, returns the two files.
+function M.capture_output(config)
+  local files = { vim.fn.tempname(), vim.fn.tempname() }
+  -- a copy: rustaceanvim keeps its configs
+  config.preRunCommands = vim.list_extend(vim.list_extend({}, config.preRunCommands or {}), {
+    ('settings set target.output-path "%s"'):format(vim.fs.normalize(files[1])),
+    ('settings set target.error-path "%s"'):format(vim.fs.normalize(files[2])),
+  })
+  return files
+end
+
 --- A debugged test runs as `cargo test` runs it. rustaceanvim launches the test binary in the WORKSPACE root and
 --- without cargo's runtime variables: in a workspace member every path relative to the crate was wrong under the
 --- debugger only. Wraps rustaceanvim.dap.start (neotest, :RustLsp debuggables and the Debug codelens all pass
@@ -773,12 +790,9 @@ function M.wrap(adapter)
             spec.strategy.console = "internalConsole"
           else
             spec.strategy.terminal = "console"
-            -- Windows: codelldb has no pty there and the program's output never reaches the debug console; it
-            -- can redirect the two streams to a file, which `results` reads
-            if vim.fn.has("win32") == 1 then
-              spec.context.xyno.stdio = vim.fn.tempname()
-              spec.strategy.stdio = { vim.NIL, spec.context.xyno.stdio, spec.context.xyno.stdio }
-            end
+          end
+          if vim.fn.has("win32") == 1 then
+            spec.context.xyno.stdio = M.capture_output(spec.strategy)
           end
         end
       end

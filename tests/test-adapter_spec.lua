@@ -236,6 +236,37 @@ describe("results from a nextest run's output", function()
     H.eq("passed", r["alpha|tests::x"].status)
   end)
 
+  -- Windows: LLDB has no pseudo terminal for the program, and codelldb applies `stdio` to a terminal only, so the
+  -- streams of a debugged test are redirected by LLDB's own settings and read back
+  it("a debugged program's streams are redirected to two files by LLDB itself", function()
+    local config = { type = "codelldb", preRunCommands = { "settings set target.auto-source-map-relative true" } }
+    local kept = config.preRunCommands
+    local files = A.capture_output(config)
+    H.eq(2, #files)
+    H.ok(files[1] ~= files[2], "one file opened twice would be overwritten")
+    H.eq({
+      "settings set target.auto-source-map-relative true",
+      ('settings set target.output-path "%s"'):format(vim.fs.normalize(files[1])),
+      ('settings set target.error-path "%s"'):format(vim.fs.normalize(files[2])),
+    }, config.preRunCommands)
+    H.eq(1, #kept, "the config's own list is not changed")
+    H.is_nil(config.stdio)
+  end)
+
+  it("a debugged test's output is read from the files its streams went to, which are removed", function()
+    local out, err = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.writefile({ "", "running 1 test", "probing before the check\r", "test tests::x ... FAILED" }, out)
+    vim.fn.writefile({ "thread 'tests::x' panicked at src\\lib.rs:41:9:\r", "boom\r" }, err)
+    local r = results("", 101, { info("alpha", "tests::x") }, { dap = true, stdio = { out, err } })
+    H.eq("failed", r["alpha|tests::x"].status)
+    local shown = table.concat(r.file.xyno_run.parsed.tests[1].output, "\n")
+    H.match(shown, "probing before the check", true)
+    H.match(shown, "boom", true)
+    H.no_match(shown, "\r", true)
+    H.is_nil(vim.uv.fs_stat(out))
+    H.is_nil(vim.uv.fs_stat(err))
+  end)
+
   it("a doc-test position takes the result of the blocks inside its item, the line of the failing one", function()
     local doc = info("alpha", "double", { id = "double", doc = true, binary = nil, range = { 3, 0, 25, 0 } })
     local r = results(captured("cargo-test-ws.txt"), 101, { doc })
