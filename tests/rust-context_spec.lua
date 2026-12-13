@@ -368,10 +368,6 @@ describe("rust_context with live servers", function()
   end)
 
   it("apply updates the matching rust-analyzer clients, reloads, restarts bacon_ls and notifies", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     local s = live()
     -- a second rust-analyzer client rooted at another workspace must stay untouched
     -- (started by hand: rustaceanvim would attach the existing client to it instead)
@@ -422,10 +418,6 @@ describe("rust_context with live servers", function()
   end)
 
   it("default context reports compile_error! from rust-analyzer and bacon-ls", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     local s = live()
     await(function()
       return conflict(s.buf, "rust-analyzer")
@@ -438,10 +430,6 @@ describe("rust_context with live servers", function()
   end)
 
   it("selecting only ssr removes the error in both tiers, reset brings it back", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     local s = live()
     await(function()
       return conflict(s.buf, "rust-analyzer") and (not s.bacon or conflict(s.buf, "bacon-ls"))
@@ -480,10 +468,6 @@ describe("rust_context with live servers", function()
   -- the first workspace's: apply(second_root, ctx) must still reach it.
 
   it("a stored csr choice is applied on a fresh server start", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     H.need_rust()
     local ws = H.fixture("workspace")
     notes()

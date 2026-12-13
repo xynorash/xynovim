@@ -359,6 +359,37 @@ function H.need_tmux()
   need(H.tmux_available)
 end
 
+-- ----------------------------------------------------------- stand-in programs
+
+--- An executable `name` in `dir` that a test puts on PATH in place of the real tool: the sh script on Linux
+--- and macOS; on Windows, where only a real .exe is found by that name, the same behaviour in Rust, compiled
+--- there (the Rust tools are a prerequisite of this config; skips without rustc).
+function H.fake_program(dir, name, sh_body, rust_body)
+  if not H.is_win then
+    local f = assert(io.open(dir .. "/" .. name, "wb"))
+    f:write("#!/bin/sh\n" .. sh_body .. "\n")
+    f:close()
+    assert(vim.uv.fs_chmod(dir .. "/" .. name, 493))
+    return
+  end
+  if vim.fn.executable("rustc") ~= 1 then
+    harness.skip("rustc not found (the stand-in " .. name .. " is compiled)")
+  end
+  local src = dir .. "/" .. name:gsub("%W", "_") .. ".rs"
+  local f = assert(io.open(src, "wb"))
+  f:write("#![allow(unused_imports)]\nuse std::io::Write;\nfn main() {\n" .. rust_body .. "\n}\n")
+  f:close()
+  local r = vim
+    .system({ "rustc", "--edition", "2021", "-o", dir .. "/" .. name .. ".exe", src }, { text = true })
+    :wait(120000)
+  assert(r.code == 0, "compiling the stand-in " .. name .. ": " .. (r.stderr or ""))
+end
+
+--- `dir` in front of PATH, with the platform's separator.
+function H.path_prepend(dir)
+  vim.env.PATH = dir .. (H.is_win and ";" or ":") .. vim.env.PATH
+end
+
 -- ---------------------------------------------------------------- processes
 
 --- Every process of the machine as { pid, ppid, cmd }: POSIX ps (Linux and macOS alike; /proc exists only on

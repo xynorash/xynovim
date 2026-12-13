@@ -4,7 +4,6 @@
 -- stay in the old state file, and no local copy is left. The engine itself (scoring, memory, scan, the
 -- flows) is specced in the xyno-imports.nvim repository; macros-deps-flows here uses it through
 -- xyno_imports.engine.
--- xyno-os: linux,macos
 local H = require("xynotest.helpers")
 
 local saved_old = vim.g.xynovim_auto_import

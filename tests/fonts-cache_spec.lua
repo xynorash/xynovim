@@ -1,6 +1,5 @@
 -- fc-list (lua/config/ui.lua fonts_*, lua/xynovim/term.lua): never run on the main thread, answer cached in
 -- stdpath("cache") and keyed on fontconfig's directories, so it is asked again only after fonts changed.
--- xyno-os: linux (a sh stub for fc-list)
 local H = require("xynotest.helpers")
 local ui = require("config.ui")
 
@@ -25,13 +24,23 @@ describe("fonts cache", function()
     vim.env.HOME = dir .. "/home"
     vim.env.XDG_DATA_HOME, vim.env.XDG_CACHE_HOME = nil, nil
     vim.fn.mkdir(dir .. "/home/.local/share/fonts", "p")
-    write(dir .. "/bin/fc-list", ("#!/bin/sh\necho x >> %s\nsleep ${FC_SLEEP:-0}\ncat %s/fonts.txt\n"):format(log, dir))
-    vim.fn.system({ "chmod", "+x", dir .. "/bin/fc-list" })
+    vim.fn.mkdir(dir .. "/bin", "p")
+    H.fake_program(
+      dir .. "/bin",
+      "fc-list",
+      ("echo x >> %s\nsleep ${FC_SLEEP:-0}\ncat %s/fonts.txt"):format(log, dir),
+      ([[
+let mut log = std::fs::OpenOptions::new().create(true).append(true).open(%q).unwrap();
+writeln!(log, "x").unwrap();
+let secs = std::env::var("FC_SLEEP").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+print!("{}", std::fs::read_to_string(%q).unwrap());]]):format(log, dir .. "/fonts.txt")
+    )
     write(
       dir .. "/fonts.txt",
       "/usr/share/fonts/a.ttf: DejaVu Sans:style=Book\n/x/b.ttf: JetBrainsMono Nerd Font:style=Regular\n"
     )
-    vim.env.PATH = dir .. "/bin:" .. saved.PATH
+    H.path_prepend(dir .. "/bin")
     os.remove(vim.fs.joinpath(vim.fn.stdpath("cache"), "xynovim-fonts.json"))
   end)
   after_each(function()
@@ -169,7 +178,7 @@ describe("fonts cache", function()
   end)
 
   it("no fc-list and a failing fc-list give nil (no hint), not an error", function()
-    write(dir .. "/bin/fc-list", "#!/bin/sh\nexit 2\n")
+    H.fake_program(dir .. "/bin", "fc-list", "exit 2", "std::process::exit(2);")
     H.is_nil(ask())
     vim.env.PATH = "/nonexistent"
     H.is_nil(ask())

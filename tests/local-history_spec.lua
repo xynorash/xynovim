@@ -4,7 +4,6 @@
 -- vim.g.xynovim_lochist_* caps are still honoured, snapshots made before the split (refs/lochist/*) are
 -- browsable, and the integrations (auto-save, the 99 guard checkpoint in plugins/ninety-nine.lua).
 -- Hermetic: temp repos and a private GIT_CONFIG_GLOBAL.
--- xyno-os: linux,macos (as the plugin's own specs: bash stubs, kill -0)
 local H = require("xynotest.helpers")
 local LH = require("xyno_history")
 

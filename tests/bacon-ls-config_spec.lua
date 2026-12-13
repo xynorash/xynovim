@@ -2,7 +2,6 @@
 -- xyno_rust.rust_restart, xyno_rust.rust_context.
 -- Needs rust-analyzer and cargo (skipped with a message otherwise); the
 -- bacon-ls binary is Mason's, from the real XDG_DATA_HOME.
--- xyno-os: linux,macos (bacon_ls never attaches on windows-latest, run 39655339161: three live tests time out after 63 s and the file after 240 s; cause not found)
 local H = require("xynotest.helpers")
 
 local mason_bin = vim.fn.stdpath("data") .. "/mason/bin"
@@ -56,10 +55,6 @@ describe("bacon-ls config", function()
 
   -- 1
   it("declares the bacon_ls server with the cargo/clippy settings", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local srv = plugin_server()
     local want = {
       backend = "cargo",
@@ -83,10 +78,6 @@ describe("bacon-ls config", function()
 
   -- 2 + 3
   it("sends updateOnInsert in init_options and runs Mason's bacon-ls >= 0.31.0", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local _, _, c = open_bacon("basic", "src/lib.rs")
     H.eq(true, c.config.init_options.cargo.updateOnInsert)
     -- advertised sync kind (TextDocumentSyncKind.Full = 1)
@@ -104,10 +95,6 @@ describe("bacon-ls config", function()
 
   -- 4
   it("roots a workspace member at the outermost [workspace] and keeps ONE client", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local dir = H.fixture("workspace")
     vim.cmd.cd(vim.fn.fnameescape(dir))
     local b1 = H.open(dir .. "/core/src/lib.rs")
