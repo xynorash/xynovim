@@ -97,13 +97,11 @@ local function xdg_env()
   return env
 end
 
---- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on
---- Linux only (elsewhere Neovim's own pbcopy / win32yank stay in charge).
+--- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on every
+--- platform there (the session may be watched from another machine; on macOS and Windows a local session keeps
+--- Neovim's own pbcopy / win32yank, the plugin's remote_spec). Needs the lock at that plugin version.
 local function tmux_provider()
-  if H.os == "linux" then
-    return "XynoClipboard"
-  end
-  return nil
+  return "XynoClipboard"
 end
 
 -- Facts of one fresh startup, computed once.
