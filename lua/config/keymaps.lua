@@ -253,3 +253,8 @@ Snacks.toggle({
     require("config.ux").colorblind(state)
   end,
 }):map("<leader>uB")
+
+-- every tokio task with its await chain, from the debugger (config/dap_async.lua; also <leader>dT).
+vim.api.nvim_create_user_command("AsyncTasks", function()
+  require("config.dap_async").open()
+end, { desc = "Async tasks of the program being debugged, with await chains" })

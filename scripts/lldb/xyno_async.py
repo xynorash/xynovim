@@ -2,7 +2,8 @@
 #
 #   (lldb) command script import .../xyno_async.py
 #   (lldb) xyno-async           a readable listing of every task and its await chain
-#   (lldb) xyno-async --json    the same as one line "XYNO_ASYNC_JSON {...}" (the editor's view)
+#   (lldb) xyno-async --json    the same as one line "XYNO_ASYNC_JSON {...}"
+#   (lldb) xyno-async --out F   that line written to file F (the editor's view: nothing in the console)
 #
 # A debugger sees threads; a suspended tokio task is on no thread, it is a heap
 # object. This walks the runtime's own task list and decodes each task's state
@@ -314,6 +315,16 @@ class Module:
         return out
 
 
+def raw_variables(frame, arguments, locals_):
+    """The frame's variables without their pretty printers. CodeLLDB loads Rust's: merely asking such a value
+    for its type runs them on whatever the memory holds, which took minutes (or never returned) here."""
+    out = []
+    for v in frame.GetVariables(arguments, locals_, False, True):
+        v.SetPreferSyntheticValue(False)
+        out.append(v)
+    return out
+
+
 # ---------------------------------------------------------------- the collector
 
 
@@ -327,6 +338,7 @@ class Collector:
         self.may_hold = {}
         self.warnings = []
         self.resumed = {}
+        self.local_sets = []  # LocalSet values met inside futures: their tasks are not on any stack
         self.hidden_mains = []  # threads parked in block_on whose future the debug info does not locate
         self.impls = {}  # "crate::{impl#0}" -> the type name, learnt from a method's `self`
 
@@ -450,16 +462,16 @@ class Collector:
             threads.append((thread, frames))
             for index, frame in enumerate(frames):
                 name = frame.GetFunctionName() or ""
-                for v in frame.GetVariables(True, False, False, True):
+                for v in raw_variables(frame, True, False):
                     tn = v.GetType().GetName() or ""
                     if tn.startswith("core::pin::Pin<") and "_env#" in tn:
-                        address = v.GetNonSyntheticValue().GetChildAtIndex(0).GetValueAsUnsigned()
+                        address = v.GetChildAtIndex(0).GetValueAsUnsigned()
                         if address:  # later frames are further out: the outermost resume wins
                             self.resumed[address] = (thread.GetIndexID(), index + 1)
                 if "tokio" not in name:
                     continue
                 wanted = []
-                for v in frame.GetVariables(True, True, False, True):
+                for v in raw_variables(frame, True, True):
                     tn = v.GetType().GetName() or ""
                     if tn.startswith("tokio::runtime::scheduler::Handle *") or tn.startswith(
                         "tokio::runtime::scheduler::multi_thread::worker::Context *"
@@ -494,7 +506,7 @@ class Collector:
             return
         for index in range(inside - 1, -1, -1):
             frame = frames[index]
-            for v in frame.GetVariables(True, False, False, True):
+            for v in raw_variables(frame, True, False):
                 tn = v.GetType().GetName() or ""
                 if not (tn.startswith("core::pin::Pin<") and "_env#" in tn):
                     continue
@@ -530,7 +542,7 @@ class Collector:
 
     def take(self, kind, v, frame, thread, index, owned, mains, polling):
         if kind == "poll":
-            header = v.GetNonSyntheticValue().GetChildMemberWithName("pointer").GetValueAsUnsigned()
+            header = v.GetChildMemberWithName("pointer").GetValueAsUnsigned()
             if header:
                 polling.setdefault(header, (thread.GetIndexID(), index))
             return
@@ -545,7 +557,7 @@ class Collector:
         # a pointer is read from the variable's value, never from its address: an optimized
         # build keeps it in a register, where lldb reports no usable address
         if kind in ("main", "resume"):
-            raw = v.GetNonSyntheticValue().GetChildAtIndex(0).GetValueAsUnsigned()
+            raw = v.GetChildAtIndex(0).GetValueAsUnsigned()
             inner = module.types.get(t.members[0].type)
             if not raw or inner.target is None:
                 return
@@ -822,6 +834,7 @@ class Collector:
 
     def child(self, value, depth, seen, level):
         t = value.type
+        self.note_local_set(value)
         if (COROUTINE.match(t.name) and t.kind == "struct") or is_dyn_future(t) or t.name.startswith(
             ("JoinHandle<", "FuturesUnordered<")
         ):
@@ -829,6 +842,20 @@ class Collector:
             add(out, self.future(value, depth + 1))
             return out
         return self.nested(value, depth, seen, level + 1)
+
+    def note_local_set(self, value):
+        """A future that owns or borrows a `LocalSet` names tasks no frame shows while its thread is parked."""
+        t = value.type
+        try:
+            if t.kind == "pointer" and t.target is not None and t.name.endswith("LocalSet"):
+                value = value.deref()
+                if value is None:
+                    return
+                t = value.type
+            if t.kind == "struct" and t.name == "LocalSet":
+                self.local_sets.append(value)
+        except D.DwarfError:
+            pass
 
     def branches(self, value, depth, seen):
         """The futures tuple of `join!` / `select!`: every element is a future, compiler made or not."""
@@ -894,6 +921,7 @@ class Collector:
             self.macro_line(node, value, member)
         done = set()
         for m in point.type.members + value.type.members:
+            self.note_local_set((point if m in point.type.members else value).at(m))
             if m.name == "__awaitee":
                 add(node["children"], self.future(point.at(m), depth + 1))
             elif not m.artificial and m.name and not m.name.startswith("__") and m.name not in done:
@@ -1005,6 +1033,42 @@ class Collector:
                     break
         return None
 
+    def describe(self, task, kind, polling, by_thread):
+        """The listing entry of one task of an owned list."""
+        item = {"id": task["id"], "kind": "local" if kind == "local" else "spawned"}
+        bits = task["bits"]
+        if bits & RUNNING:
+            item["state"] = "running"
+        elif bits & COMPLETE:
+            item["state"] = "finished"
+        elif bits & NOTIFIED:
+            item["state"] = "scheduled"
+        else:
+            item["state"] = "waiting"
+        if bits & CANCELLED:
+            item["cancelled"] = True
+        future = None
+        try:
+            future = self.future_of_task(task["cell"])
+            if isinstance(future, str):
+                item["tree"] = {"kind": "future", "name": future, "children": []}
+                future = None
+            else:
+                item["tree"] = self.future(future)
+        except (D.DwarfError, KeyError, IndexError, AttributeError) as e:
+            item["tree"] = {"kind": "future", "name": "cannot decode: %s" % e, "children": []}
+        # raw::poll names the task; where an optimized build lost that, the resume frame that holds
+        # this very future does
+        where = polling.get(task["header"]) or (None if future is None else self.resumed.get(future.addr))
+        if where is not None and item["state"] == "running":
+            thread, frames = by_thread[where[0]]
+            item["thread"] = where[0]
+            item["thread_name"] = thread.GetName()
+            item["stack"] = self.stack(frames, where[1])
+        if item["state"] == "running":
+            self.mark_running(item)
+        return item
+
     def collect(self):
         if not self.process.IsValid() or self.process.GetState() != lldb.eStateStopped:
             return {"ok": False, "error": "the program is not stopped"}
@@ -1021,46 +1085,7 @@ class Collector:
             }
         by_thread = {t.GetIndexID(): (t, f) for t, f in threads}
         tasks, headers = [], {}
-        for address, (kind, value) in owned.items():
-            try:
-                for task in self.tasks_of(value):
-                    headers[task["header"]] = task["id"]
-                    item = {"id": task["id"], "kind": "local" if kind == "local" else "spawned"}
-                    bits = task["bits"]
-                    if bits & RUNNING:
-                        item["state"] = "running"
-                    elif bits & COMPLETE:
-                        item["state"] = "finished"
-                    elif bits & NOTIFIED:
-                        item["state"] = "scheduled"
-                    else:
-                        item["state"] = "waiting"
-                    if bits & CANCELLED:
-                        item["cancelled"] = True
-                    future = "?"
-                    try:
-                        future = self.future_of_task(task["cell"])
-                        if isinstance(future, str):
-                            item["tree"] = {"kind": "future", "name": future, "children": []}
-                        else:
-                            item["tree"] = self.future(future)
-                    except (D.DwarfError, KeyError, IndexError, AttributeError) as e:
-                        item["tree"] = {"kind": "future", "name": "cannot decode: %s" % e, "children": []}
-                    # raw::poll names the task; where an optimized build lost that, the resume frame
-                    # that holds this very future does
-                    where = polling.get(task["header"]) or (
-                        None if isinstance(future, str) else self.resumed.get(future.addr)
-                    )
-                    if where is not None and item["state"] == "running":
-                        thread, frames = by_thread[where[0]]
-                        item["thread"] = where[0]
-                        item["thread_name"] = thread.GetName()
-                        item["stack"] = self.stack(frames, where[1])
-                    if item["state"] == "running":
-                        self.mark_running(item)
-                    tasks.append(item)
-            except (D.DwarfError, KeyError, IndexError, AttributeError) as e:
-                self.warnings.append("task list at 0x%x: %s" % (address, e))
+        # the block_on futures first: decoding them can reveal LocalSets
         for future, thread_id, upto in mains.values():
             item = {"kind": "block_on", "state": "waiting"}
             try:
@@ -1080,7 +1105,6 @@ class Collector:
                 item["stack"] = self.stack(frames, upto)
                 self.mark_running(item)
             tasks.append(item)
-
         for thread_id in self.hidden_mains:
             tasks.append(
                 {
@@ -1094,6 +1118,22 @@ class Collector:
                     },
                 }
             )
+        pending = list(owned.items())
+        while pending:
+            address, (kind, value) = pending.pop(0)
+            try:
+                for task in self.tasks_of(value):
+                    headers[task["header"]] = task["id"]
+                    tasks.append(self.describe(task, kind, polling, by_thread))
+            except (D.DwarfError, KeyError, IndexError, AttributeError) as e:
+                self.warnings.append("task list at 0x%x: %s" % (address, e))
+            while not pending and self.local_sets:
+                holder = self.seek(self.local_sets.pop(), lambda x: x.type.member("owned") is not None, 16)
+                if holder is not None:
+                    o = holder.member("owned")
+                    if o.addr not in owned:
+                        owned[o.addr] = ("local", o)
+                        pending.append((o.addr, owned[o.addr]))
 
         def resolve(node):
             header = node.pop("waits_on_header", None)
@@ -1145,6 +1185,7 @@ def text_lines(result):
 
 def command(debugger, args, result, internal_dict):
     options = shlex.split(args or "")
+    out = options[options.index("--out") + 1] if "--out" in options[:-1] else None
     want_json = "--json" in options
     try:
         data = Collector(debugger).collect()
@@ -1154,7 +1195,10 @@ def command(debugger, args, result, internal_dict):
         import traceback
 
         data = {"ok": False, "error": "%s: %s" % (type(e).__name__, e), "trace": traceback.format_exc()}
-    if want_json:
+    if out is not None:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(MARKER + json.dumps(data, separators=(",", ":")) + "\n")
+    elif want_json:
         result.AppendMessage(MARKER + json.dumps(data, separators=(",", ":")))
     else:
         lines = text_lines(data)

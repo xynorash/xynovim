@@ -22,8 +22,7 @@ async fn middle(id: u32) -> u32 {
 }
 
 async fn consumer(mut rx: mpsc::Receiver<u32>) {
-    while let Some(v) = rx.recv().await {
-        // AWAIT_RECV
+    while let Some(v) = rx.recv().await { // AWAIT_RECV
         println!("got {v}");
     }
 }

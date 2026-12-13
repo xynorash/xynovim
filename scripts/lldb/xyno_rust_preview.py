@@ -126,7 +126,29 @@ def refcell_summary(valobj, _dict):
     return base
 
 
+def _unwrap_scalar_wrappers(wrapper):
+    """rust's lldb_providers.unwrap_scalar_wrappers with a bound. The stock loop descends into child 0
+    until it meets an integer; on memory that is not readable (an `Arc` not yet initialized, seen after a
+    step out of an async fn) the child is invalid for good, the loop never ends, and the debugger answers
+    nothing from then on."""
+    for _ in range(16):
+        if not wrapper.IsValid() or wrapper.GetType().GetTypeFlags() & lldb.eTypeIsInteger:
+            break
+        wrapper = wrapper.GetChildAtIndex(0)
+    return wrapper
+
+
+def _bound_stock_loops():
+    try:
+        import lldb_providers
+    except Exception:
+        return
+    if hasattr(lldb_providers, "unwrap_scalar_wrappers"):
+        lldb_providers.unwrap_scalar_wrappers = _unwrap_scalar_wrappers
+
+
 def __lldb_init_module(debugger, _dict):
+    _bound_stock_loops()
     # Own category, enabled after "Rust": lldb consults the most recently enabled category first.
     cat = debugger.GetCategory("XynoRust")
     if not cat.IsValid():
