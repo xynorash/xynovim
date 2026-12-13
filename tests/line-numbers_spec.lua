@@ -528,6 +528,35 @@ describe("diff windows: both sides in the same format", function()
     end, 3000, "own widths after diffoff")
   end)
 
+  it("hybrid in a diff: the sides switch together (focus inside the diff is not 'unfocused')", function()
+    local c = start({ cols = 90 }) -- 'both' is hybrid in two 45-column windows
+    c:lua([[vim.cmd.edit(...); vim.api.nvim_win_set_cursor(0, { 1, 0 })]], git_file(40))
+    c:cmd("vertical diffsplit " .. git_file(40))
+    local function sides(want, what)
+      local wins
+      local ok = vim.wait(5000, function()
+        wins = c:lua(DIFF_WINS)
+        return #wins == 2 and wins[1].rnu == want and wins[2].rnu == want
+      end, 20)
+      H.ok(ok, what .. ": " .. vim.inspect(wins))
+    end
+    sides(true, "both sides relative")
+    c:cmd("wincmd w")
+    sides(true, "the other side focused")
+    c:input("i")
+    c:wait_mode("i")
+    sides(false, "insert mode: both absolute")
+    c:input("<Esc>")
+    c:wait_mode("n")
+    sides(true, "and back")
+    c:cmd("botright new") -- leave the diff
+    sides(false, "focus outside the diff: both absolute")
+    c:cmd("wincmd p")
+    sides(true, "focus back")
+    c:cmd("doautocmd FocusLost")
+    sides(false, "terminal lost focus")
+  end)
+
   it("'diffthis' and 'diffoff' on a scratch buffer (:DiffOrig) switch the numbers on and off", function()
     local c = start({ cols = 180 })
     c:file(50, 1)

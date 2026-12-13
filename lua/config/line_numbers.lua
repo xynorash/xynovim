@@ -22,7 +22,8 @@
 --
 -- Smart switching (hybrid and relative): plain absolute numbers in insert mode and in unfocused windows,
 -- relative again afterwards (the same idea as nvim-numbertoggle). Implemented by switching the window's
--- 'relativenumber', which also makes Neovim redraw the column when the cursor moves.
+-- 'relativenumber', which also makes Neovim redraw the column when the cursor moves. The sides of a diff
+-- switch together.
 --
 -- Config, set before startup (e.g. top of lua/config/options.lua); a string is just the mode:
 --
@@ -305,7 +306,14 @@ local function want_rnu(win, leaving)
     return false
   end
   if mode == "hybrid" or mode == "relative" then
-    local current = win == api.nvim_get_current_win() and not leaving
+    -- the sides of a diff are read together: with the focus on one of them, the others count as focused
+    local focus = api.nvim_get_current_win()
+    local current
+    if win == focus then
+      current = not leaving
+    else
+      current = get(win, "diff") and get(focus, "diff")
+    end
     if cfg.smart_unfocused and (not current or not focused) then
       return false
     end
@@ -335,6 +343,17 @@ function M.apply(win, leaving)
   end
   -- 'number' is left to the user (:set nonumber hides the numbers in one window)
   put(win, "relativenumber", get(win, "number") and want_rnu(win, leaving) or false)
+end
+
+--- The current window, and the diff windows beside it (their smart switching follows the focus together).
+local function apply_current()
+  local current = api.nvim_get_current_win()
+  M.apply(current)
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if win ~= current and get(win, "diff") then
+      M.apply(win)
+    end
+  end
 end
 
 --- 'statuscolumn' only shrinks when it is set again: do that after a change that can make it narrower.
@@ -630,7 +649,7 @@ local function autocommands()
     api.nvim_create_autocmd(events, opts)
   end
   local function apply_buf(buf)
-    M.apply(api.nvim_get_current_win())
+    apply_current()
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
       M.apply(win)
     end
@@ -648,7 +667,7 @@ local function autocommands()
   au("ModeChanged", {
     pattern = { "*:[iR]*", "[iR]*:*" },
     callback = function()
-      M.apply(api.nvim_get_current_win())
+      apply_current()
     end,
   })
   au({ "CmdlineEnter", "CmdlineLeave" }, {
@@ -656,7 +675,7 @@ local function autocommands()
     callback = function(ev)
       typing_command = ev.event == "CmdlineEnter"
       if cfg.smart_cmdline then
-        M.apply(api.nvim_get_current_win())
+        apply_current()
         vim.cmd("redraw") -- nothing redraws the window while the command line is open
       end
     end,
