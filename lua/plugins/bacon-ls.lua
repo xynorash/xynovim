@@ -34,6 +34,8 @@ local bacon_ls_settings = {
     -- at 500 ms for gaps of 80-300 ms, but 32 runs at 250 ms with 300 ms gaps and 40 at 150 ms.
     -- On a big workspace every extra run costs seconds of CPU, so 500 stays; to trade
     -- runs for latency set `vim.g.xynovim_clippy_debounce_ms` (e.g. 250: 320 ms latency) in options.
+    -- With xyno-rust's live_check (see typing_only below) the same quiet period is kept on the editor's
+    -- side and a save ends it: this value is then only the fallback of an older plugin checkout.
     updateOnInsertDebounceMillis = tonumber(vim.g.xynovim_clippy_debounce_ms) or 500,
     -- OFF deliberately: with ~1s auto-save, checkOnSave is a second run
     -- pipeline racing the updateOnInsert one - runs cancel each other and
@@ -43,6 +45,30 @@ local bacon_ls_settings = {
     checkOnSave = false,
   },
 }
+
+local function quiet_ms()
+  return tonumber(vim.g.xynovim_clippy_debounce_ms) or 500
+end
+
+--- xyno_rust.live_check: the quiet period while typing is kept in the editor, so that a save can end it
+--- (bacon-ls has one debounce for everything, and its didSave does not end it: a lint of the saved text
+--- came 564 ms after :w). nil with a plugin checkout that does not have it.
+local function live_check()
+  local ok, live = pcall(require, "xyno_rust.live_check")
+  return ok and live or nil
+end
+
+--- The settings for a server whose changes live_check holds back: no debounce of its own, and each
+--- lint's help as its own diagnostic (folded back into the lint by config/diag_dedup.lua). Without the
+--- latter bacon-ls sends none of clippy's machine-applicable fixes to a client that understands
+--- relatedInformation, as Neovim does: neither <leader>ca nor :RustFixAll had any. Both come with the
+--- plugin version whose edit guard converts bacon-ls's character columns.
+local function typing_only(cargo)
+  if live_check() then
+    cargo.updateOnInsertDebounceMillis = 0
+    cargo.separateChildDiagnostics = true
+  end
+end
 
 local no_cargo_told = false
 
@@ -125,7 +151,8 @@ return {
           end
         end,
         -- bacon-ls publishes one identical diagnostic per span of a lint (an `unused imports` warning three
-        -- times): drop exact duplicates before they reach vim.diagnostic (config/diag_dedup.lua)
+        -- times): drop exact duplicates before they reach vim.diagnostic, and put the helps back into
+        -- their lints (config/diag_dedup.lua)
         handlers = {
           ["textDocument/publishDiagnostics"] = function(...)
             return require("config.diag_dedup").publish_handler(...)
@@ -150,10 +177,17 @@ return {
           local ctx = require("config.rust_context_guard").get(key)
           local s = vim.deepcopy(bacon_ls_settings)
           s.cargo.extraArgs = rc.bacon_args(ctx)
+          typing_only(s.cargo)
           params.initializationOptions = s
           -- in place: the client already holds a reference to this table
           config.settings = config.settings or {}
           config.settings.bacon_ls = s
+        end,
+        on_init = function(client)
+          local live = live_check()
+          if live then
+            live.protect(client, quiet_ms())
+          end
         end,
         -- Also answered to the server's workspace/configuration pull.
         settings = { bacon_ls = bacon_ls_settings },

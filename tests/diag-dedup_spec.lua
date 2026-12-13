@@ -99,3 +99,67 @@ describe("diagnostic de-duplication", function()
     vim.cmd("silent! bwipeout!")
   end)
 end)
+
+-- bacon-ls with separateChildDiagnostics: every help of a lint is a diagnostic of its own, and only those
+-- carry clippy's fixes (the shapes are the ones bacon-ls 0.31.0 sends). fold() puts them back.
+describe("folding a lint's helps back into it", function()
+  local uri = "file:///p/src/lib.rs"
+  local function range(l, a, b)
+    return { start = { line = l, character = a }, ["end"] = { line = l, character = b } }
+  end
+  local function lint(l, text, help)
+    return {
+      range = range(l, 4, 16),
+      severity = 2,
+      source = "bacon-ls",
+      message = ("warning: %s\n --> src/lib.rs:%d:5\n  |\n  = help: %s"):format(text, l + 1, help),
+    }
+  end
+  local function help(l, text, new_text)
+    local r = range(l, 4, 16)
+    return {
+      range = r,
+      severity = 4,
+      source = "bacon-ls",
+      message = text,
+      data = new_text and { corrections = { { label = new_text, edits = { { range = r, new_text = new_text } } } } },
+    }
+  end
+
+  it("the lint gets the fix and the related location; the help is not a diagnostic any more", function()
+    local list = {
+      lint(1, "length comparison to zero", "using `is_empty` is clearer"),
+      help(1, "using `is_empty` is clearer", "v.is_empty()"),
+      lint(5, "manual implementation of `Option::map`", "try: `o.map(|v| v)`"),
+      help(5, "try", "o.map(|v| v)"),
+    }
+    local before = vim.deepcopy(list)
+    local out = dd.fold(list, uri)
+    H.eq(2, #out)
+    H.eq("v.is_empty()", out[1].data.corrections[1].edits[1].new_text)
+    H.eq(1, #out[1].data.corrections, "the other lint's help stays with the other lint")
+    H.eq("o.map(|v| v)", out[2].data.corrections[1].edits[1].new_text)
+    H.eq(uri, out[1].relatedInformation[1].location.uri)
+    H.eq("using `is_empty` is clearer", out[1].relatedInformation[1].message)
+    H.eq(before, list, "the server's table is not changed")
+  end)
+
+  it("every span of one lint gets the help", function()
+    local a = lint(1, "unused imports: `a`, `b`", "remove the whole `use` item")
+    local b = vim.deepcopy(a)
+    b.range = range(1, 20, 21)
+    local out = dd.fold({ a, b, help(1, "remove the whole `use` item", "") }, uri)
+    H.eq(2, #out)
+    H.eq(1, #out[1].data.corrections)
+    H.eq(1, #out[2].data.corrections)
+  end)
+
+  it("a help no lint quotes, and other servers' hints, stay as they are", function()
+    local other = help(3, "something said elsewhere", "x")
+    local hint = { range = range(2, 0, 1), severity = 4, source = "rust-analyzer", message = "try" }
+    local out = dd.fold({ lint(1, "a lint", "try this"), hint, other }, uri)
+    H.eq(3, #out)
+    H.eq("something said elsewhere", out[3].message)
+    H.eq("x", out[3].data.corrections[1].edits[1].new_text)
+  end)
+end)
