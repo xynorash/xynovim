@@ -37,75 +37,43 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
       - name: Bootstrap
         run: scripts\bootstrap.ps1
-      - name: Debugger specs, the Windows skips gone
-        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
-      - name: Session-end crash, before and after
-        if: always()
+      - name: Crash stack and the MSVC locals
         run: |
           $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
           $rt = "$env:RUNNER_TEMP" -replace '\\','/'
-          $dumps = "$env:RUNNER_TEMP\dumps"
-          New-Item -ItemType Directory -Force $dumps | Out-Null
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\nvim.exe'
-          New-Item -Force $key | Out-Null
-          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value $dumps | Out-Null
-          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 2 | Out-Null
-          New-ItemProperty -Force $key -Name DumpCount -PropertyType DWord -Value 3 | Out-Null
-          git worktree add "$env:RUNNER_TEMP/old" ce0825b708b2a04a2d2249a31c7b7e388cd3eaa2 2>&1 | Select-Object -Last 1
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/oldcfg" | Out-Null
-          cmd /c mklink /J "$env:RUNNER_TEMP\oldcfg\nvim" "$env:RUNNER_TEMP\old"
           $env:PROBE_DIR = "$ws/probe"
           $env:XYNO_TEST_TMP = "$rt/xt"
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
+          $env:XYNO_SPEC = "$ws/probe/locals.lua"
+          $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "locals.out" -RedirectStandardError "locals.err"
+          if (-not $proc.WaitForExit(600000)) { $proc.Kill(); Write-Host "TIMEOUT locals" }
+          Get-Content locals.out, locals.err | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL' }
+          Write-Host "=== cdb"
           $env:XYNO_SPEC = "$ws/probe/crash_base.lua"
-          foreach ($tree in 'old', 'new') {
-            foreach ($wide in '0', '1') {
-              foreach ($n in 1..4) {
-                if ($tree -eq 'old') { $env:XDG_CONFIG_HOME = "$rt/oldcfg"; $runner = "$rt/old/tests/runner.lua" }
-                else { $env:XDG_CONFIG_HOME = $null; $runner = "$ws/tests/runner.lua" }
-                $env:PROBE_WIDE = $wide
-                $name = "$tree-wide$wide-$n"
-                $proc = Start-Process nvim -ArgumentList '--headless','-S',$runner -NoNewWindow -PassThru -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err"
-                if (-not $proc.WaitForExit(300000)) { $proc.Kill(); Write-Host "TIMEOUT $name" }
-                $cycles = (Get-Content "$name.out" -ErrorAction SilentlyContinue | Select-String 'PROBE terminated true' | Measure-Object).Count
-                Write-Host ("CRASHPROBE {0} exit 0x{1:X8} cycles {2}" -f $name, $proc.ExitCode, $cycles)
-              }
-            }
-          }
-          $env:XDG_CONFIG_HOME = $null
-          Write-Host "=== dumps"
-          $files = Get-ChildItem $dumps -ErrorAction SilentlyContinue
-          $files | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
-          $bin = Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin'
-          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'nvim') -Recurse -Filter *.pdb | ForEach-Object { Write-Host "pdb: $($_.FullName)" }
+          $env:PROBE_WIDE = '1'
+          $nvim = (Get-Command nvim).Source
+          $bin = Split-Path $nvim
           $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-          Write-Host "cdb present: $(Test-Path $cdb)"
-          if ((Test-Path $cdb) -and $files) {
-            $files | Select-Object -First 2 | ForEach-Object {
-              & $cdb -z $_.FullName -y "$bin;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols" -c ".ecxr; r rip; kn 40; lmv m nvim; q" 2>&1 | Select-Object -Last 90
-            }
+          $sym = "$bin;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols"
+          foreach ($n in 1..2) {
+            & $cdb -y $sym -c "g; .lastevent; kn 60; ~*kn 14; lm; q" $nvim --headless -S "$ws/tests/runner.lua" 2>&1 | Out-File "cdb$n.log"
+            $all = Get-Content "cdb$n.log"
+            $at = ($all | Select-String -Pattern 'Last event' | Select-Object -Last 1).LineNumber
+            Write-Host "--- run $n, cycles $(($all | Select-String 'PROBE terminated true').Count)"
+            if ($at) { $all | Select-Object -Skip ([Math]::Max(0, $at - 12)) -First 400 } else { $all | Select-Object -Last 60 }
           }
+      - name: PDB types of usize against u64
+        if: always()
+        run: |
+          $d = "$env:RUNNER_TEMP/pdbtypes"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE/tests/fixtures/debug-types" $d
+          Push-Location $d
+          cargo build --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 2
+          $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe'
+          $pdb = (Get-ChildItem -Recurse -Filter debug_types.pdb target | Select-Object -First 1).FullName
+          $syms = & $pdbutil dump -symbols $pdb
+          $start = ($syms | Select-String 'S_GPROC32.*`debug_types::run`' | Select-Object -First 1).LineNumber
+          Write-Host "run at $start"
+          $syms | Select-Object -Skip ($start - 1) -First 140 | Select-String 'S_GPROC32|S_LOCAL|type =' | ForEach-Object { $_.Line }
+          Pop-Location
 
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Neovim
-        run: |
-          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-arm64.tar.gz"
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-      - name: Config link
-        run: |
-          mkdir -p "$HOME/.config"
-          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
-      - name: Rust
-        run: rustup component add rust-analyzer rust-src clippy
-      - name: Bootstrap
-        run: scripts/bootstrap.sh
-      - name: Debugger specs
-        run: nvim --clean -l scripts/test.lua --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
