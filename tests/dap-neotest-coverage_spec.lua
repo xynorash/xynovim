@@ -1262,11 +1262,30 @@ describe("coverage honours :RustContext", function()
     io.stdout:write("DIAG before tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
     require("xyno_rust.rust_tasks").tools()
     io.stdout:write("DIAG after tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
-    local polls = 0
+    local polls, shown = 0, 0
+    local t0 = vim.uv.hrtime()
+    local peek = assert(vim.uv.new_timer())
+    peek:start(1500, 1500, function()
+      shown = shown + 1
+      if shown < 4 then
+        io.stdout:write(
+          "DIAG stack "
+            .. (vim.uv.hrtime() - t0) / 1e6
+            .. " polls "
+            .. polls
+            .. " items "
+            .. tostring(items ~= nil)
+            .. "\n"
+            .. debug.traceback()
+            .. "\nDIAG end\n"
+        )
+      end
+    end)
     local ok, code = vim.wait(10000, function()
       polls = polls + 1
       return items ~= nil
     end, 20)
+    peek:stop()
     io.stdout:write(
       "DIAG wait "
         .. tostring(ok)
