@@ -17,7 +17,7 @@ This is best effort by one person: no response-time guarantee and no bounty. A c
 
 ## What the sandbox is, and is not
 
-The AI agent integration ([99](https://github.com/ThePrimeagen/99) with the Claude Code provider, wrapped by [xyno-sandbox.nvim](https://github.com/xynorash/xyno-sandbox.nvim)) runs `claude --dangerously-skip-permissions` inside **bubblewrap**. Treat it as a **seatbelt, not a jail**. It lowers the damage of an agent that does something unintended; it is not a boundary you can rely on against a hostile program or a hostile repository.
+Both AI agent integrations are wrapped by [xyno-sandbox.nvim](https://github.com/xynorash/xyno-sandbox.nvim) in **bubblewrap**: [99](https://github.com/ThePrimeagen/99) with the Claude Code provider, which runs `claude --dangerously-skip-permissions`, and the claudecode.nvim terminal (`<leader>a`), which runs `claude` with its own permission prompts. Treat it as a **seatbelt, not a jail**. It lowers the damage of an agent that does something unintended; it is not a boundary you can rely on against a hostile program or a hostile repository.
 
 What it does (Linux with `bwrap` and unprivileged user namespaces; checked by specs here, and only here):
 
@@ -27,6 +27,8 @@ What it does (Linux with `bwrap` and unprivileged user namespaces; checked by sp
 - the environment is scrubbed of tokens;
 - a Local History snapshot is taken before every request and auto-save is paused during it;
 - without a sandbox backend the agent **refuses to start**, unless you opt out explicitly (`vim.g.xynovim_99_sandbox = false` or `vim.g.xynovim_99_allow_unsandboxed = true`), which warns on every request.
+
+For the claude terminal, the editor integration is a channel out of the sandbox by design (the server runs in your Neovim), so it is held to the sandbox's own view: the agent reaches one forwarded loopback port and reads one lock file, and the server shows or saves nothing the sandbox could not read or write itself (`lua/config/claude_ide.lua`). A claude you start yourself outside the sandbox and attach with `/ide` is not limited. What you select or @-mention in a file the agent can read is sent to it.
 
 What it does not do:
 
