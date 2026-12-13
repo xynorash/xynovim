@@ -771,14 +771,14 @@ function M.wrap(adapter)
           -- no output at all: the program writes to the debug console (REPL) and neotest records it
           if spec.strategy.type == "lldb" then
             spec.strategy.console = "internalConsole"
-            -- Windows: LLDB cannot feed the program's output back to the debug console there; it can redirect
-            -- the two streams to a file, which `results` reads
+          else
+            spec.strategy.terminal = "console"
+            -- Windows: codelldb has no pty there and the program's output never reaches the debug console; it
+            -- can redirect the two streams to a file, which `results` reads
             if vim.fn.has("win32") == 1 then
               spec.context.xyno.stdio = vim.fn.tempname()
               spec.strategy.stdio = { vim.NIL, spec.context.xyno.stdio, spec.context.xyno.stdio }
             end
-          else
-            spec.strategy.terminal = "console"
           end
         end
       end
