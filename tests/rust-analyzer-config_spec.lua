@@ -858,7 +858,7 @@ describe("editing-ui and domain specs", function()
           ("http://127.0.0.1:%d/index.html"):format(port),
         })
         :wait(5000).code == 0
-    end, 10000, "the http.server")
+    end, 60000, "the http.server") -- python looks its own host name up first (slow on macOS runners)
     vim.fn.writefile({ ("GET http://127.0.0.1:%d/index.html HTTP/1.1"):format(port) }, dir .. "/req.http")
     vim.cmd.cd(vim.fn.fnameescape(dir))
     local buf = H.open(dir .. "/req.http")

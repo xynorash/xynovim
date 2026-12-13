@@ -1227,9 +1227,29 @@ describe("coverage honours :RustContext", function()
     require("xyno_rust.rust_context").apply(dir, { all = false, no_default = false, features = { "a", "b" } })
     local items
     stub(Snacks, "picker", function(o)
+      io.stdout:write("DIAG picker called " .. tostring(#o.items) .. "\n")
       items = o.items
     end)
     if vim.env.XYNO_DIAG_DIR then -- temporary
+      local rcm = require("xyno_rust.rust_context")
+      local ra_ = rcm.root_async
+      rcm.root_async = function(path, cb)
+        io.stdout:write("DIAG root_async " .. tostring(path) .. " buf " .. vim.api.nvim_buf_get_name(0) .. "\n")
+        return ra_(path, function(r)
+          local ok, e = pcall(cb, r)
+          io.stdout:write(
+            "DIAG root cb "
+              .. tostring(r)
+              .. " ok "
+              .. tostring(ok)
+              .. " "
+              .. tostring(e)
+              .. " picker stub "
+              .. tostring(Snacks.picker)
+              .. "\n"
+          )
+        end)
+      end
       io.stdout:write(
         "DIAG tools buf " .. vim.api.nvim_buf_get_name(0) .. " ft " .. vim.bo.filetype .. " @" .. vim.uv.now() .. "\n"
       )
