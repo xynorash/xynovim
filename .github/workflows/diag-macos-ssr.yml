@@ -52,10 +52,10 @@ jobs:
           $d = Join-Path $env:RUNNER_TEMP 'diag'
           New-Item -ItemType Directory -Force -Path $d | Out-Null
           $env:XYNO_DIAG_DIR = $d
-          foreach ($i in 1..2) {
+          foreach ($i in 1..3) {
             Write-Host "=== iteration $i"
-            nvim --clean -l scripts/test.lua --timeout 400 -v rust-context rust-multi bacon-ls-config deps-freshness macros-deps git-lint agent-99 agent-failure fonts-cache test-ui-neotest rust-analyzer-config *> (Join-Path $d "suite$i.txt")
-            Get-Content (Join-Path $d "suite$i.txt") | Select-String -Pattern '^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )'
+            nvim --clean -l scripts/test.lua --timeout 400 -v agent-99 rust-context rust-multi bacon-ls-config deps-freshness macros-deps server-supervision clip-statusline startup-and *> (Join-Path $d "suite$i.txt")
+            Get-Content (Join-Path $d "suite$i.txt") | Select-String -Pattern '^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )|DIAG git'
           }
           exit 0
 
@@ -108,7 +108,7 @@ jobs:
             echo "=== iteration $i"
             export XYNO_DIAG_DIR="$RUNNER_TEMP/diag/$i"
             mkdir -p "$XYNO_DIAG_DIR"
-            nvim --clean -l scripts/test.lua --timeout 400 -v rust-context rust-multi agent-99 rust-tasks-tools bacon-ls-config dap-neotest auto-save server-supervision test-infra startup-and > "$XYNO_DIAG_DIR/suite.txt" 2>&1 || fails=$((fails+1))
+            nvim --clean -l scripts/test.lua --timeout 400 -v rust-context rust-multi agent-99 rust-tasks-tools bacon-ls-config dap-neotest auto-save server-supervision test-infra startup-and rust-analyzer-config > "$XYNO_DIAG_DIR/suite.txt" 2>&1 || fails=$((fails+1))
             grep -a -E "^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )|DIAG" "$XYNO_DIAG_DIR/suite.txt" || true
             [ "$i" -gt 1 ] && ! grep -a -q "^failed" "$XYNO_DIAG_DIR/suite.txt" && rm -f "$XYNO_DIAG_DIR"/*.lsp.log
           done

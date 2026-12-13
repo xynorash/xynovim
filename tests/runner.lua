@@ -92,6 +92,25 @@ end
 local function main()
   if vim.env.XYNO_DIAG_DIR then -- temporary
     vim.lsp.log.set_level("debug")
+    if vim.fs.basename(spec):find("agent-99", 1, true) then
+      local system, t0 = vim.system, vim.uv.now()
+      vim.system = function(cmd, opts, cb)
+        if not tostring(cmd[1]):find("git", 1, true) then
+          return system(cmd, opts, cb)
+        end
+        local started = vim.uv.now()
+        local what = table.concat(cmd, " "):sub(1, 160)
+        local function done(o)
+          io.stdout:write(
+            ("DIAG git @%d +%d ms code %s: %s\n"):format(started - t0, vim.uv.now() - started, o.code, what)
+          )
+          if cb then
+            cb(o)
+          end
+        end
+        return system(cmd, opts, cb and done or nil)
+      end
+    end
   end
   local harness = require("xynotest.harness")
   harness.install()
