@@ -139,7 +139,8 @@ local S -- { dir, bin, main, line = { TAG = n }, tag = { n = TAG } }
 
 local function session_setup()
   H.need_rust()
-  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+  local exe = vim.fn.has("win32") == 1 and "codelldb.cmd" or "codelldb"
+  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/" .. exe) then
     H.skip_file("Mason's codelldb is not installed")
   end
   if not S then
@@ -310,6 +311,26 @@ local function wait_panel(needle, timeout)
     local _, _, text = panel()
     return text and text:find(needle, 1, true) and text
   end, timeout or 90000, "the panel to show " .. needle)
+end
+
+-- The MSVC toolchain writes PDB files; the view reads DWARF. There it has to say so, not show an empty list.
+if vim.fn.has("win32") == 1 then
+  describe("async view on the MSVC toolchain (real codelldb)", function()
+    it("says that there is no DWARF to read", function()
+      launch({}, "STOP")
+      stopped()
+      local got
+      A.fetch(function(d)
+        got = d
+      end)
+      H.wait_for(function()
+        return got
+      end, 90000, "an answer")
+      H.eq(false, got.ok)
+      H.match(got.error, "DWARF", true)
+    end)
+  end)
+  return
 end
 
 describe("async view (real codelldb, multi-thread runtime)", function()
