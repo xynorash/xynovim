@@ -77,12 +77,19 @@ local function ra_settings()
 end
 
 local function request(buf, method, params, timeout)
-  local res = vim.lsp.buf_request_sync(buf, method, params, timeout or 10000)
-  for _, r in pairs(res or {}) do
-    if r.err then
+  -- ContentModified (-32801): the server's state moved under the request (still loading, seen on macOS);
+  -- the protocol's answer is to ask again, as the editor does
+  local deadline = vim.uv.now() + 60000
+  while true do
+    local res = vim.lsp.buf_request_sync(buf, method, params, timeout or 10000)
+    local _, r = next(res or {})
+    if not r or not r.err then
+      return r and r.result
+    end
+    if r.err.code ~= -32801 or vim.uv.now() > deadline then
       error(method .. " failed: " .. vim.inspect(r.err))
     end
-    return r.result
+    vim.wait(500)
   end
 end
 

@@ -161,7 +161,13 @@ describe("rust-analyzer with two workspaces", function()
     local ca, cb = H.clients(abuf, "rust-analyzer")[1], H.clients(bbuf, "rust-analyzer")[1]
     H.eq(false, cb.settings["rust-analyzer"].procMacro.enable)
     H.eq(false, cargo_of(cb).buildScripts.enable)
-    H.ok(cargo_of(ca).buildScripts.enable ~= false, "the trusted workspace keeps its build scripts")
+    H.ok(
+      cargo_of(ca).buildScripts.enable ~= false,
+      "the trusted workspace keeps its build scripts; trusted="
+        .. tostring(trust.is_trusted(a))
+        .. " changed since="
+        .. vim.inspect(trust.drift and trust.drift(a))
+    )
     H.not_ok(vim.tbl_contains(folders(ca), canon(b)))
   end)
 
