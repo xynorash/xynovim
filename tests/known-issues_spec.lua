@@ -656,11 +656,11 @@ end)
 
 --- A real nvim with a real screen (tmux). Returns start(cwd, args), keys(...), and screen(pred) which waits
 --- until pred(text) holds and returns the text.
-local function terminal(name)
+local function terminal(name, width)
   H.need_tmux()
   local t = {}
   function t.start(cwd, args)
-    local cmd = { "new-session", "-d", "-s", "k", "-x", "110", "-y", "34", "-c", cwd, vim.v.progpath }
+    local cmd = { "new-session", "-d", "-s", "k", "-x", tostring(width or 110), "-y", "34", "-c", cwd, vim.v.progpath }
     vim.list_extend(cmd, args)
     H.tmux(cmd, name)
   end
@@ -1028,5 +1028,148 @@ describe("<Space>r, a pause, then a key outside Rust (was: Vim replaced a charac
       return s:find("Cargo features", 1, true) or s:find("+rust", 1, true) or s:find("Reload workspace", 1, true)
     end, "which-key popup of the Rust group")
     t.stop()
+  end)
+end)
+
+describe("entries of the known-issues list that a later change had already fixed", function()
+  it("<leader>rR says that it reloads (rustaceanvim's own notices)", function()
+    local ra = require("rustaceanvim.rust_analyzer")
+    local saved = ra.any_buf_request
+    ra.any_buf_request = function(_, _, handler)
+      handler(nil)
+    end
+    H.settle_notify()
+    local cap = H.capture_notify()
+    local ok, e = pcall(function()
+      package.loaded["rustaceanvim.commands.workspace_refresh"] = nil
+      require("rustaceanvim.commands.workspace_refresh")()
+    end)
+    cap.restore()
+    ra.any_buf_request = saved
+    assert(ok, e)
+    local text = table.concat(
+      vim.tbl_map(function(n)
+        return n.msg
+      end, cap.list),
+      "\n"
+    )
+    H.match(text, "Reloading Cargo Workspace", true)
+    H.match(text, "Cargo workspace reloaded", true)
+  end)
+
+  it("rust-analyzer and bacon-ls agree on the position encoding (no mixed-encoding warning)", function()
+    H.need_rust()
+    local root = H.fixture("basic")
+    local out = sub_nvim(
+      root,
+      [[
+      vim.cmd("edit src/lib.rs") vim.cmd("doautocmd User VeryLazy")
+      vim.wait(60000, function()
+        return #vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" }) > 0 and #vim.lsp.get_clients({ bufnr = 0, name = "bacon_ls" }) > 0
+      end, 200)
+      for _, c in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do io.write("\nENC " .. c.name .. " " .. c.offset_encoding .. "\n") end
+    ]]
+    )
+    H.match(out, "ENC rust-analyzer utf-16", true)
+    H.match(out, "ENC bacon_ls utf-16", true)
+  end)
+
+  it("the statusline keeps the file name at 80 columns", function()
+    H.need_posix("tmux")
+    local dir = H.tmpdir()
+    vim.fn.mkdir(dir .. "/a_rather_long_directory_name/another_long_one", "p")
+    write(dir .. "/a_rather_long_directory_name/another_long_one/the_file_name.txt", "x\n")
+    local t = terminal("narrow", 80)
+    t.start(dir, { "a_rather_long_directory_name/another_long_one/the_file_name.txt" })
+    t.screen(function(s)
+      local last = s:match("([^\n]*NORMAL[^\n]*)") or s:match("([^\n]* N [^\n]*)") or ""
+      return last:find("the_file_name.txt", 1, true) ~= nil
+    end, "file name in the statusline")
+    t.stop()
+  end)
+end)
+
+describe("a save inside a git submodule and local history", function()
+  it("is recorded in the submodule's own repository", function()
+    H.need_posix("git submodule")
+    local base = H.tmpdir()
+    local function git(cwd, ...)
+      local o = vim
+        .system(
+          { "git", "-c", "user.name=a", "-c", "user.email=a@a", "-c", "protocol.file.allow=always", ... },
+          { cwd = cwd, text = true }
+        )
+        :wait(30000)
+      H.eq(0, o.code, o.stderr)
+      return vim.trim(o.stdout)
+    end
+    vim.fn.mkdir(base .. "/lib", "p")
+    git(base .. "/lib", "init", "-q", "-b", "main")
+    write(base .. "/lib/l.txt", "one\n")
+    git(base .. "/lib", "add", "-A")
+    git(base .. "/lib", "commit", "-qm", "i")
+    vim.fn.mkdir(base .. "/app", "p")
+    git(base .. "/app", "init", "-q", "-b", "main")
+    git(base .. "/app", "submodule", "add", "-q", base .. "/lib", "lib")
+    git(base .. "/app", "commit", "-qm", "i")
+    require("lazy").load({ plugins = { "xyno-history.nvim" } })
+    write(base .. "/app/lib/l.txt", "changed in the submodule\n")
+    local done = false
+    require("xyno_history").snapshot({
+      path = base .. "/app/lib/l.txt",
+      force = true,
+      done = function()
+        done = true
+      end,
+    })
+    H.wait_for(function()
+      return done
+    end, 30000, "snapshot")
+    H.eq("changed in the submodule", git(base .. "/app/lib", "show", "refs/lochist/main:l.txt"))
+  end)
+end)
+
+describe("codelldb's console (was: commands mode, `sum + 100` was an unknown command)", function()
+  it("a Rust launch asks for evaluate mode, and a live session evaluates a plain expression", function()
+    H.need_rust()
+    local adapter = vim.fn.stdpath("data") .. "/mason/bin/codelldb"
+    if vim.fn.executable(adapter) ~= 1 then
+      skip("codelldb is not installed (:MasonInstall codelldb)")
+    end
+    local dir = H.tmpdir()
+    vim.fn.mkdir(dir .. "/src", "p")
+    write(dir .. "/Cargo.toml", '[package]\nname = "repl"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+    write(dir .. "/src/main.rs", 'fn main() {\n    let sum = 41;\n    println!("{sum}");\n}\n')
+    local build = vim
+      .system({ "cargo", "build", "-q", "--offline" }, { cwd = dir, env = { CARGO_PROFILE_DEV_DEBUG = "2" }, text = true })
+      :wait(90000)
+    H.eq(0, build.code, build.stderr)
+    local out = sub_nvim(
+      dir,
+      [[
+      vim.cmd("edit src/main.rs") vim.cmd("doautocmd User VeryLazy") vim.wait(1000)
+      require("lazy").load({ plugins = { "nvim-dap", "mason-nvim-dap.nvim" } })
+      vim.wait(1500)
+      local dap, stop = require("dap"), nil
+      dap.listeners.after.event_stopped["probe"] = function(_, body) stop = body end
+      vim.api.nvim_win_set_cursor(0, { 3, 0 })
+      dap.toggle_breakpoint()
+      dap.run({ type = "codelldb", request = "launch", name = "p", sourceLanguages = { "rust" },
+        program = vim.fn.getcwd() .. "/target/debug/repl", cwd = vim.fn.getcwd() })
+      vim.wait(40000, function() return stop ~= nil end)
+      local function ask(cmd, args)
+        local res, err, got
+        dap.session():request(cmd, args, function(e, r) err, res, got = e, r, true end)
+        vim.wait(10000, function() return got end)
+        return res, err
+      end
+      local frames = ask("stackTrace", { threadId = stop.threadId })
+      local res, err = ask("evaluate", { expression = "sum + 100", context = "repl", frameId = frames.stackFrames[1].id })
+      io.write("\nEVAL=" .. tostring(res and res.result or err and err.message) .. "\n")
+      dap.terminate()
+      vim.wait(3000, function() return dap.session() == nil end)
+    ]]
+    )
+    H.match(out, "EVAL=141", true)
   end)
 end)
