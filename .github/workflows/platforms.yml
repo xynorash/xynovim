@@ -105,6 +105,9 @@ jobs:
       - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
         run: rustup component add rust-analyzer rust-src clippy
 
+      - name: tmux (the specs that drive a real terminal: autosave while typing, the dashboards)
+        run: brew install tmux
+
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh
 
