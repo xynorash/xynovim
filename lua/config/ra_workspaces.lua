@@ -15,6 +15,9 @@
 local M = {}
 
 local NAME = "rust-analyzer"
+-- vim.uri.* from 0.13, the vim.uri_* helpers before
+local from_fname = vim.uri and vim.uri.from_fname or vim.uri_from_fname
+local to_fname = vim.uri and vim.uri.to_fname or vim.uri_to_fname
 
 --- The part of the settings that must be equal for two workspaces to share a server. Left out: what the
 --- editor changes on every running server alike (:Hints, <leader>rT) and what rustaceanvim adds after
@@ -50,7 +53,7 @@ function M.clients()
 end
 
 local function has_folder(client, root)
-  local uri = vim.uri_from_fname(root)
+  local uri = from_fname(root)
   for _, f in ipairs(client.workspace_folders or {}) do
     if f.uri == uri then
       return true
@@ -166,7 +169,7 @@ function M.separate(root)
   for _, c in ipairs(M.clients()) do
     local mine, others = {}, {}
     for _, f in ipairs(c.workspace_folders or {}) do
-      table.insert(workspace(vim.uri_to_fname(f.uri) .. "/x") == root and mine or others, f)
+      table.insert(workspace(to_fname(f.uri) .. "/x") == root and mine or others, f)
     end
     if #mine == 0 or #others == 0 then
       goto continue
@@ -184,7 +187,7 @@ function M.separate(root)
     c:notify("workspace/didChangeWorkspaceFolders", { event = { added = {}, removed = gone } })
     c.workspace_folders = foreign and others or mine
     -- config.root_dir is what rust_context.apply also looks at: it must name a folder the server still has
-    c.config.root_dir = vim.uri_to_fname(c.workspace_folders[1].uri)
+    c.config.root_dir = to_fname(c.workspace_folders[1].uri)
     c.root_dir = c.config.root_dir
     if foreign then
       for _, b in ipairs(own) do

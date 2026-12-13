@@ -12,7 +12,10 @@ function M.resync(client, buf)
   local eol = vim.bo[buf].fileformat == "dos" and "\r\n" or "\n"
   local text = table.concat(lines, eol) .. ((vim.bo[buf].eol or vim.bo[buf].fixeol) and eol or "")
   return client:notify("textDocument/didChange", {
-    textDocument = { uri = vim.uri_from_bufnr(buf), version = vim.lsp.util.buf_versions[buf] or 0 },
+    textDocument = {
+      uri = (vim.uri and vim.uri.from_buf or vim.uri_from_bufnr)(buf),
+      version = vim.lsp.util.buf_versions[buf] or 0,
+    },
     contentChanges = { { text = text } },
   })
 end
