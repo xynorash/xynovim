@@ -521,7 +521,10 @@ describe("the IDE server answers a sandboxed agent only about what the sandbox s
       })
     )
     local look = assert(json(box .. "/look.json"))
-    vim.list_extend(look.read, { home .. "/.claude/CLAUDE.md", home .. "/.claude/settings.json", home .. "/.claude.json" })
+    vim.list_extend(
+      look.read,
+      { home .. "/.claude/CLAUDE.md", home .. "/.claude/settings.json", home .. "/.claude.json" }
+    )
     write(box .. "/look.json", vim.json.encode(look))
     local ok, err = pcall(function()
       start()
