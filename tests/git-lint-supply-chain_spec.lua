@@ -216,6 +216,13 @@ describe("gitsigns attach_to_untracked", function()
       return sign_count(b) == 3
     end, 50)
     say("DIAG done at " .. ms() .. " signs=" .. sign_count(b))
+    local loops = 0
+    for _, m in ipairs(require("gitsigns.debug.log").messages) do
+      if tostring(m[4]):find("Git cwd dir update", 1, true) then
+        loops = loops + 1
+      end
+    end
+    say("DIAG cwd watcher callbacks=" .. loops .. " of " .. #require("gitsigns.debug.log").messages .. " log lines")
     local c = require("gitsigns.cache").cache[b]
     say("DIAG cache=" .. vim.inspect(c and { git_obj = c.git_obj and { relpath = c.git_obj.relpath, object_name = c.git_obj.object_name, repo = c.git_obj.repo and { toplevel = c.git_obj.repo.toplevel, gitdir = c.git_obj.repo.gitdir } }, hunks = c.hunks, compare_text = c.compare_text }):gsub("%s+", " "))
     say("DIAG buf loaded=" .. tostring(vim.api.nvim_buf_is_loaded(b)) .. " ft=" .. vim.bo[b].filetype .. " bt=" .. vim.bo[b].buftype .. " lines=" .. vim.api.nvim_buf_line_count(b))
