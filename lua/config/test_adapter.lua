@@ -109,6 +109,9 @@ local function without_selectors(flags)
   return out
 end
 
+-- The commands below run project code. None is spawned here without config.workspace_trust: neotest runs them
+-- behind workspace_trust.guard_neotest, the doc-tests go through workspace_trust.system (run_doctests).
+
 --- `cargo nextest run` of `flags`, restricted to `names` (exact).
 ---@param o { all: boolean?, single: boolean?, profile: string? }
 function M.nextest_command(flags, names, o)

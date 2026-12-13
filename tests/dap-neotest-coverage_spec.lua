@@ -1113,7 +1113,7 @@ describe("neotest, overseer", function()
     H.eq(dir, seen.cwd)
   end)
 
-  it("neotest (nextest) cannot see doctests, cargo test --doc fails on them; README documents <leader>tD", function()
+  it("nextest cannot see doctests, cargo test --doc fails on them; README: neotest runs run them that way", function()
     H.need_rust()
     local dir = crate({
       ["Cargo.toml"] = '[package]\nname = "doctestlib"\nversion = "0.1.0"\nedition = "2021"\n',
@@ -1128,7 +1128,8 @@ describe("neotest, overseer", function()
     local readme = H.docs_text()
     H.match(readme, "nextest cannot run doctests", true)
     H.match(readme, "<leader>tD", true)
-    H.match(readme, "a failing doctest is shown as skipped, not failed", true)
+    -- (they used to show as skipped, not failed; tests/test-nextest_spec.lua runs a failing one for real)
+    H.match(readme, "Running a file or everything also runs its doc-tests (with `cargo test --doc`", true)
   end)
 
   it("overseer: <leader>oo/ow/ot exist and the Overseer commands are defined after load", function()

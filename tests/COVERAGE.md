@@ -19,6 +19,7 @@ found so far are fixed (listed at the end).
 | Rust keymaps (`<leader>r*`, `rust_assist.lua`, the `rust_nav` keys, `after/ftplugin/rust.lua`) | `keymaps-rust` | real rust-analyzer for rv, rh, rw, rT; the rest stubbed; the rust_nav module itself is covered in the xyno-rust.nvim repository |
 | `:RustContext` consumers (`plugins/rustaceanvim.lua` server.settings, `plugins/bacon-ls.lua`) and the live bacon-ls half; the module itself is covered in the xyno-rust.nvim repository | `rust-context` | live apply on one workspace |
 | The `<leader>rN` map of `:RustRoutes`; `routes` is the small hermetic sample spec of the runner specs (the route module is covered in the xyno-rust.nvim repository) | `routes`, `rust-routes` | |
+| nextest through neotest: command, results, profiles, doc-tests, debugging, the parser, chunked output (`lua/config/test_adapter.lua`, `lua/config/test_ui.lua`, `lua/plugins/overseer-quiet.lua`) | `test-nextest`, `test-adapter`, `test-ui`, `test-output-chunks` | the live file needs cargo-nextest, the debug test codelldb |
 | `:RustTargets`, `:RustTools`, `:ActJob`, `:RustNew`, doctests, coverage (`plugins/coverage.lua`; the `xyno_rust.rust_tasks` module and its other cases are covered in the xyno-rust.nvim repository) | `rust-tasks-tools` | one real `<leader>tc` run with llvm-cov |
 | rust-analyzer settings, codelens, inlay hints, taplo, wgsl-analyzer, kulala (`plugins/{rustaceanvim,editing-ui,domain}.lua`) | `rust-analyzer-config`, `rust_spec` | |
 | bacon-ls tier (`plugins/bacon-ls.lua`) | `bacon-ls-config` | |
