@@ -80,7 +80,44 @@ function M.review(last_turn)
   end)
 end
 
+--- Tell the sessions about a write of yours (xynovim/sessions: it is not the agent's change). Nothing is
+--- loaded as long as there never was a session.
+local function wrote(path, when)
+  if path == "" or not vim.uv.fs_stat(vim.fn.stdpath("state") .. "/xynovim-sessions") then
+    return
+  end
+  sessions()[when](vim.fn.fnamemodify(path, ":p"))
+end
+
+local function watch_writes()
+  local group = vim.api.nvim_create_augroup("xynovim_agent_writes", { clear = true })
+  for event, when in pairs({ BufWritePre = "before_write", BufWritePost = "after_write" }) do
+    vim.api.nvim_create_autocmd(event, {
+      group = group,
+      callback = function(ev)
+        if vim.bo[ev.buf].buftype == "" then
+          wrote(ev.match, when)
+        end
+      end,
+    })
+  end
+  -- auto-save writes with noautocmd and says so itself
+  for event, when in pairs({ AutoSaveWritePre = "before_write", AutoSaveWritePost = "after_write" }) do
+    vim.api.nvim_create_autocmd("User", {
+      group = group,
+      pattern = event,
+      callback = function(ev)
+        local buf = ev.data and ev.data.saved_buffer
+        if buf and vim.api.nvim_buf_is_valid(buf) then
+          wrote(vim.api.nvim_buf_get_name(buf), when)
+        end
+      end,
+    })
+  end
+end
+
 function M.setup()
+  watch_writes()
   local command = vim.api.nvim_create_user_command
   command("AgentSessions", function()
     require("xynovim.sessions.panel").open()

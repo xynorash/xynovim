@@ -84,10 +84,12 @@ end
 
 --- The record, the live one while the session runs here.
 function M.get(id)
+  changes.settle()
   return running[id] and running[id].rec or store.load(id)
 end
 
 function M.list(root)
+  changes.settle()
   local out = {}
   for _, rec in ipairs(store.list(root)) do
     out[#out + 1] = running[rec.id] and running[rec.id].rec or rec
@@ -122,6 +124,82 @@ local function start_turn(rec, commit)
   if commit and git.set_ref(rec.dir, changes.ref(rec, "turn"), commit) then
     rec.turn = commit
   end
+end
+
+-- ------------------------------------------------------------------ your own edits
+-- What you write is not the agent's work: it goes into the baseline, so the review does not list it and
+-- "reject" does not take it back. That is certain in two cases: a write of this Neovim (:w and
+-- auto-save), and what changed while the agent of the session was not running (its sandbox ends with
+-- it). In your own tree only: an edit in a session's worktree is part of what you accept into your tree.
+
+local writing = {} -- path being written -> the sessions concerned, with the content before
+
+local function in_place(rec)
+  return rec.base ~= nil and not rec.worktree
+end
+
+function M.before_write(path)
+  local dir = uv.fs_realpath(vim.fs.dirname(path))
+  local real = dir and (dir .. "/" .. vim.fs.basename(path)) or path
+  local list
+  for _, rec in ipairs(M.list()) do
+    if in_place(rec) and M.status(rec) ~= "elsewhere" and vim.startswith(real, rec.dir .. "/") then
+      local rel = real:sub(#rec.dir + 2)
+      local state = git.work_state(rec.dir, rel)
+      if state ~= nil then
+        list = list or {}
+        list[#list + 1] = { id = rec.id, dir = rec.dir, rel = rel, before = state }
+      end
+    end
+  end
+  writing[path] = list
+end
+
+function M.after_write(path)
+  local list = writing[path]
+  writing[path] = nil
+  for _, w in ipairs(list or {}) do
+    local state = git.work_state(w.dir, w.rel)
+    if state ~= nil and not git.same(state, w.before) then
+      changes.later(function()
+        local rec = running[w.id] and running[w.id].rec or store.load(w.id)
+        if rec then
+          assert(changes.yours(rec, w.rel, w.before, state))
+        end
+      end)
+    end
+  end
+end
+
+--- What changed in your tree since the agent of `rec` ended is not its work.
+function M.absorb(rec)
+  if not (in_place(rec) and rec.final) or running[rec.id] or launching[rec.id] or M.status(rec) == "elsewhere" then
+    return
+  end
+  changes.settle(rec)
+  local tree = uv.fs_stat(rec.dir) and git.snapshot(rec.dir)
+  local files = tree and git.changes(rec.dir, rec.final, tree)
+  if not files or #files == 0 then
+    return
+  end
+  local was = rec.final
+  rec.final = git.commit(rec.dir, tree, rec.initial, "xynovim: since the session ended")
+  for _, f in ipairs(files) do
+    local before, after = git.tree_state(rec.dir, was, f.path), git.tree_state(rec.dir, tree, f.path)
+    if not f.gitlink and before ~= nil and after ~= nil then
+      changes.yours(rec, f.path, before, after)
+    end
+  end
+  rec.last_idle = rec.final -- the next turn starts from your tree as it is now
+  store.save(rec)
+end
+
+--- The agent is gone: the tree as it left it. Only a sandbox guarantees that nothing of it still runs.
+local function last_state(r)
+  local rec = r.rec
+  local commit = snapshot_commit(rec, "xynovim: end of a session")
+  rec.last_idle = commit or rec.last_idle
+  rec.final = r.boxed and commit or nil
 end
 
 local function recheck(rec)
@@ -305,7 +383,7 @@ local function finish(r, code)
   end
   rec.status = r.stopping and "stopped" or "exited"
   rec.exit_code = code
-  rec.last_idle = snapshot_commit(rec, "xynovim: end of a session") or rec.last_idle
+  last_state(r)
   store.save(rec)
   recheck(rec)
   if not r.stopping then
@@ -414,6 +492,7 @@ function M.launch(rec, opts)
   end
   local boxed = st.mode == "bwrap"
 
+  M.absorb(rec)
   local tmp_dir = vim.fn.stdpath("cache") .. "/agent-sessions/" .. rec.id
   vim.fn.mkdir(tmp_dir, "p")
   local status_file = tmp_dir .. "/status"
@@ -473,6 +552,7 @@ function M.launch(rec, opts)
       return done(false)
     end
     r.handle, r.release, r.unregister = handle, release, unregister
+    r.boxed, rec.final = boxed, nil
     r.status_file, r.hooks = status_file, agent.hooks == true
     r.launched = uv.now()
     if opts.prompt and opts.prompt ~= "" then
@@ -630,6 +710,25 @@ function M.new(opts)
   end
   M.launch(rec, { prompt = opts.prompt, cb = opts.cb })
   return rec
+end
+
+--- What the statusline says about the agents running here ("" when there is nothing to say).
+function M.statusline()
+  local waiting, working = 0, 0
+  for _, r in pairs(running) do
+    if r.rec.status == "waiting" then
+      waiting = waiting + 1
+    elseif r.rec.status == "working" then
+      working = working + 1
+    end
+  end
+  if waiting > 0 then
+    return waiting == 1 and "agent needs you" or waiting .. " agents need you"
+  end
+  if working > 0 then
+    return working == 1 and "agent working" or working .. " agents working"
+  end
+  return ""
 end
 
 -- ------------------------------------------------------------------ controls
@@ -799,6 +898,7 @@ end
 
 --- The pending changes of a session, without the sandbox's placeholders.
 function M.pending(rec, mode)
+  M.absorb(rec)
   local files, err = changes.pending(rec, mode)
   if not files then
     return nil, err
@@ -831,8 +931,20 @@ function M.setup()
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()
+      changes.settle()
+      for _, r in pairs(running) do
+        r.stopping, r.over = true, true
+        vim.fn.jobstop(r.chan)
+      end
       for _, r in pairs(running) do
         r.rec.status = "stopped"
+        -- the state it left, so that what changes before the next resume counts as yours
+        if vim.fn.jobwait({ r.chan }, 3000)[1] ~= -1 then
+          if r.handle then
+            pcall(r.handle.release)
+          end
+          pcall(last_state, r)
+        end
         pcall(store.save, r.rec)
       end
     end,

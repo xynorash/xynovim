@@ -35,6 +35,24 @@ return {
     for _, c in ipairs(ui.lualine_x_components()) do
       table.insert(opts.sections.lualine_x, c)
     end
+    -- an agent session of this Neovim that works or waits for your answer (xynovim/sessions); a click
+    -- opens the panel. Nothing is loaded for it.
+    local function agent()
+      local sessions = package.loaded["xynovim.sessions"]
+      return sessions and sessions.statusline() or ""
+    end
+    table.insert(opts.sections.lualine_x, {
+      agent,
+      cond = function()
+        return agent() ~= ""
+      end,
+      color = function()
+        return agent():find("need") and "XynoStatusWarn" or nil
+      end,
+      on_click = function()
+        vim.cmd("AgentSessions")
+      end,
+    })
     -- the stored Cargo features / target, only while they differ from the defaults
     local context = require("config.rust_context_guard")
     table.insert(opts.sections.lualine_x, {

@@ -228,6 +228,65 @@ describe("a session in your tree", function()
     H.eq(nil, sessions.running(rec.id))
   end)
 
+  it("what changed after it ended is not the agent's: a reject keeps it", function()
+    local rec = start({ prompt = "go" })
+    run_of(rec)
+    ask(rec, { ["do"] = "write", files = { ["a.txt"] = numbered(20, { [3] = "agent" }) } })
+    sessions.stop(rec)
+    status_is(rec, "stopped")
+    -- another editor, or git: no write of this Neovim
+    write(project .. "/a.txt", numbered(20, { [3] = "agent", [15] = "mine, later" }))
+    write(project .. "/later.txt", "mine\n")
+    rec = sessions.get(rec.id)
+    H.eq({ "M a.txt" }, paths(rec))
+    H.ok(changes.reject(rec, "a.txt"))
+    H.eq(numbered(20, { [15] = "mine, later" }), read(project .. "/a.txt"))
+    H.eq("mine\n", read(project .. "/later.txt"))
+    -- and the same when it is resumed: the next turn starts from your state
+    write(project .. "/later.txt", "mine, again\n")
+    sessions.send(rec, "carry on")
+    run_of(rec, 2)
+    H.eq({}, paths(sessions.get(rec.id)))
+  end)
+
+  it("says in the statusline when a session waits for you", function()
+    H.eq("", sessions.statusline())
+    local rec = start({ prompt = "go" })
+    run_of(rec)
+    status_is(rec, "working")
+    H.eq("agent working", sessions.statusline())
+    ask(rec, { ["do"] = "hook", event = "PermissionRequest" })
+    status_is(rec, "waiting")
+    H.eq("agent needs you", sessions.statusline())
+    require("lazy").load({ plugins = { "lualine.nvim" } })
+    local shown
+    for _, c in ipairs(require("lualine").get_config().sections.lualine_x) do
+      if type(c) == "table" and type(c[1]) == "function" and c.cond and c.cond() and c[1]() == "agent needs you" then
+        shown = c
+      end
+    end
+    H.ok(shown, "lualine has the component")
+    sessions.stop(rec)
+    status_is(rec, "stopped")
+    H.eq("", sessions.statusline())
+  end)
+
+  it("resumes an agent of your own, without hooks, with its resume arguments", function()
+    vim.g.xynovim_agents = {
+      plain = { cmd = { "claude" }, new = { "--session-id", "{id}" }, resume = { "--resume", "{id}" } },
+    }
+    local rec = start({ agent = "plain" })
+    run_of(rec)
+    H.wait_for(function()
+      return sessions.get(rec.id).conversed
+    end, 10000, "its output counts as work")
+    sessions.stop(rec)
+    status_is(rec, "stopped")
+    sessions.launch(sessions.get(rec.id), { resume = true })
+    H.eq(true, run_of(rec, 2).resume)
+    vim.g.xynovim_agents = nil
+  end)
+
   it("is refused where no sandbox is: nothing is started", function()
     local sandbox = require("xyno_sandbox")
     patch(sandbox, "status", function()

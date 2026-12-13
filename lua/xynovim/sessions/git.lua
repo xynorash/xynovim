@@ -73,6 +73,12 @@ function M.root(path)
   return top and top ~= "" and (uv.fs_realpath(top) or top) or nil
 end
 
+--- Does git ignore `rel`? (A tracked file is never ignored.)
+function M.ignored(dir, rel)
+  local _, err = M.run(dir, { "check-ignore", "-q", "--", rel })
+  return err == nil
+end
+
 function M.head(root)
   return line(root, { "rev-parse", "-q", "--verify", "HEAD^{commit}" })
 end

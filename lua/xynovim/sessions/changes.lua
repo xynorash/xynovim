@@ -14,6 +14,7 @@ local store = require("xynovim.sessions.store")
 local M = {}
 
 local undo = {} -- session id -> stack of { rel, before, after }
+local queued = {} -- work to do before the baselines are read next (your own writes)
 
 function M.ref(rec, name)
   return ("refs/xynovim/sessions/%s/%s"):format(rec.id, name)
@@ -24,8 +25,30 @@ function M.left(rec, mode)
   return mode == "turn" and rec.turn or rec.base
 end
 
+--- Do `fn` soon, at the latest before a baseline is read again: a write of yours must not wait for git.
+function M.later(fn)
+  queued[#queued + 1] = fn
+  vim.schedule(M.settle)
+end
+
+--- Run what is queued, and bring `rec` (when given) up to the stored baselines.
+function M.settle(rec)
+  while queued[1] do
+    local ok, err = pcall(table.remove(queued, 1))
+    if not ok then
+      vim.notify("Agent: your edit was not taken into the baseline: " .. tostring(err), vim.log.levels.WARN)
+    end
+  end
+  -- a copy of the record from before one of your writes was taken in (rev counts those)
+  local stored = rec and store.load(rec.id)
+  if stored and (stored.rev or 0) > (rec.rev or 0) then
+    rec.base, rec.turn, rec.last_idle, rec.rev = stored.base, stored.turn, stored.last_idle, stored.rev
+  end
+end
+
 --- The files changed since `left` in the session's work tree (and the tree they were read from).
 function M.pending(rec, mode)
+  M.settle(rec)
   if not rec.base then
     return nil, "not a git repository: there is nothing to compare with"
   end
@@ -178,6 +201,7 @@ local function unsaved(root, rel)
 end
 
 local function read_states(rec, rel)
+  M.settle(rec)
   local s = {}
   local err
   s.base, err = git.tree_state(rec.dir, rec.base, rel)
@@ -242,6 +266,49 @@ local function commit_states(rec, rel, before, after)
       return false, err
     end
   end
+  store.save(rec)
+  return true
+end
+
+--- The change of `rel` from `before` to `after` (states of the work tree) is yours, not the agent's: it
+--- goes into the baselines, merged where the agent changed the file too. Where it overlaps a change of
+--- the agent the baseline stays: the file is listed with both.
+function M.yours(rec, rel, before, after)
+  if git.same(before, after) then
+    return true
+  end
+  local function moved(state)
+    local new = carry(state, before, after)
+    if new ~= nil and not git.same(new, state) then
+      return new
+    end
+  end
+  local base = git.tree_state(rec.dir, rec.base, rel)
+  if base == nil then
+    return false
+  end
+  -- what git ignores is in no snapshot: in a baseline it would be listed as deleted
+  if base == false and git.ignored(rec.dir, rel) then
+    return true
+  end
+  for _, field in ipairs({ "base", "turn", "last_idle" }) do
+    local state = rec[field] and git.tree_state(rec.dir, rec[field], rel)
+    local new
+    if state ~= nil then
+      new = moved(state)
+    end
+    if new ~= nil then
+      if field == "last_idle" then
+        rec.last_idle = git.with_file(rec.dir, rec.last_idle, rec.initial, rel, new) or rec.last_idle
+      else
+        local ok, err = set_tree(rec, field, field, rel, new)
+        if not ok then
+          return false, err
+        end
+      end
+    end
+  end
+  rec.rev = (rec.rev or 0) + 1
   store.save(rec)
   return true
 end
