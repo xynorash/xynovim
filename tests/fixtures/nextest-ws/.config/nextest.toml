@@ -1,0 +1,12 @@
+# Profiles the specs and the captured outputs use (tests/fixtures/test-output/capture.sh).
+[profile.default]
+slow-timeout = { period = "1s" }
+leak-timeout = "200ms"
+
+[profile.ci]
+retries = 2
+slow-timeout = { period = "1s", terminate-after = 2 }
+leak-timeout = "200ms"
+
+[profile.quick]
+default-filter = "not test(slow_one) and not test(hangs)"

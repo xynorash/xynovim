@@ -269,16 +269,20 @@ end
 --- workspace of opts.cwd may not run code. `opts.on_start()` runs once the run is allowed. Returns nothing (the process may not have started).
 function M.system(cmd, opts, on_exit, what)
   local on_start = opts and opts.on_start -- called once the run is allowed, just before it starts
-  if on_start then
+  local on_spawn = opts and opts.on_spawn -- called with the process, for whoever may have to stop it
+  if on_start or on_spawn then
     opts = vim.tbl_extend("force", {}, opts)
-    opts.on_start = nil
+    opts.on_start, opts.on_spawn = nil, nil
   end
   M.require(opts and opts.cwd, what or table.concat(cmd, " "), function(ok)
     if ok then
       if on_start then
         on_start()
       end
-      vim.system(cmd, opts, on_exit) -- trust: gated by the require above
+      local process = vim.system(cmd, opts, on_exit) -- trust: gated by the require above
+      if on_spawn then
+        on_spawn(process)
+      end
     elseif on_exit then
       on_exit({ code = 126, signal = 0, stdout = "", stderr = "not run: the workspace is not trusted", denied = true })
     end

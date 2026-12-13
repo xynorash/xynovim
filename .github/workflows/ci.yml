@@ -86,8 +86,8 @@ jobs:
           mkdir -p "$HOME/.config"
           ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
 
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer rust-src clippy
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks) and cargo-nextest (the live nextest specs)
+        run: rustup component add rust-analyzer rust-src clippy && cargo install cargo-nextest --version 0.9.152 --locked
 
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh

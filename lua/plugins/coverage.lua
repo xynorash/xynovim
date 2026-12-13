@@ -46,17 +46,20 @@ return {
             if o.denied then
               return -- refused: the gate said so already
             end
+            local ui = require("config.test_ui")
+            -- cargo test prints results on stdout, nextest on stderr
+            local text = (o.stdout or "") .. "\n" .. (o.stderr or "")
             if o.code ~= 0 then
+              ui.coverage_results(text, root)
               return vim.notify("coverage run failed:\n" .. (o.stderr or ""):sub(-600), vim.log.levels.ERROR)
             end
             vim.cmd("CoverageLoad")
             vim.cmd("CoverageShow")
             vim.notify("coverage loaded (" .. root .. "/target/lcov.info)")
             -- total and the weakest files; the results panel (<leader>tp) header carries the total too
-            local ui = require("config.test_ui")
             local sum = ui.lcov_summary(root .. "/target/lcov.info")
+            ui.coverage_results(text, root, sum)
             if sum then
-              ui.state.coverage = sum
               local weak = {}
               for i = 1, math.min(3, #sum.files) do
                 local f = sum.files[i]
@@ -72,13 +75,9 @@ return {
                 vim.log.levels.INFO,
                 { title = "coverage" }
               )
-              if ui.state.run and ui.state.win and vim.api.nvim_win_is_valid(ui.state.win) then
-                ui.state.run.coverage = sum
-                ui.show(ui.state.run, {})
-              end
             end
-            -- cargo test: "1 failed;", nextest: "1 failed,"
-            if (o.stderr or ""):find("[1-9]%d* failed") or (o.stdout or ""):find("[1-9]%d* failed") then
+            -- cargo test: "1 failed;", nextest: "1 failed," / "1 timed out" / "1 exec failed"
+            if text:find("[1-9]%d* failed") or text:find("[1-9]%d* timed out") then
               vim.notify("coverage: some tests FAILED (the report is still written)", vim.log.levels.WARN)
             end
           end)

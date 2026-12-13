@@ -174,7 +174,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
         require("config.rust_assist").workspace_symbol(true)
       end, "Workspace symbol (+ dependencies, all kinds)")
 
-      -- neotest cannot run doctests (nextest): plain cargo test --doc
+      -- the doc-tests in a terminal (nextest cannot run them; <leader>tt / tT run them after the other tests)
       map("n", "<leader>tD", function()
         require("xyno_rust.rust_tasks").doctests()
       end, "Doctests (cargo test --doc)")

@@ -41,6 +41,11 @@ return {
           return {}
         end,
         xyno_panel = function(client)
+          -- the test command and the statuses of rustaceanvim's adapter (config/test_adapter.lua)
+          local ok, adapter = pcall(require, "rustaceanvim.neotest")
+          if ok then
+            require("config.test_adapter").wrap(adapter)
+          end
           require("config.test_ui").consumer(client)
         end,
       },
