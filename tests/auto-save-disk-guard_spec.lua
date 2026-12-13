@@ -13,10 +13,14 @@ local dg = require("xyno_guard")
 
 local function read(path)
   -- where Neovim saves by renaming the old file away (backupcopy=auto picks that on macOS), there is no file
-  -- at `path` for an instant: a reader that hits it looks again
-  vim.wait(1000, function()
-    return vim.uv.fs_stat(path) ~= nil
-  end, 5)
+  -- at `path` for an instant: a reader that hits it looks again. (A plain sleep: read() runs inside wait
+  -- predicates, and the writer in question is another process, the nvim in tmux.)
+  for _ = 1, 200 do
+    if vim.uv.fs_stat(path) then
+      break
+    end
+    vim.uv.sleep(5)
+  end
   local f = assert(io.open(path, "rb"))
   local s = f:read("*a")
   f:close()
