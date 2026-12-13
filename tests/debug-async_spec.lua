@@ -450,6 +450,20 @@ describe("async view (real codelldb, multi-thread runtime)", function()
     vim.wait(1000)
     H.is_nil(session.stopped_thread_id, "running again")
     H.ok(require("dap").session(), "the session is alive")
+
+    -- the panel on a running program, then the user's own pause: the panel follows that stop
+    A.open()
+    wait_panel("snapshot of the running program")
+    H.wait_for(function()
+      return session.stopped_thread_id == nil
+    end, 20000, "continued after the snapshot")
+    session:request("threads", nil, function(_, resp)
+      session:request("pause", { threadId = resp.threads[1].id }, function() end)
+    end)
+    H.wait_for(function()
+      local _, _, text = panel()
+      return session.stopped_thread_id and text and text:find("tokio: ", 1, true) and not text:find("snapshot", 1, true)
+    end, 30000, "the panel to redraw for the user's pause")
   end)
 end)
 

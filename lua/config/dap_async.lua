@@ -409,9 +409,9 @@ local function follow_session()
   local dap = require("dap")
   local key = "xyno_async_panel"
   local timer
-  dap.listeners.after.event_stopped[key] = function(_, body)
-    -- a snapshot's own pause draws itself
-    if state.busy or not panel_win() or (body and body.reason == "pause") then
+  dap.listeners.after.event_stopped[key] = function()
+    -- a snapshot's own pause draws itself (state.busy); any other stop, the user's pause included, is read
+    if state.busy or not panel_win() then
       return
     end
     timer = timer or assert(vim.uv.new_timer())
