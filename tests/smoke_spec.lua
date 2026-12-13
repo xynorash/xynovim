@@ -28,19 +28,16 @@ describe("startup", function()
     H.clear_messages()
     H.open(H.fixture("standalone.rs"))
     H.eq("rust", vim.bo.filetype)
-    local msgs = vim.trim(H.messages())
-    if vim.fn.has("win32") == 1 then
-      -- rustaceanvim's own notice for a lone .rs file (no Cargo.toml above it);
-      -- on the Windows runner it arrives within the window, elsewhere later
-      msgs = vim.trim(
-        (
-          msgs:gsub(
-            "rustaceanvim:%s*No project root found%.%s*Starting rust%-analyzer client in detached/standalone mode[^\n]*",
-            ""
-          )
+    -- rustaceanvim's own notice for a lone .rs file (no Cargo.toml above it): whether it arrives inside the
+    -- window is a matter of timing (seen on the Windows runner, and once on Linux with Neovim 0.13)
+    local msgs = vim.trim(
+      (
+        H.messages():gsub(
+          "rustaceanvim:%s*No project root found%.%s*Starting rust%-analyzer client in detached/standalone mode[^\n]*",
+          ""
         )
       )
-    end
+    )
     H.eq("", msgs)
   end)
 end)
