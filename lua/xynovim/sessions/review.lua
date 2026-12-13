@@ -411,39 +411,75 @@ function M.reject_file()
   end
 end
 
+--- Accept (or reject) every pending file, undone as one. Returns how many, and why the others were not.
+local function all(state, what)
+  local rec = rec_of(state)
+  local done, failed = M.apply_all(rec, state.mode, what)
+  notify(("%d file%s %sed"):format(done, done == 1 and "" or "s", what))
+  if #failed > 0 then
+    notify(("not %sed: "):format(what) .. table.concat(failed, "; "), vim.log.levels.WARN)
+  end
+  refresh(state)
+end
+
 function M.accept_all()
+  local s = need_state()
+  if s then
+    all(s, "accept")
+  end
+end
+
+function M.reject_all()
   local s = need_state()
   if not s then
     return
   end
-  local rec = rec_of(s)
-  local done, failed = M.apply_all(rec, s.mode)
-  notify(("%d file%s accepted"):format(done, done == 1 and "" or "s"))
-  if #failed > 0 then
-    notify("not accepted: " .. table.concat(failed, "; "), vim.log.levels.WARN)
+  local files = sessions.pending(rec_of(s), s.mode) or {}
+  if #files == 0 then
+    return notify("nothing to reject")
   end
-  refresh(s)
+  vim.ui.select({ "Cancel", "Reject all" }, {
+    prompt = ("Reject the changes in all %d file%s?"):format(#files, #files == 1 and "" or "s"),
+  }, function(choice)
+    if choice == "Reject all" then
+      all(s, "reject")
+    end
+  end)
 end
 
---- Accept every pending file. Returns how many, and why the others were not.
-function M.apply_all(rec, mode)
+--- Accept (what = "reject": reject) every pending file. Returns how many, and why the others were not.
+function M.apply_all(rec, mode, what)
   local files, err = sessions.pending(rec, mode)
   if not files then
     return 0, { err }
   end
+  local op = what == "reject" and changes.reject or changes.accept
+  -- what goes away first: a file that became a directory (or the other way round) is in the way
+  local goes = what == "reject" and "A" or "D"
+  local ordered = vim.tbl_filter(function(f)
+    return f.status == goes
+  end, files)
+  vim.list_extend(
+    ordered,
+    vim.tbl_filter(function(f)
+      return f.status ~= goes
+    end, files)
+  )
   local done, failed = 0, {}
-  for _, f in ipairs(files) do
-    if f.gitlink then
-      failed[#failed + 1] = f.path .. " is a submodule"
-    else
-      local ok, why = changes.accept(rec, f.path, { mode = mode })
-      if ok then
-        done = done + 1
+  changes.together(rec, function()
+    for _, f in ipairs(ordered) do
+      if f.gitlink then
+        failed[#failed + 1] = f.path .. " is a submodule"
       else
-        failed[#failed + 1] = why == "conflict" and (f.path .. " conflicts with your own change") or tostring(why)
+        local ok, why = op(rec, f.path, { mode = mode })
+        if ok then
+          done = done + 1
+        else
+          failed[#failed + 1] = why == "conflict" and (f.path .. " conflicts with your own change") or tostring(why)
+        end
       end
     end
-  end
+  end)
   return done, failed
 end
 
@@ -452,11 +488,14 @@ function M.undo()
   if not s then
     return
   end
-  local path, why = changes.undo(rec_of(s))
-  if not path then
+  local what, why, path = changes.undo(rec_of(s))
+  if not what then
     return notify(why, vim.log.levels.WARN)
   end
-  notify("undone: " .. path)
+  notify("undone: " .. what)
+  if why then
+    notify(why, vim.log.levels.WARN)
+  end
   refresh(s, path)
 end
 
@@ -549,6 +588,7 @@ local KEYS = {
   { { "n", "x" }, "<localleader>x", "reject_hunk", "Reject change" },
   { "n", "<localleader>A", "accept_file", "Accept file" },
   { "n", "<localleader>X", "reject_file", "Reject file" },
+  { "n", "<localleader>R", "reject_all", "Reject all files" },
   { "n", "<localleader>u", "undo", "Undo accept / reject" },
   { { "n", "x" }, "<localleader>c", "comment", "Comment for the agent" },
   { "n", "<localleader>d", "delete_comment", "Delete comment" },

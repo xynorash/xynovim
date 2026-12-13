@@ -535,6 +535,32 @@ describe("reviewing in diffview", function()
     end, 10000, "the file is shown again")
   end)
 
+  it("rejects everything after asking, and one undo brings it back", function()
+    local rec = start({})
+    run_of(rec)
+    ask(rec, { ["do"] = "write", files = { ["a.txt"] = numbered(20, { [1] = "one" }), ["new.txt"] = "agent\n" } })
+    local view = open_review(rec, "a.txt")
+    local answer, asked = "Cancel", nil
+    patch(vim.ui, "select", function(_, opts, cb)
+      asked = opts.prompt
+      cb(answer)
+    end)
+    in_right(view, 1)
+    H.feed("\\R")
+    H.match(asked, "Reject the changes in all 2 files", true)
+    H.eq({ "A new.txt", "M a.txt" }, paths(sessions.get(rec.id)), "cancelled")
+    answer = "Reject all"
+    H.feed("\\R")
+    H.eq(numbered(20), read(project .. "/a.txt"))
+    H.eq(nil, uv.fs_stat(project .. "/new.txt"))
+    H.wait_for(function()
+      return view.nulled
+    end, 10000, "the empty view")
+    view.panel:focus()
+    H.feed("\\u")
+    H.eq({ "A new.txt", "M a.txt" }, paths(sessions.get(rec.id)), "undone in one step")
+  end)
+
   it("shows the last turn alone", function()
     local rec = start({ worktree = true, prompt = "turn one" })
     run_of(rec)

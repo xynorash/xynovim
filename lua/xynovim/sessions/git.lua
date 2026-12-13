@@ -139,22 +139,25 @@ end
 -- ------------------------------------------------------------------ paths
 
 --- A path of the repository that stays inside `root`: relative, no "..", nothing below .git, and no
---- symbolic link among its parent directories. Returns the absolute path, or nil and why.
+--- symbolic link among its parent directories. Returns the absolute path, or nil and why (and true when
+--- only a parent is in the way).
 function M.safe_path(root, rel)
   if type(rel) ~= "string" or rel == "" or rel:sub(1, 1) == "/" or rel:find("%z") then
     return nil, "not a path of the repository: " .. tostring(rel)
   end
   local parts = vim.split(rel, "/", { plain = true })
-  local at = root
-  for i, part in ipairs(parts) do
+  for _, part in ipairs(parts) do
     if part == "" or part == "." or part == ".." or part:lower() == ".git" then
       return nil, "not a path of the repository: " .. rel
     end
+  end
+  local at = root
+  for i, part in ipairs(parts) do
     at = at .. "/" .. part
     if i < #parts then
       local st = uv.fs_lstat(at)
       if st and st.type ~= "directory" then
-        return nil, ("%s: %s is not a directory (a %s)"):format(rel, table.concat(parts, "/", 1, i), st.type)
+        return nil, ("%s: %s is not a directory (a %s)"):format(rel, table.concat(parts, "/", 1, i), st.type), true
       end
     end
   end
@@ -164,7 +167,10 @@ end
 --- The state of a file of a work tree: { content, mode }, or false when it is not there.
 --- A symbolic link is its target (mode 120000), never what it points to.
 function M.work_state(root, rel)
-  local path, why = M.safe_path(root, rel)
+  local path, why, blocked = M.safe_path(root, rel)
+  if blocked then
+    return false -- below what is a file (or a link) now: the file is not there, and nothing is followed
+  end
   if not path then
     return nil, why
   end

@@ -13,7 +13,8 @@ local store = require("xynovim.sessions.store")
 
 local M = {}
 
-local undo = {} -- session id -> stack of { rel, before, after }
+local undo = {} -- session id -> stack of { rel, before, after }, or a list of those done as one
+local group -- the list the current operations go into
 local queued = {} -- work to do before the baselines are read next (your own writes)
 
 function M.ref(rec, name)
@@ -315,7 +316,21 @@ end
 
 local function push(rec, rel, before, after)
   undo[rec.id] = undo[rec.id] or {}
-  table.insert(undo[rec.id], { rel = rel, before = before, after = after })
+  table.insert(group or undo[rec.id], { rel = rel, before = before, after = after })
+end
+
+--- Run `fn`: the accepts and rejects it does are undone together.
+function M.together(rec, fn)
+  local outer = group
+  group = outer or {}
+  local ok, err = pcall(fn)
+  local done = group
+  group = outer
+  if not outer and #done > 0 then
+    undo[rec.id] = undo[rec.id] or {}
+    table.insert(undo[rec.id], done)
+  end
+  assert(ok, err)
 end
 
 --- The state the hunks of `range` turn `from` into, taken from `to`. `range` = { side, first, last }
@@ -433,24 +448,17 @@ function M.reject(rec, rel, opts)
   return true
 end
 
---- Undo the last accept or reject. Returns the path, or nil and why.
-function M.undo(rec)
-  local stack = undo[rec.id] or {}
-  local entry = stack[#stack]
-  if not entry then
-    return nil, "nothing to undo"
-  end
+local function revert(rec, entry)
   local s, err = read_states(rec, entry.rel)
   if not s then
-    return nil, err
+    return false, err
   end
   if not git.same(s.work, entry.after.work) or (rec.worktree and not git.same(s.main, entry.after.main)) then
-    table.remove(stack)
-    return nil, entry.rel .. " changed since: not undone"
+    return false, entry.rel .. " changed since: not undone"
   end
   local why = unsaved(rec.dir, entry.rel) or (rec.worktree and unsaved(rec.root, entry.rel))
   if why then
-    return nil, why
+    return false, why, true
   end
   local before = vim.tbl_extend("force", s, {
     base = entry.before.base,
@@ -460,11 +468,43 @@ function M.undo(rec)
   })
   local ok
   ok, err = commit_states(rec, entry.rel, s, before)
-  if not ok then
-    return nil, err
+  return ok, err, not ok
+end
+
+--- Undo the last accept or reject (or all of them, when they were done as one). Returns the path (or how
+--- many files), what was not undone, and a file to show; or nil and why.
+function M.undo(rec)
+  local stack = undo[rec.id] or {}
+  local entry = stack[#stack]
+  if not entry then
+    return nil, "nothing to undo"
   end
-  table.remove(stack)
-  return entry.rel
+  local list = entry.rel and { entry } or entry
+  local done, why = 0, nil
+  local left = {}
+  for i = #list, 1, -1 do
+    local ok, err, again = revert(rec, list[i])
+    if ok then
+      done = done + 1
+    else
+      why = err
+      if again then
+        table.insert(left, 1, list[i]) -- it can be tried again
+      end
+    end
+  end
+  if #left > 0 then
+    stack[#stack] = entry.rel and left[1] or left
+  else
+    table.remove(stack)
+  end
+  if done == 0 then
+    return nil, why
+  end
+  if entry.rel then
+    return entry.rel, nil, entry.rel
+  end
+  return done == 1 and "1 file" or (done .. " files"), why, list[1].rel
 end
 
 return M
