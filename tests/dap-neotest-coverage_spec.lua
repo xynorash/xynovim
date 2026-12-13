@@ -10,39 +10,6 @@
 -- time; the interactive prompts (vim.fn.input, vim.ui.select) are stubbed.
 -- One real codelldb session runs at the end (skipped without codelldb).
 local H = require("xynotest.helpers")
-if vim.env.XYNO_DIAG then -- TEMPORARY
-  local hooked = false
-  before_each(function()
-    local ok, dap = pcall(require, "dap")
-    if ok and not hooked then
-      hooked = true
-      dap.listeners.after.event_output["diag"] = function(_, b)
-        io.stdout:write("DIAG output " .. vim.inspect(b.output) .. "\n")
-      end
-      dap.listeners.after.event_stopped["diag"] = function(_, b)
-        io.stdout:write("DIAG stopped " .. vim.inspect(b) .. "\n")
-      end
-      dap.listeners.after.setExceptionBreakpoints["diag"] = function(_, e, r)
-        io.stdout:write("DIAG exceptionbp " .. vim.inspect({ e, r }) .. "\n")
-      end
-      dap.listeners.after.setBreakpoints["diag"] = function(_, e, r)
-        io.stdout:write("DIAG bp " .. vim.inspect({ e, r }) .. "\n")
-      end
-      dap.listeners.after.launch["diag"] = function(_, e)
-        io.stdout:write("DIAG launch " .. vim.inspect(e) .. "\n")
-      end
-      dap.listeners.after.variables["diag"] = function(_, e, r)
-        for _, v in ipairs(r and r.variables or {}) do
-          io.stdout:write(
-            "DIAG var " .. tostring(v.name) .. " : " .. tostring(v.type) .. " = " .. tostring(v.value) .. "\n"
-          )
-        end
-      end
-    end
-    io.stdout:write("DIAG test start\n")
-    io.stdout:flush()
-  end)
-end
 local EXE = vim.fn.has("win32") == 1 and ".exe" or ""
 
 local undo = {}

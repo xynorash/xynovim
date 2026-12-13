@@ -355,35 +355,25 @@ function M.calm_scopes(scopes)
   return #keep > 0 and keep or scopes
 end
 
---- Close nvim-dap-ui when the user ended the session (dap.terminate / <leader>dt). A program that ends by
---- itself keeps the UI open: its output lives in the Console pane.
+--- Close nvim-dap-ui when the user ends the session (dap.terminate / <leader>dt). A program that ends by
+--- itself keeps the UI open: its output lives in the Console pane. The UI closes while the session still
+--- lives: closing it from the `terminated` event, with dap-ui's own listeners running on behind it, took
+--- nvim 0.12.5 down on Windows (access violation, seen with the debuggee in a terminal buffer).
 function M.close_ui_on_terminate()
   local dap = require("dap")
   if dap._xynovim_terminate_wrapped then
     return
   end
   dap._xynovim_terminate_wrapped = true
-  local asked = false
   local orig = dap.terminate
   dap.terminate = function(...)
-    asked = true
+    if dap.session() then
+      local ok, ui = pcall(require, "dapui")
+      if ok then
+        pcall(ui.close)
+      end
+    end
     return orig(...)
-  end
-  local function close()
-    if not asked then
-      return
-    end
-    asked = false
-    local ok, ui = pcall(require, "dapui")
-    if ok then
-      pcall(ui.close)
-    end
-  end
-  for _, ev in ipairs({ "event_terminated", "event_exited", "disconnect" }) do
-    dap.listeners.after[ev]["xynovim_close_on_terminate"] = close
-  end
-  M._terminate_flag = function()
-    return asked
   end
 end
 

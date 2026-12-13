@@ -38,28 +38,6 @@ end)
 -- ====================================================================== live
 
 describe("live servers", function()
-  if vim.env.XYNO_DIAG then -- TEMPORARY
-    after_each(function()
-      for _, c in ipairs(vim.lsp.get_clients()) do
-        io.stdout:write(
-          ("DIAG client %s id=%d root=%s bufs=%s stopped=%s pid=%s\n"):format(
-            c.name,
-            c.id,
-            tostring(c.config.root_dir),
-            vim.inspect(vim.tbl_keys(c.attached_buffers)):gsub("%s+", " "),
-            tostring(c:is_stopped()),
-            tostring(c.rpc and c.rpc.pid)
-          )
-        )
-      end
-      local f = io.open(vim.lsp.log.get_filename(), "r")
-      if f then
-        local all = f:read("*a")
-        f:close()
-        io.stdout:write("DIAG lsplog " .. all:sub(-3000) .. "\n")
-      end
-    end)
-  end
   local status = require("xyno_rust.lsp_status")
   local crate, buf, lib
 
