@@ -33,6 +33,11 @@ vim.opt.relativenumber = false
 require("config.line_numbers").setup()
 vim.g.autoformat = false
 
+-- Your own `vim.g.xynovim_*` go above this line: the choices saved from :XynoSettings are applied here (before
+-- the modules below read them) and win over them until `d` in that screen removes them.
+require("config.settings").apply_saved()
+require("config.settings").setup()
+
 -- Floats (hover, signature help, diagnostics, completion docs) get a rounded
 -- border: with a solid NormalFloat and a transparent editor they had no edge.
 -- Plugins that set their own border are unaffected.

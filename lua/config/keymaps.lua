@@ -313,3 +313,8 @@ end
 vim.api.nvim_create_user_command("AsyncTasks", function()
   require("config.dap_async").open()
 end, { desc = "Async tasks of the program being debugged, with await chains" })
+
+-- every option of xynovim in one screen, kept across restarts (config/settings.lua; also on the dashboard)
+vim.keymap.set("n", "<leader>uo", function()
+  require("config.settings").open()
+end, { desc = "xynovim Settings" })
