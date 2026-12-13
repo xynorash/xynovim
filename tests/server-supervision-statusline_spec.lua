@@ -3,7 +3,7 @@
 -- repository has the fake-client specs and the rust-analyzer-only ones. These run both servers on scratch
 -- crates and kill them (skipped without the Rust tools).
 -- The live half takes a few minutes: run it with `scripts/test.sh --timeout 600`.
--- xyno-os: linux (POSIX signals and /proc on language server processes)
+-- xyno-os: linux,macos (SIGSTOP / SIGTERM sent to the language server processes)
 local H = require("xynotest.helpers")
 
 local function fresh_restart()
@@ -92,12 +92,14 @@ describe("live servers", function()
       return nil
     end
     local comm = c.name == "bacon_ls" and "bacon-ls" or c.name
-    local out = vim.fn.systemlist({ "ps", "-o", "pid=,comm=", "--ppid", tostring(vim.uv.os_getpid()) })
-    local found
+    -- POSIX ps (BSD ps has no --ppid, and its comm is the whole path); Linux cuts comm at 15 characters,
+    -- which both names fit
+    local out = vim.fn.systemlist({ "ps", "-A", "-o", "pid=,ppid=,comm=" })
+    local me, found = vim.uv.os_getpid(), nil
     for _, l in ipairs(out) do
-      local p, name = l:match("^%s*(%d+)%s+(.+)$")
-      if name == comm then
-        found = tonumber(p) -- the newest one wins (ps lists by pid)
+      local p, ppid, name = l:match("^%s*(%d+)%s+(%d+)%s+(.+)$")
+      if tonumber(ppid) == me and vim.fs.basename(name) == comm and (found == nil or tonumber(p) > found) then
+        found = tonumber(p) -- the newest one wins
       end
     end
     return found
@@ -197,7 +199,7 @@ describe("live servers", function()
     vim.cmd("silent! write")
     local old = bacon()
     -- clippy::eq_op is deny-by-default: an error that only clippy reports
-    sh([[sed -i 's/return 42;/if 1 == 1 { return 1; } return 42;/' src/lib.rs]])
+    sh([[sed -i.bak 's/return 42;/if 1 == 1 { return 1; } return 42;/' src/lib.rs && rm src/lib.rs.bak]])
     focus()
     local new = new_bacon(old.id)
     H.match(
@@ -219,7 +221,7 @@ describe("live servers", function()
 
   it("files not open in nvim changed on disk without a HEAD move are not noticed", function()
     local old = bacon()
-    sh([[sed -i 's/println!/print!/' src/main.rs]])
+    sh([[sed -i.bak 's/println!/print!/' src/main.rs && rm src/main.rs.bak]])
     focus()
     vim.wait(2500, function()
       return bacon() == nil or bacon().id ~= old.id
@@ -248,14 +250,14 @@ describe("live servers", function()
     local toml = vim.api.nvim_get_current_buf()
     vim.cmd("wincmd p")
     local old = bacon()
-    sh([[sed -i 's/^\[package\]/[packge]/' Cargo.toml]])
+    sh([[sed -i.bak 's/^\[package\]/[packge]/' Cargo.toml && rm Cargo.toml.bak]])
     focus()
     new_bacon(old.id)
     H.wait_for(function()
       return comp():find("clippy failed", 1, true) and true or false
     end, 60000, "'clippy failed'; is " .. comp())
     local broken = bacon()
-    sh([[sed -i 's/^\[packge\]/[package]/' Cargo.toml]])
+    sh([[sed -i.bak 's/^\[packge\]/[package]/' Cargo.toml && rm Cargo.toml.bak]])
     focus()
     new_bacon(broken.id)
     H.wait_for(ready, 90000, "'clippy ok' after the repair; is " .. comp())
