@@ -47,6 +47,11 @@ local function open(text, opts)
   local ok, parser = pcall(vim.treesitter.get_parser, buf, "rust")
   H.ok(ok and parser, "the rust parser")
   parser:parse(true)
+  -- the sticky context header is a float over the first rows: it shows up whenever it likes, and the box
+  -- stays under it (that it covers nothing of another float is the point of its low zindex)
+  pcall(function()
+    require("treesitter-context").disable()
+  end)
   close_other_floats()
   vim.cmd("redraw!")
   return buf
@@ -410,6 +415,14 @@ describe("scope box", function()
     local drawn = show(4, "1")
     H.eq(c0() + 16, drawn.right)
     vim.api.nvim_win_close(bar, true)
+  end)
+
+  it("stays under the sticky context header and other floats, covering neither", function()
+    open(BOXED)
+    show(4, "1")
+    for _, cfg in ipairs(bar_floats()) do
+      H.ok(cfg.zindex < 20, "below nvim-treesitter-context (zindex 20) and every popup")
+    end
   end)
 
   it("in a second window on the same buffer only the invoked window has the box", function()
