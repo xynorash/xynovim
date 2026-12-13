@@ -1,5 +1,6 @@
 -- Regression specs for the entries of docs/KNOWN_ISSUES.md that config fixed:
---   * a multi-file LSP edit is undone as a whole (config/rename_undo.lua)
+--   * a multi-file LSP edit is undone as a whole (config/rename_undo.lua), a module rename with its
+--     file move included (xyno_rust.rename_txn)
 --   * the naming lints of the two diagnostic tiers show once (config/ux.lua)
 --   * a quote typed after a backslash does not leave a stray quote (plugins/mini-pairs.lua)
 --   * crates.nvim's diagnostics are not published twice (plugins/crates.lua)
@@ -90,6 +91,47 @@ describe("a multi-file LSP edit (rename) and undo", function()
     vim.cmd("silent wall") -- what auto-save does a second later
     H.eq({ "let old = 1", "old + 1" }, vim.fn.readfile(f.a), "a.txt on disk")
     H.eq({ "use old" }, vim.fn.readfile(f.b), "b.txt on disk is not left renamed")
+  end)
+end)
+
+describe("a module rename (file move and text edits) and undo", function()
+  it("u undoes the text edits and moves the file back; <C-r> redoes both", function()
+    H.very_lazy()
+    require("config.rename_undo").setup()
+    local dir = H.tmpdir()
+    write(dir .. "/lib.txt", "mod util\nutil::f\n")
+    write(dir .. "/util.txt", "f\n")
+    vim.cmd("edit " .. vim.fn.fnameescape(dir .. "/util.txt"))
+    vim.cmd("edit " .. vim.fn.fnameescape(dir .. "/lib.txt"))
+    local lib = vim.api.nvim_get_current_buf()
+    local function te(l, s, e)
+      return {
+        range = { start = { line = l, character = s }, ["end"] = { line = l, character = e } },
+        newText = "tools",
+      }
+    end
+    local uri = function(n)
+      return vim.uri_from_fname(dir .. "/" .. n)
+    end
+    -- what inc-rename applies for a module: the server's documentChanges, unchanged
+    vim.lsp.util.apply_workspace_edit({
+      documentChanges = {
+        { textDocument = { uri = uri("lib.txt"), version = vim.NIL }, edits = { te(0, 4, 8), te(1, 0, 4) } },
+        { kind = "rename", oldUri = uri("util.txt"), newUri = uri("tools.txt") },
+      },
+    }, "utf-16")
+    H.eq({ "mod tools", "tools::f" }, lines(lib))
+    H.ok(vim.uv.fs_stat(dir .. "/tools.txt"))
+    vim.cmd("silent wall") -- auto-save writes it
+    H.feed("u")
+    vim.cmd("silent wall")
+    H.eq({ "mod util", "util::f" }, vim.fn.readfile(dir .. "/lib.txt"))
+    H.ok(vim.uv.fs_stat(dir .. "/util.txt"), "the module file is back")
+    H.is_nil(vim.uv.fs_stat(dir .. "/tools.txt"))
+    H.feed("<C-r>")
+    H.eq({ "mod tools", "tools::f" }, lines(lib))
+    H.ok(vim.uv.fs_stat(dir .. "/tools.txt"))
+    H.is_nil(vim.uv.fs_stat(dir .. "/util.txt"))
   end)
 end)
 

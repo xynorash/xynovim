@@ -291,7 +291,7 @@ describe("scripts/ts_locks.lua (macOS treesitter 'Lock file appears stale')", fu
     local text = read("scripts/provision.lua")
     H.match(text, "ts_locks.clear_all(60)", true)
     local clear = text:find("ts_locks.clear_all", 1, true)
-    local install = text:find("TS.install(missing", 1, true)
+    local install = text:find("TS.install(partial", 1, true)
     H.ok(clear < install, "before TS.install")
   end)
 end)
@@ -314,5 +314,48 @@ describe("scripts/ts_half.lua (a parser build killed before its queries were ins
     local text = read("scripts/provision.lua")
     H.match(text, "ts_half.find(", true)
     H.match(text, "TS.install(missing, { force = true, summary = true })", true)
+  end)
+end)
+
+describe("scripts/ts_missing.lua (a parser install cut short by a quitting nvim)", function()
+  local missing = dofile(repo .. "/scripts/ts_missing.lua")
+  local requires = { javascript = { "ecma" }, tsx = { "typescript", "ecma" } }
+  local function split(want, parsers, queries)
+    local function set(l)
+      local s = {}
+      for _, x in ipairs(l) do
+        s[x] = true
+      end
+      return s
+    end
+    return missing.split(want, set(parsers), set(queries), function(l)
+      return requires[l]
+    end, function(l)
+      return l ~= "noqueries"
+    end)
+  end
+
+  it("tells a finished install, an absent one and one cut short apart", function()
+    local absent, partial = split(
+      { "rust", "python", "html", "xml", "noqueries" },
+      { "rust", "python", "noqueries" },
+      { "rust", "html" }
+    )
+    H.eq({ "xml" }, absent)
+    H.eq({ "python", "html" }, partial, "parser without queries, queries without parser")
+  end)
+
+  it("a language whose inherited queries are missing is not installed either", function()
+    local _, partial = split({ "javascript" }, { "javascript" }, { "javascript" })
+    H.eq({ "javascript" }, partial)
+    local absent, none = split({ "javascript" }, { "javascript" }, { "javascript", "ecma" })
+    H.eq({}, absent)
+    H.eq({}, none)
+  end)
+
+  it("provision.lua forces the reinstall of what was cut short", function()
+    local text = read("scripts/provision.lua")
+    H.match(text, "ts_missing.split(", true)
+    H.match(text, "TS.install(partial, { force = true", true)
   end)
 end)
