@@ -348,8 +348,31 @@ end
 if vim.fn.has("win32") == 1 then
   describe("async view on the MSVC toolchain (real codelldb)", function()
     it("says that there is no DWARF to read", function()
+      local notes = H.capture_notify()
+      local outs = {}
+      require("dap").set_log_level("DEBUG")
+      require("dap").listeners.after.event_output["msvc"] = function(_, body)
+        outs[#outs + 1] = body.output
+      end
       launch({}, "STOP")
-      stopped()
+      local ok, why = pcall(stopped)
+      if not ok then
+        local log = vim.fn.stdpath("log") .. "/dap.log"
+        local lines = vim.uv.fs_stat(log) and vim.fn.readfile(log) or {}
+        error(
+          why
+            .. "\nnotifications: "
+            .. vim.inspect(notes.list)
+            .. "\noutput: "
+            .. table.concat(outs)
+            .. "\nadapter: "
+            .. vim.inspect(require("dap").adapters.codelldb)
+            .. "\nexepath: "
+            .. vim.fn.exepath("codelldb")
+            .. "\ndap.log:\n"
+            .. table.concat(lines, "\n", math.max(1, #lines - 25))
+        )
+      end
       local got
       A.fetch(function(d)
         got = d
