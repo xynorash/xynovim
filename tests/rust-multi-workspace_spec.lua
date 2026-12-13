@@ -46,9 +46,14 @@ local function cargo_of(client)
   return client.settings["rust-analyzer"].cargo
 end
 
+--- One spelling per directory (Windows: drive letter and slashes differ between nvim, cargo and the spec).
+local function canon(dir)
+  return vim.fs.normalize(rc.canon(dir))
+end
+
 local function folders(client)
   return vim.tbl_map(function(f)
-    return vim.uri_to_fname(f.uri)
+    return canon(vim.uri_to_fname(f.uri))
   end, client.workspace_folders or {})
 end
 
@@ -93,7 +98,7 @@ describe("rust-analyzer with two workspaces", function()
     local _, first = open(a)
     local _, second = open(b)
     H.eq(first.id, second.id)
-    H.has(folders(second), b)
+    H.has(folders(second), canon(b))
   end)
 
   it("an untrusted workspace never joins a trusted one's server: its build script does not run", function()
@@ -104,7 +109,7 @@ describe("rust-analyzer with two workspaces", function()
     local _, first = open(a)
     local bbuf, second = open(b)
     H.ok(first.id ~= second.id, "the untrusted workspace was added to the trusted server")
-    H.not_ok(vim.tbl_contains(folders(first), b), "the trusted server got the untrusted folder")
+    H.not_ok(vim.tbl_contains(folders(first), canon(b)), "the trusted server got the untrusted folder")
     H.eq(false, second.settings["rust-analyzer"].procMacro.enable)
     H.eq(false, cargo_of(second).buildScripts.enable)
     H.eq(1, #H.clients(bbuf, "rust-analyzer"))
@@ -137,7 +142,7 @@ describe("rust-analyzer with two workspaces", function()
     local _, second = open(b)
     local other = H.open(b .. "/src/other.rs")
     H.eq(second.id, ra_of(other).id)
-    H.not_ok(vim.tbl_contains(folders(first), b))
+    H.not_ok(vim.tbl_contains(folders(first), canon(b)))
   end)
 
   it("revoking the trust of one of two workspaces that share a server takes it off that server", function()
@@ -157,7 +162,25 @@ describe("rust-analyzer with two workspaces", function()
     H.eq(false, cb.settings["rust-analyzer"].procMacro.enable)
     H.eq(false, cargo_of(cb).buildScripts.enable)
     H.ok(cargo_of(ca).buildScripts.enable ~= false, "the trusted workspace keeps its build scripts")
-    H.not_ok(vim.tbl_contains(folders(ca), b))
+    H.not_ok(vim.tbl_contains(folders(ca), canon(b)))
+  end)
+
+  it(":RustContext keeps the server when its other workspaces have no open file", function()
+    local a, b = crate("a"), crate("b")
+    trust.trust(a)
+    trust.trust(b)
+    local abuf, first = open(a)
+    local bbuf, second = open(b)
+    H.eq(first.id, second.id, "precondition: shared")
+    vim.api.nvim_buf_delete(bbuf, { force = true })
+    rc.apply(a, { all = false, no_default = true, features = { "csr" } })
+    H.eq(first.id, H.clients(abuf, "rust-analyzer")[1].id, "no restart needed")
+    H.eq({ "csr" }, cargo_of(first).features)
+    H.not_ok(vim.tbl_contains(folders(first), canon(b)), "the closed workspace is no longer in it")
+    -- opened again it has the default settings, on a server of its own
+    local _, again = open(b)
+    H.ok(again.id ~= first.id)
+    H.eq(true, cargo_of(again).allFeatures)
   end)
 
   it(":RustContext on one of two workspaces that share a server leaves the other's settings alone", function()
@@ -173,6 +196,8 @@ describe("rust-analyzer with two workspaces", function()
       local ca, cb = H.clients(abuf, "rust-analyzer")[1], H.clients(bbuf, "rust-analyzer")[1]
       return ca and cb and ca.id ~= cb.id and cargo_of(cb).features[1] == "csr" and cargo_of(ca).allFeatures == true
     end, 30000, "one server per context")
+    H.eq(first.id, H.clients(abuf, "rust-analyzer")[1].id, "the other workspace's server was not restarted")
+    H.not_ok(vim.tbl_contains(folders(first), canon(b)))
     H.eq(1, #H.clients(abuf, "rust-analyzer"))
     H.eq(1, #H.clients(bbuf, "rust-analyzer"))
   end)

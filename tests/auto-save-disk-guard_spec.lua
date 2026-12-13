@@ -12,7 +12,10 @@ local dg = require("xyno_guard")
 -- --------------------------------------------------------------- local utils
 
 local function read(path)
-  if not io.open(path, "rb") then -- temporary
+  local probe = io.open(path, "rb")
+  if probe then
+    probe:close()
+  else -- temporary
     io.stdout:write("DIAG missing " .. path .. " " .. vim.inspect(vim.fn.readdir(vim.fs.dirname(path))) .. "\n")
     for _, s in ipairs({ "typing", "undo" }) do
       local r = vim

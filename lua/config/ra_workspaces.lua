@@ -10,8 +10,8 @@
 -- So a server is shared only between workspaces whose settings are the same. Two places:
 --   * starting: `expect(root, settings)` (the end of server.settings) narrows the clients rustaceanvim's
 --     start loop may add `root` to;
---   * :RustContext on one workspace of a shared server (install() wraps rust_context.apply): the server
---     is stopped and every Rust buffer is started again, which sorts the workspaces out.
+--   * :RustContext on one workspace of a shared server (install() wraps rust_context.apply): that workspace
+--     is taken off the server and gets one of its own; the others are not reloaded.
 local M = {}
 
 local NAME = "rust-analyzer"
@@ -96,6 +96,19 @@ local function rust_buffers()
   end, vim.api.nvim_list_bufs())
 end
 
+--- Start rust-analyzer for those of `buffers` that have none.
+local function start(buffers)
+  local ok, lsp = pcall(require, "rustaceanvim.lsp")
+  if not ok then
+    return
+  end
+  for _, b in ipairs(buffers) do
+    if vim.api.nvim_buf_is_valid(b) and #vim.lsp.get_clients({ bufnr = b, name = NAME }) == 0 then
+      lsp.start(b)
+    end
+  end
+end
+
 --- Stop `list` and start rust-analyzer again for every Rust buffer left without one (also what a change of
 --- workspace trust needs).
 function M.restart(list)
@@ -135,37 +148,53 @@ function M.restart(list)
       end
       timer:stop()
       timer:close()
-      local ok, lsp = pcall(require, "rustaceanvim.lsp")
-      if not ok then
-        return
-      end
-      for _, b in ipairs(rust_buffers()) do
-        if vim.api.nvim_buf_is_valid(b) and #vim.lsp.get_clients({ bufnr = b, name = NAME }) == 0 then
-          lsp.start(b)
-        end
-      end
+      start(rust_buffers())
     end)
   )
 end
 
---- The running clients that serve `root` together with another workspace.
-local function shared(root)
+--- :RustContext is about to change the settings of `root`: a server that also serves another workspace must
+--- not change. Workspaces it holds without an open buffer are dropped from it. If another one is open, `root`
+--- is taken off the server instead; returns the buffers that then need a server.
+function M.separate(root)
   local rc = require("xyno_rust.rust_context")
-  local function workspace(dir)
-    return rc.root(dir .. "/x", { nowait = true })
+  local function workspace(path)
+    return rc.root(path, { nowait = true })
   end
   root = rc.canon(root)
-  return vim.tbl_filter(function(c)
-    local serves, others = false, false
+  local moved = {}
+  for _, c in ipairs(M.clients()) do
+    local mine, others = {}, {}
     for _, f in ipairs(c.workspace_folders or {}) do
-      if workspace(vim.uri_to_fname(f.uri)) == root then
-        serves = true
-      else
-        others = true
+      table.insert(workspace(vim.uri_to_fname(f.uri) .. "/x") == root and mine or others, f)
+    end
+    if #mine == 0 or #others == 0 then
+      goto continue
+    end
+    local own, foreign = {}, false
+    for b in pairs(c.attached_buffers) do
+      local ws = vim.api.nvim_buf_is_valid(b) and workspace(vim.api.nvim_buf_get_name(b))
+      if ws == root then
+        own[#own + 1] = b
+      elseif ws then
+        foreign = true
       end
     end
-    return serves and others
-  end, M.clients())
+    local gone = foreign and mine or others
+    c:notify("workspace/didChangeWorkspaceFolders", { event = { added = {}, removed = gone } })
+    c.workspace_folders = foreign and others or mine
+    -- config.root_dir is what rust_context.apply also looks at: it must name a folder the server still has
+    c.config.root_dir = vim.uri_to_fname(c.workspace_folders[1].uri)
+    c.root_dir = c.config.root_dir
+    if foreign then
+      for _, b in ipairs(own) do
+        vim.lsp.buf_detach_client(b, c.id)
+        moved[#moved + 1] = b
+      end
+    end
+    ::continue::
+  end
+  return moved
 end
 
 local installed = false
@@ -194,10 +223,15 @@ function M.install()
   local rc = require("xyno_rust.rust_context")
   local apply = rc.apply
   rc.apply = function(root, ctx)
-    local list = shared(root)
-    -- stopped first: apply() must not change a server that also serves another workspace
-    M.restart(list)
-    return apply(root, ctx)
+    -- first: apply() must not change a server that also serves another workspace
+    local moved = M.separate(root)
+    local result = apply(root, ctx) -- stores the choice the new server is started with
+    if #moved > 0 then
+      vim.schedule(function()
+        start(moved)
+      end)
+    end
+    return result
   end
 end
 
