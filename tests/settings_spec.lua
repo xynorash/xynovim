@@ -412,5 +412,19 @@ describe("settings: the screen", function()
     for _, k in ipairs(Snacks.config.dashboard.preset.keys) do
       H.ok(k == found or k.key ~= found.key, "the dashboard key " .. found.key .. " is taken by " .. tostring(k.desc))
     end
+    -- the icon switch evaluates the dashboard options again: still one entry, now with a plain icon
+    local function entries()
+      return vim.tbl_filter(function(k)
+        return k.action == ":XynoSettings"
+      end, Snacks.config.dashboard.preset.keys)
+    end
+    vim.cmd("XynoIcons ascii")
+    vim.cmd("XynoIcons nerd")
+    vim.cmd("XynoIcons ascii")
+    H.eq(1, #entries())
+    H.eq("> ", entries()[1].icon)
+    vim.cmd("XynoIcons nerd")
+    H.eq(1, #entries())
+    vim.cmd("XynoIcons auto")
   end)
 end)
