@@ -183,11 +183,15 @@ local function snapshot_running(dap, session, cb)
     end)
   end
   session:request("threads", nil, function(err, resp)
+    -- CodeLLDB on macOS lists no threads for a running program (`{ threads = {} }`, 6 of 8 sessions on a
+    -- macos-latest runner). The ids nvim-dap kept from the last stop are still this process's, and
+    -- CodeLLDB's pause stops the whole process whichever one is named.
     local thread = not err and resp and resp.threads and resp.threads[1]
-    if not thread then
-      return done(failure("no thread to pause DIAG " .. vim.inspect({ err = err, resp = resp, cached = vim.tbl_keys(session.threads or {}), state = session.stopped_thread_id }):gsub("%s+", " ")))
+    local id = thread and thread.id or next(session.threads or {})
+    if not id then
+      return done(failure("no thread to pause" .. (err and (": " .. (err.message or "?")) or "")))
     end
-    session:request("pause", { threadId = thread.id }, function(perr)
+    session:request("pause", { threadId = id }, function(perr)
       if perr then
         done(failure("cannot pause: " .. (perr.message or "?")))
       end

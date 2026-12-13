@@ -147,6 +147,30 @@ describe("async view: data and drawing", function()
     H.eq(false, A.is_own_pause({ reason = "step" }, true), "a step that was under way finishing")
   end)
 
+  it("pauses a running program for which the adapter lists no thread (CodeLLDB on macOS)", function()
+    local dap = require("dap")
+    local orig, paused, got = dap.session, nil, nil
+    local session = { config = { type = "codelldb" }, threads = { [5] = { id = 5, name = "main" } } }
+    function session.request(_, command, args, cb)
+      if command == "threads" then
+        cb(nil, { threads = {} })
+      elseif command == "pause" then
+        paused = args.threadId
+        cb({ message = "stand-in: not paused" })
+      end
+    end
+    dap.session = function()
+      return session
+    end
+    A.fetch(function(d)
+      got = d
+    end)
+    dap.session = orig
+    dap.listeners.after.event_stopped["xyno_async_snapshot"] = nil
+    H.eq(5, paused, "the pause names a thread of the last stop")
+    H.has(got.error, "cannot pause: stand-in")
+  end)
+
   it("without a session the command says so", function()
     local got
     A.fetch(function(d)
@@ -513,7 +537,9 @@ describe("async view (real codelldb, multi-thread runtime)", function()
       return session.stopped_thread_id == nil
     end, 20000, "continued after the snapshot")
     session:request("threads", nil, function(_, resp)
-      session:request("pause", { threadId = resp.threads[1].id }, function() end)
+      -- (none listed for a running program on macOS: the ids of the last stop, as dap.pause() uses them)
+      local id = resp.threads[1] and resp.threads[1].id or next(session.threads)
+      session:request("pause", { threadId = id }, function() end)
     end)
     H.wait_for(function()
       local _, _, text = panel()
