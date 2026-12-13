@@ -1,0 +1,467 @@
+{
+  "env": {
+    "config_dir": "/home/xynorash/projects/xynovim-bench/work/compare/astronvim/config/astronvim",
+    "config_git": "84b6c99 (dirty)",
+    "date_utc": "2026-12-13T08:35:48Z",
+    "isolation": {
+      "cache": "as given: /home/xynorash/projects/xynovim-bench/work/compare/astronvim/cache",
+      "config": "as given: /home/xynorash/projects/xynovim-bench/work/compare/astronvim/config/astronvim",
+      "data": "as given: /home/xynorash/projects/xynovim-bench/work/compare/astronvim/data",
+      "state": "as given: /home/xynorash/projects/xynovim-bench/work/compare/astronvim/state"
+    },
+    "machine": {
+      "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+      "cpu_governor": "powersave",
+      "kernel": "Linux 7.3.8-1-cachyos-bore",
+      "loadavg_at_start": "0.46 0.41 0.41 2/1305 13",
+      "logical_cpus": 16,
+      "mem_total_mb": 15903
+    },
+    "nvim_appname": "astronvim",
+    "project": "/home/xynorash/projects/xynovim-bench/harness/demo/netwatch",
+    "settings": {
+      "diag_trials": 5,
+      "large_lines": "40000,100000",
+      "startup_runs": 10
+    },
+    "tools": {
+      "bacon_ls": "not found",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "clippy": "clippy 0.1.100 (20ddd01716 2026-11-25)",
+      "nvim": "NVIM v0.13.0",
+      "rust_analyzer": "rust-analyzer 1.100.1 (20ddd01 2026-11-25)"
+    }
+  },
+  "metrics": {
+    "large_file": [
+      {
+        "bigfile": false,
+        "bytes": 891933,
+        "clients": ["rust-analyzer"],
+        "filetype": "rust",
+        "idle_max_stall_ms": 542.2,
+        "lines": 40013,
+        "mode": "large",
+        "open_ms": 522.3,
+        "ops": {
+          "edit_middle": 186.4,
+          "goto_end": 11.5,
+          "goto_start": 4.2,
+          "jump_20000_lines": 6,
+          "page_down_x200": 1115,
+          "search": 8.4,
+          "write": 117.5
+        },
+        "ready_ms": 49,
+        "rss_after_open_mb": 1058.7,
+        "rss_after_ops_mb": 1289.7,
+        "rss_before_mb": 22,
+        "rss_by_comm_after_open_mb": {
+          "nvim": 221.1,
+          "rust-analyzer": 784.5,
+          "rust-analyzer-p": 53.1
+        },
+        "rss_by_comm_after_ops_mb": {
+          "nvim": 340,
+          "rust-analyzer": 896.6,
+          "rust-analyzer-p": 53.1
+        },
+        "syntax": "",
+        "treesitter": true
+      },
+      {
+        "bigfile": false,
+        "bytes": 2237423,
+        "clients": ["rust-analyzer"],
+        "filetype": "rust",
+        "idle_max_stall_ms": 24.3,
+        "lines": 100003,
+        "mode": "large",
+        "open_ms": 1022.5,
+        "ops": {
+          "edit_middle": 28,
+          "goto_end": 10.7,
+          "goto_start": 3.1,
+          "jump_20000_lines": 7.5,
+          "page_down_x200": 436.8,
+          "search": 13.1,
+          "write": 17.1
+        },
+        "ready_ms": 48.5,
+        "rss_after_open_mb": 1042.5,
+        "rss_after_ops_mb": 1243.4,
+        "rss_before_mb": 22.1,
+        "rss_by_comm_after_open_mb": {
+          "nvim": 94.8,
+          "rust-analyzer": 894.6,
+          "rust-analyzer-p": 53.2
+        },
+        "rss_by_comm_after_ops_mb": {
+          "nvim": 129.4,
+          "rust-analyzer": 1060.8,
+          "rust-analyzer-p": 53.2
+        },
+        "syntax": "rust",
+        "treesitter": false
+      }
+    ],
+    "lsp": {
+      "attach_ms": {
+        "rust-analyzer": 150.5
+      },
+      "client_cmds": {
+        "rust-analyzer": "/usr/lib/rustup/bin/rust-analyzer"
+      },
+      "clients": ["rust-analyzer"],
+      "cpu_idle_by_comm_pct": {
+        "nvim": 0,
+        "rust-analyzer": 0,
+        "rust-analyzer-p": 0
+      },
+      "cpu_idle_nvim_pct": 0,
+      "cpu_idle_pct": 0,
+      "cpu_window_s": 10,
+      "diagnostics_on_open": {
+        "rust-analyzer": 1
+      },
+      "memory_after_trials": {
+        "by_comm_mb": {
+          "nvim": 54.8,
+          "rust-analyzer": 872.2,
+          "rust-analyzer-p": 61.7
+        },
+        "nvim_mb": 54.8,
+        "total_mb": 988.7
+      },
+      "memory_idle": {
+        "by_comm_mb": {
+          "nvim": 48.1,
+          "rust-analyzer": 871.5,
+          "rust-analyzer-p": 61.7
+        },
+        "nvim_mb": 48.1,
+        "total_mb": 981.3
+      },
+      "mode": "lsp",
+      "ready_ms": 52.1,
+      "rust_analyzer_version": "rust-analyzer 1.100.1 (20ddd01 2026-11-25)",
+      "settled_ms": 3700.4,
+      "settled_timeout": false,
+      "trials": [
+        {
+          "attempts": 5,
+          "by_client": {
+            "rust-analyzer": {
+              "code": "E0308",
+              "max": 31.9,
+              "median": 24.3,
+              "min": 22.8,
+              "n": 5,
+              "samples": [22.8,23.5,29.4,31.9,24.3],
+              "source": "rust-analyzer"
+            }
+          },
+          "first": {
+            "max": 31.9,
+            "median": 24.3,
+            "min": 22.8,
+            "n": 5,
+            "samples": [22.8,23.5,29.4,31.9,24.3]
+          },
+          "kind": "ra",
+          "mode": "type",
+          "timeout_ms": 20000
+        },
+        {
+          "attempts": 5,
+          "by_client": {
+            "rust-analyzer": {
+              "code": "E0308",
+              "max": 45.9,
+              "median": 32.1,
+              "min": 30.5,
+              "n": 5,
+              "samples": [30.5,32.1,32.8,32,45.9],
+              "source": "rust-analyzer"
+            }
+          },
+          "first": {
+            "max": 45.9,
+            "median": 32.1,
+            "min": 30.5,
+            "n": 5,
+            "samples": [30.5,32.1,32.8,32,45.9]
+          },
+          "kind": "ra",
+          "mode": "save",
+          "timeout_ms": 20000
+        },
+        {
+          "attempts": 0,
+          "by_client": {},
+          "first": {
+            "n": 0
+          },
+          "kind": "clippy",
+          "mode": "type",
+          "timeout_ms": 20000
+        },
+        {
+          "attempts": 0,
+          "by_client": {},
+          "first": {
+            "n": 0
+          },
+          "kind": "clippy",
+          "mode": "save",
+          "timeout_ms": 20000
+        }
+      ]
+    },
+    "plugins": {
+      "clipboard": {
+        "has_clipboard": true,
+        "option": "unnamedplus",
+        "provider": "tmux"
+      },
+      "lazy": {
+        "count": 46,
+        "loaded_after_rs": 35,
+        "loaded_at_start": 11,
+        "loaded_by_rs_file": [
+          {
+            "ms": 12.6,
+            "name": "nvim-dap",
+            "phase": "/home/xynorash/projects/xynovim-bench/work/compare/astronvim/data/astronvim/lazy/rustaceanvim/lua/rustaceanvim/commands/debuggables.lua"
+          },
+          {
+            "ms": 10.2,
+            "name": "rustaceanvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 5.5,
+            "name": "mason-lspconfig.nvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 5.3,
+            "name": "nvim-dap-ui",
+            "phase": "lazy:nvim-dap"
+          },
+          {
+            "ms": 5.2,
+            "name": "none-ls.nvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 5.1,
+            "name": "mason-null-ls.nvim",
+            "phase": "lazy:none-ls.nvim"
+          },
+          {
+            "ms": 4.8,
+            "name": "cmp-dap",
+            "phase": "lazy:nvim-dap"
+          },
+          {
+            "ms": 4.4,
+            "name": "astrolsp",
+            "phase": "lazy:mason-lspconfig.nvim"
+          },
+          {
+            "ms": 3.2,
+            "name": "blink.cmp",
+            "phase": "lazy:astrolsp"
+          },
+          {
+            "ms": 2,
+            "name": "mason-nvim-dap.nvim",
+            "phase": "lazy:nvim-dap"
+          },
+          {
+            "ms": 1.8,
+            "name": "mason.nvim",
+            "phase": "lazy:rustaceanvim"
+          },
+          {
+            "ms": 1.6,
+            "name": "mini.icons",
+            "phase": "/home/xynorash/projects/xynovim-bench/work/compare/astronvim/data/astronvim/lazy/AstroNvim/lua/astronvim/plugins/mini-icons.lua"
+          },
+          {
+            "ms": 1.2,
+            "name": "blink.compat",
+            "phase": "lazy:cmp-dap"
+          },
+          {
+            "ms": 1,
+            "name": "nvim-autopairs",
+            "phase": "lazy"
+          },
+          {
+            "ms": 1,
+            "name": "nvim-highlight-colors",
+            "phase": "lazy"
+          }
+        ],
+        "sum_load_ms": 31.3,
+        "top": [
+          {
+            "ms": 12.4,
+            "name": "astrocore",
+            "phase": "/home/xynorash/projects/xynovim-bench/work/compare/astronvim/data/astronvim/lazy/AstroNvim/lua/astronvim/plugins/mason-tool-installer.lua"
+          },
+          {
+            "ms": 8.300000000000001,
+            "name": "lazy.nvim",
+            "phase": "init.lua"
+          },
+          {
+            "ms": 5.4,
+            "name": "astroui",
+            "phase": "lazy:astrocore"
+          },
+          {
+            "ms": 2.6,
+            "name": "heirline.nvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 0.7,
+            "name": "nvim-treesitter",
+            "phase": "lazy"
+          },
+          {
+            "ms": 0.5,
+            "name": "snacks.nvim",
+            "phase": "start"
+          },
+          {
+            "ms": 0.5,
+            "name": "which-key.nvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 0.5,
+            "name": "astrotheme",
+            "phase": "lazy:astrocore"
+          },
+          {
+            "ms": 0.3,
+            "name": "better-escape.nvim",
+            "phase": "lazy"
+          },
+          {
+            "ms": 0.1,
+            "name": "AstroNvim",
+            "phase": "start"
+          },
+          {
+            "ms": 0,
+            "name": "astrocommunity",
+            "phase": "start"
+          }
+        ]
+      },
+      "mode": "plugins",
+      "ready_ms": 49.1
+    },
+    "startup": {
+      "first_run_cold_cache": {
+        "hook_loaded": 6.7,
+        "nvim_started": 56.046,
+        "uienter": 54,
+        "very_lazy": 63.1,
+        "very_lazy_idle": 67.7,
+        "vimenter": 53.9
+      },
+      "method": "nvim -n --startuptime F in a tmux pty (real TUI); nvim_started = 'NVIM STARTED' in the startuptime log; vimenter/uienter/very_lazy = wall clock from the shell right before exec to that event (includes exec, 'env', tmux pty setup excluded). Run 1 is discarded as cold-cache and reported separately.",
+      "tui": {
+        "nvim_started": {
+          "max": 41.1,
+          "mean": 36.9,
+          "median": 36.2,
+          "min": 35.4,
+          "n": 10,
+          "samples": [41.104,36.273,36.219,36.177,35.531,35.375,36.26,39.095,36.796,36.196]
+        },
+        "uienter": {
+          "max": 40.5,
+          "mean": 36.8,
+          "median": 36.2,
+          "min": 35.3,
+          "n": 10,
+          "samples": [40.5,36.2,35.9,37,35.5,35.3,36.1,39,37.2,35.6]
+        },
+        "very_lazy": {
+          "max": 49.1,
+          "mean": 46.7,
+          "median": 46.6,
+          "min": 45.2,
+          "n": 10,
+          "samples": [48.2,47.1,46.1,47.1,45.2,45.2,46.1,49.1,47.2,46.1]
+        },
+        "very_lazy_idle": {
+          "max": 52,
+          "mean": 49.5,
+          "median": 49.5,
+          "min": 47.8,
+          "n": 10,
+          "samples": [50.7,49.9,49,49.8,47.9,47.8,48.8,52,50,49.2]
+        },
+        "vimenter": {
+          "max": 40.4,
+          "mean": 36.7,
+          "median": 36.1,
+          "min": 35.2,
+          "n": 10,
+          "samples": [40.4,36.1,35.8,36.9,35.4,35.2,36,38.9,36.8,35.2]
+        }
+      },
+      "tui_open_rs_file": {
+        "nvim_started": {
+          "max": 160.8,
+          "mean": 148.5,
+          "median": 147.5,
+          "min": 146,
+          "n": 10,
+          "samples": [160.769,147.55,148.337,146.111,148.992,146.486,145.975,147.504,147.481,146.175]
+        },
+        "uienter": {
+          "max": 151.4,
+          "mean": 139.4,
+          "median": 138.3,
+          "min": 136.7,
+          "n": 10,
+          "samples": [151.4,137.4,138,137.2,139.9,137.5,136.7,138.5,138.8,138.5]
+        },
+        "very_lazy": {
+          "max": 186.2,
+          "mean": 170.9,
+          "median": 169.1,
+          "min": 167.6,
+          "n": 10,
+          "samples": [186.2,167.7,169.2,167.7,171.9,168.5,167.6,171.1,169.9,169]
+        },
+        "very_lazy_idle": {
+          "max": 221.1,
+          "mean": 194.4,
+          "median": 191.3,
+          "min": 189.7,
+          "n": 10,
+          "samples": [221.1,190.1,191.1,191.4,194,190.4,189.7,192.9,192.2,191.2]
+        },
+        "vimenter": {
+          "max": 150,
+          "mean": 137.9,
+          "median": 136.8,
+          "min": 135.2,
+          "n": 10,
+          "samples": [150,135.9,136.5,135.8,138.6,136,135.2,137,137.3,137]
+        }
+      }
+    }
+  },
+  "notes": {}
+}

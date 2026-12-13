@@ -39,7 +39,7 @@ plugins.
 
 ## Making the dev work the pinned version
 
-Done for all nine plugins (the lock holds their merged `main` commits; `nvim --headless "+Lazy! restore" +qa` brings an older install onto them). For the next merge, move the lockfile with the commands below (run by you; they fetch from GitHub and
+Done for all nine plugins (the lock holds their merged `main` commits, or for rust, sandbox, guard, clipboard and history the head of their `next` branch until that pull request is merged; `nvim --headless "+Lazy! restore" +qa` brings an older install onto them). For the next merge, move the lockfile with the commands below (run by you; they fetch from GitHub and
 write `lazy-lock.json`, so they are not part of the dev mode). Commit the changed lock lines in this repository.
 
 ```sh
