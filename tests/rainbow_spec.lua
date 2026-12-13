@@ -1177,6 +1177,15 @@ describe("rainbow brackets: scope highlighting", function()
     vim.api.nvim_win_set_cursor(0, { 2, col_of(2, "1") - 1 })
     local row = vim.fn.screenpos(0, 2, 1).row
     local function text()
+      -- a popup (rust-analyzer's progress, from the files opened before) can lie over the row: take it away
+      -- right before the cells are read
+      pcall(function()
+        require("noice").cmd("dismiss")
+      end)
+      pcall(function()
+        require("snacks").notifier.hide()
+      end)
+      vim.cmd("redraw!")
       local t = {}
       for col = vim.fn.screenpos(0, 2, 1).col, 40 do
         t[#t + 1] = vim.fn.screenstring(row, col)
