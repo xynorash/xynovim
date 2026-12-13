@@ -173,6 +173,17 @@ function M.note_attempt()
   end)
 end
 
+--- Forget an earlier attempt: the next plan downloads at once instead of after RETRY_AFTER.
+function M.retry_now()
+  os.remove(stamp_file())
+end
+
+--- Whether the library for this blink.cmp is there (downloaded and verified: the version file names a tag).
+function M.ready()
+  local env = M.env()
+  return env.lib and env.version ~= nil and env.version ~= "" and env.version ~= "v0.0.0"
+end
+
 --- Take the download lock: exclusive creation, a dead or too old holder is replaced. true when this process
 --- now holds it.
 function M.acquire()

@@ -8,6 +8,10 @@ local function say(msg)
   io.stdout:write("provision: " .. msg .. "\n")
 end
 
+-- blink.cmp's library (step 3): the earlier bootstrap steps quit while it downloads, and the attempt on record
+-- would keep it from being tried again for hours
+require("config.blink_binary").retry_now()
+
 require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspconfig", "mason-lspconfig.nvim" } })
 
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
@@ -155,6 +159,15 @@ for _, name in ipairs(TOOLS) do
   elseif not pkg:is_installed() then
     say("Mason package NOT installed: " .. name .. " (see :MasonLog; a Mason failure only warns)")
   end
+end
+
+-- 3. blink.cmp's native fuzzy library (the first start would download it in the background; on Windows the
+--    bootstrap left none behind)
+local blink = require("config.blink_binary")
+require("lazy").load({ plugins = { "blink.cmp" } })
+vim.wait(180000, blink.ready, 500)
+if not blink.ready() then
+  say("blink.cmp fuzzy library NOT downloaded (the editor tries again; the Lua matcher until then)")
 end
 
 if #still > 0 then
