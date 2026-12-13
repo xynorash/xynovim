@@ -277,11 +277,17 @@ function M.plan(run_args)
     end
   end
 
-  -- Windows: the pseudo console repaints (test_ui.conpty_text reads it back), which needs its height; without
-  -- one neotest starts the job in the size of the current window, and long lines are cut at its width
-  local strategy
+  -- Windows: the pseudo console repaints (test_ui.conpty_text reads it back), which needs its size. neotest's
+  -- runs go through overseer here (LazyVim's extra), which starts them at the screen's size less 4; neotest's own
+  -- strategy takes the size from the spec
+  local strategy, pty
   if vim.fn.has("win32") == 1 then
-    strategy = { width = 1000, height = 40 }
+    if run_args.strategy == "overseer" then
+      pty = { width = vim.o.columns - 4, height = vim.o.lines - 4 }
+    else
+      strategy = { width = 1000, height = 40 }
+      pty = strategy
+    end
   end
 
   return {
@@ -300,6 +306,7 @@ function M.plan(run_args)
         positions = positions,
         root = root,
         doc_command = doc_command,
+        pty = pty,
       },
     },
   }
@@ -492,8 +499,8 @@ function M.results(spec, strategy_result)
   -- output window and the panel's log show it too)
   local raw = read(log)
   if T.is_conpty(raw) then
-    local rows = type(spec.strategy) == "table" and spec.strategy.height or nil
-    raw = T.conpty_text(raw, rows or 40) -- neotest has put the size the job got into spec.strategy
+    local pty = x.pty or { width = vim.o.columns - 4, height = vim.o.lines - 4 }
+    raw = T.conpty_text(raw, pty.height, pty.width)
     local f = io.open(log, "wb")
     if f then
       f:write(raw)
