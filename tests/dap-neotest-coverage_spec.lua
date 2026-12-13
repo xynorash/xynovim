@@ -983,17 +983,16 @@ describe("rustaceanvim dap settings", function()
     local dir = bin_crate("adapterpkg")
     edit(dir .. "/src/main.rs")
     H.very_lazy()
-    local mason_bin = vim.fn.stdpath("data") .. "/mason/bin/codelldb"
-    if not vim.uv.fs_stat(mason_bin) then
+    local mason_bin = H.mason_bin("codelldb")
+    if not mason_bin then
       H.skip_file("Mason's codelldb is not installed")
     end
-    H.ok(vim.uv.fs_stat(mason_bin), "mason/bin/codelldb")
     local a = vim.g.rustaceanvim.dap.adapter
     H.eq("table", type(a), "LazyVim sets the adapter when mason.nvim is present")
     H.eq("server", a.type)
     H.eq("${port}", a.port)
     H.eq("127.0.0.1", a.host)
-    H.eq(vim.uv.fs_realpath(mason_bin), vim.uv.fs_realpath(a.executable.command))
+    H.eq(vim.uv.fs_realpath(mason_bin):lower(), vim.uv.fs_realpath(a.executable.command):lower())
     local args = a.executable.args
     H.eq("--liblldb", args[1])
     H.match(args[2], "liblldb", true)
@@ -1298,7 +1297,7 @@ describe("real debug session (codelldb + cargo)", function()
   local isolated_cargo
   local function need()
     H.need_rust()
-    if vim.fn.stdpath("data") and not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+    if not H.mason_bin("codelldb") then
       H.skip_file("Mason's codelldb is not installed")
     end
     -- Hermetic: the spec brings its own CARGO_HOME with the profile it needs (locals need full debuginfo), so

@@ -735,7 +735,6 @@ describe("ui-community 9: icon fallback", function()
   it(
     "a child nvim with XYNOVIM_ICONS=ascii builds ascii dashboard keys, bufferline, tree and lualine separators",
     function()
-      H.need_posix("runs a child nvim")
       local script = [[
       local function opts_of(name)
         local p = require("lazy.core.config").plugins[name]
@@ -1739,7 +1738,6 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
   end)
 
   it("a child nvim with XYNOVIM_ICONS=ascii: file icons, dap-ui and tree diagnostics are plain too", function()
-    H.need_posix("runs a child nvim")
     local script = [[
       local function opts_of(name)
         local p = require("lazy.core.config").plugins[name]
@@ -2468,7 +2466,6 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
     if not pcall(require, "xyno_history.panel") then
       skip("the loaded xyno-history.nvim has no panel (lock file pins the older plugin)")
     end
-    H.need_posix("git")
     local root = H.fixture("basic", { git = true })
     vim.cmd.cd(vim.fn.fnameescape(root))
     vim.cmd("edit src/main.rs")

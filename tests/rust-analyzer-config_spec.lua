@@ -719,7 +719,7 @@ describe("editing-ui and domain specs", function()
   end)
 
   it("14b. taplo roots a lone Cargo.toml (no .git) and reports `edtion` (optional: network)", function()
-    if vim.fn.executable("taplo") ~= 1 and vim.fn.filereadable(vim.fn.stdpath("data") .. "/mason/bin/taplo") ~= 1 then
+    if vim.fn.executable("taplo") ~= 1 and not H.mason_bin("taplo") then
       harness.skip("taplo not installed")
     end
     local dir = H.tmpdir()
@@ -760,8 +760,7 @@ describe("editing-ui and domain specs", function()
   end)
 
   local function wgsl_available()
-    return vim.fn.executable("wgsl-analyzer") == 1
-      or vim.fn.filereadable(vim.fn.stdpath("data") .. "/mason/bin/wgsl-analyzer") == 1
+    return vim.fn.executable("wgsl-analyzer") == 1 or H.mason_bin("wgsl-analyzer") ~= nil
   end
 
   it("15b. wgsl-analyzer attaches to a .wgsl file and reports a type mismatch", function()

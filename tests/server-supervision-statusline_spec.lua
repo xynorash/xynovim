@@ -117,9 +117,9 @@ describe("live servers", function()
     if vim.fn.executable("bacon-ls") ~= 1 then
       -- Mason's bin directory is put on PATH when mason.nvim loads, which a spec that never loads it does not
       -- see; the file is where `:MasonInstall bacon-ls` puts it
-      local mason_bin = vim.fn.stdpath("data") .. "/mason/bin"
-      if vim.fn.executable(mason_bin .. "/bacon-ls") == 1 then
-        vim.env.PATH = vim.env.PATH .. ":" .. mason_bin
+      local bin = H.mason_bin("bacon-ls")
+      if bin then
+        H.path_prepend(vim.fs.dirname(bin))
       end
     end
     if vim.fn.executable("bacon-ls") ~= 1 then

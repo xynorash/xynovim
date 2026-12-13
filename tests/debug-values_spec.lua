@@ -23,7 +23,7 @@ local S -- { dir, bin, buf, lines = { STOP, LOOP, IN_TEST } }
 
 local function need()
   H.need_rust()
-  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+  if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then

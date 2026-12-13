@@ -308,6 +308,28 @@ end
 
 --- bash by absolute path (specs that run bootstrap.sh with a cleared environment).
 H.bash = vim.uv.fs_stat("/usr/bin/bash") and "/usr/bin/bash" or vim.fn.exepath("bash")
+if vim.fn.has("win32") == 1 then
+  -- Git's bash: `bash` on PATH can be the WSL launcher of System32, which has no distribution behind it
+  local git = vim.fs.normalize(vim.fn.exepath("git"))
+  local root = vim.fs.dirname(vim.fs.dirname(git))
+  for _, p in ipairs({ root .. "/bin/bash.exe", vim.fs.dirname(root) .. "/bin/bash.exe" }) do
+    if git ~= "" and vim.uv.fs_stat(p) then
+      H.bash = p
+      break
+    end
+  end
+end
+
+--- The command Mason links for `name` (mason/bin/<name>, or its .cmd / .exe on Windows), nil when not there.
+function H.mason_bin(name)
+  local base = vim.fn.stdpath("data") .. "/mason/bin/" .. name
+  for _, suffix in ipairs(vim.fn.has("win32") == 1 and { ".cmd", ".exe" } or { "" }) do
+    if vim.uv.fs_stat(base .. suffix) then
+      return base .. suffix
+    end
+  end
+  return nil
+end
 
 --- "linux", "macos" or "windows".
 H.os = vim.fn.has("win32") == 1 and "windows" or vim.fn.has("mac") == 1 and "macos" or "linux"
