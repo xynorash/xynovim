@@ -62,26 +62,43 @@ function M.wrap(orig)
     end
     local results = orig(spec, strategy_result)
     local ok, trans = pcall(require, "rustaceanvim.neotest.trans")
-    if ok and context.is_cargo_test then
-      for _, name in ipairs(M.ignored(output)) do
-        local id = trans.get_position_id(context.file, name)
-        results[id] = { status = "skipped", short = "ignored" }
-      end
-    elseif not context.is_cargo_test and strategy_result.code == 0 and context.type ~= "test" then
-      -- nextest writes no testcase for an ignored test: a test absent from its report did not run
-      local junit = read(
-        vim.fs.joinpath(context.workspace_root or vim.fn.getcwd(), "target", "nextest", "rustaceanvim", "junit.xml")
-      )
-      local ran = {}
-      for name in junit:gmatch('<testcase.-name="([^"]+)"') do
-        ran[trans.get_position_id(context.file, name)] = true
-      end
-      if next(ran) then
-        each_test(context.tree, function(data)
-          if not ran[data.id] then
-            results[data.id] = { status = "skipped", short = "did not run (ignored)" }
+    if not ok then
+      return results
+    end
+    -- the tests the run reports as run and passed (nil: the report cannot be read, leave neotest's result)
+    local ran
+    if strategy_result.code == 0 and context.type ~= "test" then
+      if context.is_cargo_test then
+        if output:find("running %d+ tests?") then
+          ran = {}
+          for line in output:gmatch("[^\n]+") do
+            local name = line:match("^test%s+(.-)%s+%.%.%.%s+ok$")
+            if name then
+              ran[trans.get_position_id(context.file, (name:gsub("%s+%- should panic$", "")))] = true
+            end
           end
-        end)
+        end
+      else
+        local junit = read(
+          vim.fs.joinpath(context.workspace_root or vim.fn.getcwd(), "target", "nextest", "rustaceanvim", "junit.xml")
+        )
+        for name in junit:gmatch('<testcase.-name="([^"]+)"') do
+          ran = ran or {}
+          ran[trans.get_position_id(context.file, name)] = true
+        end
+      end
+    end
+    -- what a green file run did not run (an ignored test, a doctest) must not inherit the file's "passed"
+    if ran then
+      each_test(context.tree, function(data)
+        if not ran[data.id] then
+          results[data.id] = { status = "skipped", short = "did not run" }
+        end
+      end)
+    end
+    if context.is_cargo_test then
+      for _, name in ipairs(M.ignored(output)) do
+        results[trans.get_position_id(context.file, name)] = { status = "skipped", short = "ignored" }
       end
     end
     return results

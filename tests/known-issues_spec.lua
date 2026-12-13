@@ -1189,7 +1189,7 @@ describe("neotest results from rustaceanvim (were: ignored tests passed, stale m
   local function run(file, out, code)
     local trans = require("rustaceanvim.neotest.trans")
     local nodes = { { id = file, type = "file" } }
-    for _, n in ipairs({ "tests::good", "tests::off" }) do
+    for _, n in ipairs({ "tests::good", "tests::off", "documented" }) do
       nodes[#nodes + 1] = { id = trans.get_position_id(file, n), type = "test" }
     end
     local tree = {
@@ -1221,7 +1221,9 @@ describe("neotest results from rustaceanvim (were: ignored tests passed, stale m
     H.eq(0, code)
     local status = run(file, out, code)
     H.eq("passed", status(1))
+    H.is_nil(status(2) == "skipped" or nil, "the test that ran keeps the file's result")
     H.eq("skipped", status(3))
+    H.eq("skipped", status(4), "a doctest position: `cargo test` of a module does not run it")
   end)
 
   it("a build error replaces every test's mark", function()
