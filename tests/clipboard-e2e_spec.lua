@@ -96,6 +96,13 @@ return {
 }
 ]]
 
+--- xyno-clipboard also looks for a "herdr" process among Neovim's ancestors, so a suite started inside herdr
+--- would turn every "plain session" child into a remote one. The child keeps the variables that describe the
+--- session under test and skips the /proc walk (specified in the plugin's own suite).
+local ENV_ONLY_DETECT = [[package.preload["xyno_clipboard.detect"] = function() return { reason = function() ]]
+  .. [[for _, v in ipairs({ "TMUX", "SSH_TTY", "SSH_CONNECTION", "HERDR_PANE_ID" }) do ]]
+  .. [[if vim.env[v] ~= nil then return v end end end } end]]
+
 local function child(sb, extra)
   local dir = H.tmpdir()
   local script = dir .. "/child.lua"
@@ -113,7 +120,7 @@ end })
   )
   local r = vim
     .system(
-      { vim.fn.exepath("nvim"), "--headless", "-S", script },
+      { vim.fn.exepath("nvim"), "--cmd", "lua " .. ENV_ONLY_DETECT, "--headless", "-S", script },
       { text = true, env = base_env(sb, extra), clear_env = true, cwd = dir }
     )
     :wait(60000)
