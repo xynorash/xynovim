@@ -866,9 +866,7 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
     ]]):format(solo),
       200000
     )
-    if H.os ~= "windows" then -- the Windows runner has no bacon-ls at all (docs/KNOWN_ISSUES.md)
-      H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
-    end
+    H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
     H.match(out, "SOLO=%d*[1-9]", false, out)
     H.match(out, "CLIENTS=2", true)
     H.match(out, "AFTER=2", true, out)

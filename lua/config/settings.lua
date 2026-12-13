@@ -568,7 +568,7 @@ local function valid(e, v)
   elseif e.kind == "enum" then
     return vim.tbl_contains(e.values, v)
   elseif e.kind == "number" then
-    return type(v) == "number" and v == math.floor(v) and v >= (e.min or 0) and v <= (e.max or 2 ^ 53)
+    return type(v) == "number" and v == math.floor(v) and v >= (e.min or 0) and v <= (e.max or (2 ^ 53))
   elseif e.kind == "string" then
     return type(v) == "string"
   end

@@ -1170,7 +1170,8 @@ describe("clipboard through xyno-clipboard.nvim (plugins/xyno-clipboard.lua)", f
   end)
 
   it("vim.g.xynovim_remote_clipboard_osc52 = false still suppresses the OSC52 emit at run time", function()
-    H.need_os({ "linux" }, "there is no OSC 52 emit to suppress: the plugin installs no provider elsewhere")
+    -- on every platform: macOS and Windows install the provider too in a remote session (the plugin's
+    -- remote_spec), so the switch has an emit to suppress there as well
     local saved = {
       g = vim.g.clipboard,
       flag = vim.g.xynovim_remote_clipboard_osc52,
