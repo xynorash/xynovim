@@ -584,13 +584,15 @@ end
 
 --- The first and last line of the closed fold at `lnum` (both `lnum` when there is none).
 local function fold_of(win, lnum)
-  return api.nvim_win_call(win, function()
+  -- (one table: nvim 0.12 passes only the first return value out of nvim_win_call)
+  local range = api.nvim_win_call(win, function()
     local first = vim.fn.foldclosed(lnum)
     if first == -1 then
-      return lnum, lnum
+      return { lnum, lnum }
     end
-    return first, vim.fn.foldclosedend(lnum)
+    return { first, vim.fn.foldclosedend(lnum) }
   end)
+  return range[1], range[2]
 end
 
 --- The cursor's line and the screen row of that line it is on (1 = the first).
