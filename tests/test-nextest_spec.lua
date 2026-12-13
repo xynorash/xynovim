@@ -38,6 +38,7 @@ end
 --- (and says so with an empty result), so it is retried until tests come back.
 local function run_position(id, done)
   local nio = require("nio")
+  id = H.native(id)
   for _ = 1, 6 do
     T.state.run = nil
     nio.run(function()
@@ -141,7 +142,7 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     end
     T.state.run = nil
     nio.run(function()
-      require("neotest").run.run(dir .. "/beta/src/lib.rs")
+      require("neotest").run.run(H.native(dir .. "/beta/src/lib.rs"))
     end)
     H.wait_for(function()
       return T.state.run ~= nil
@@ -191,7 +192,7 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     end
     T.state.run = nil
     require("nio").run(function()
-      require("neotest").run.run({ dir .. "/alpha/src/lib.rs::tests::vec_mismatch", strategy = "dap" })
+      require("neotest").run.run({ H.native(dir .. "/alpha/src/lib.rs") .. "::tests::vec_mismatch", strategy = "dap" })
     end)
     H.wait_for(function()
       return T.state.run ~= nil

@@ -29,6 +29,7 @@ end
 --- (and says so with an empty result), so it is retried until tests come back.
 local function run_position(id, done)
   local nio = require("nio")
+  id = H.native(id)
   for _ = 1, 6 do
     T.state.run = nil
     nio.run(function()
@@ -68,13 +69,14 @@ describe("neotest run -> results panel", function()
     -- "run file" runs what the file holds: its unit tests and its two doc-tests
     H.match(text, "4 failed  2 passed", true)
     H.match(text, "(wall ", true)
-    H.match(text, "FAIL tests::vec_mismatch  src/lib.rs:", true)
+    local lib = H.native("src/lib.rs") -- the panel spells paths as cargo prints them
+    H.match(text, "FAIL tests::vec_mismatch  " .. lib .. ":", true)
     H.match(text, "assert_eq!: ports differ", true)
     H.match(text, "-   3", true)
     H.match(text, "+   4", true)
     H.match(text, '- "refused"', true)
     H.match(text, "ok   tests::doubles", true)
-    H.match(text, "FAIL src/lib.rs - double (line 7)", true)
+    H.match(text, "FAIL " .. lib .. " - double (line 7)", true)
     H.eq(4, #T.state.failed_ids)
   end)
 
@@ -90,7 +92,7 @@ describe("neotest run -> results panel", function()
     end
     vim.api.nvim_win_set_cursor(0, { row, 0 })
     T.jump()
-    H.match(vim.api.nvim_buf_get_name(0), "src/lib.rs", true)
+    H.match(vim.fs.normalize(vim.api.nvim_buf_get_name(0)), "src/lib.rs", true)
     local line = vim.api.nvim_win_get_cursor(0)[1]
     H.match(vim.api.nvim_buf_get_lines(0, line - 1, line, false)[1], "fn string_mismatch", true)
   end)
@@ -122,8 +124,9 @@ describe("doc-tests -> results panel", function()
       return t and t:find("Doc-tests", 1, true) and t
     end, 180000, "the doc-test panel")
     H.match(text, "1 failed  1 passed", true)
-    H.match(text, "FAIL src/lib.rs - double (line 7)", true)
-    H.match(text, "ok   src/lib.rs - double (line 3)", true)
+    local lib = H.native("src/lib.rs")
+    H.match(text, "FAIL " .. lib .. " - double (line 7)", true)
+    H.match(text, "ok   " .. lib .. " - double (line 3)", true)
     H.match(text, "- 4", true)
     H.match(text, "+ 5", true)
   end)

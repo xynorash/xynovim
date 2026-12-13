@@ -379,6 +379,12 @@ function H.need_posix(reason)
   H.need_os({ "linux", "macos" }, reason)
 end
 
+--- A path as the platform spells it. neotest's position ids on Windows use backslashes, and a path with forward
+--- slashes (or both) is not found.
+function H.native(path)
+  return H.is_win and (path:gsub("/", "\\")) or path
+end
+
 --- Windows, headless: a job with a terminal (neotest's runs, :terminal) writes into this process's redirected
 --- stdout instead of its pseudo console, so neotest read an empty output and no result ever came back. A real
 --- session does not have this: Neovim's server replaces its standard handles with CONIN$ / CONOUT$ for exactly
