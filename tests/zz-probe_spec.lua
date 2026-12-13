@@ -35,6 +35,33 @@ describe("probe", function()
       say("rendered", out)
       return out
     end
+    require("lazy").load({ plugins = { "neotest" } })
+    say("config strategies", require("neotest.config").strategies)
+    local integrated = require("neotest.client.strategies.integrated")
+    package.loaded["neotest.client.strategies.integrated"] = function(spec)
+      say("integrated gets", spec.strategy, "columns", vim.o.columns, "lines", vim.o.lines)
+      return integrated(spec)
+    end
+    rawset(vim.fn, "jobstart", (function()
+      local real_js = vim.fn.jobstart
+      return function(cmd, o)
+        if type(o) == "table" and o.pty then
+          say("jobstart width", o.width, "height", o.height)
+        end
+        return real_js(cmd, o)
+      end
+    end)())
+    local function size(o)
+      local out = {}
+      local id = vim.fn.jobstart({ "powershell", "-NoProfile", "-Command", "[Console]::WindowWidth; [Console]::WindowHeight" }, vim.tbl_extend("force", { pty = true, on_stdout = function(_, d)
+        out[#out + 1] = table.concat(d, " ")
+      end }, o))
+      vim.fn.jobwait({ id }, 30000)
+      vim.wait(500)
+      return vim.inspect(table.concat(out))
+    end
+    say("size 1000x40", size({ width = 1000, height = 40 }))
+    say("size none", size({}))
     local realr = A.results
     A.results = function(spec, sr)
       say("strategy", spec.strategy, "command", table.concat(spec.command, " "))
