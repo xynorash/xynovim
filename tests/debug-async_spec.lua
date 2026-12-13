@@ -121,6 +121,30 @@ describe("async view: data and drawing", function()
     H.eq("library/core/src/a.rs", A.short_path("/rustc/abc123/library/core/src/a.rs"))
   end)
 
+  it("tells the stop its own pause made from a stop of the program's own", function()
+    -- what CodeLLDB reports for a pause differs between runs: "pause", "exception" or "signal" with
+    -- SIGSTOP, "unknown" when no thread carries a stop reason
+    for _, body in ipairs({
+      { reason = "pause" },
+      { reason = "unknown" },
+      { reason = "exception", description = "signal SIGSTOP" },
+      { reason = "signal", description = "SIGSTOP" },
+    }) do
+      H.eq(true, A.is_own_pause(body), vim.inspect(body))
+    end
+    for _, body in ipairs({
+      { reason = "breakpoint", hitBreakpointIds = { 1 } },
+      { reason = "breakpoint" },
+      { reason = "function breakpoint" },
+      { reason = "data breakpoint" },
+      { reason = "step" },
+      { reason = "exception", description = "signal SIGSEGV: invalid address" },
+      { reason = "exception", description = "signal SIGABRT" },
+    }) do
+      H.eq(false, A.is_own_pause(body), vim.inspect(body))
+    end
+  end)
+
   it("without a session the command says so", function()
     local got
     A.fetch(function(d)
@@ -457,7 +481,7 @@ describe("async view (real codelldb, multi-thread runtime)", function()
     end, 20000, "the program to run")
     local win = vim.api.nvim_get_current_win()
     local data = fetch()
-    H.eq(true, data.snapshot)
+    H.eq(true, data.snapshot, "our pause, stop event: " .. vim.inspect(data.stop))
     all_tasks_as_expected(s, data)
     local main = main_task(data)
     H.eq("waiting", main.state)

@@ -106,6 +106,17 @@ local function restore_view(v)
   vim.fn.winrestview(v.view)
 end
 
+--- Is this `stopped` event the answer to our pause, so that continuing undoes only what we did? A
+--- breakpoint, a step, or a fault of the program (any signal but SIGSTOP) is the program's own stop.
+function M.is_own_pause(body)
+  local reason = body.reason or ""
+  if body.hitBreakpointIds or reason:find("breakpoint", 1, true) or reason == "step" then
+    return false
+  end
+  local signal = (body.description or ""):match("SIG%u+")
+  return signal == nil or signal == "SIGSTOP"
+end
+
 --- Pause a running program, read it, continue it.
 local function snapshot_running(dap, session, cb)
   local key = "xyno_async_snapshot"
@@ -125,9 +136,10 @@ local function snapshot_running(dap, session, cb)
     end
     dap.listeners.after.event_stopped[key] = nil
     -- only our own pause is undone: a breakpoint hit at the same moment stays stopped
-    local ours = body.reason == "pause" or body.reason == "signal" or body.reason == "exception"
+    local ours = M.is_own_pause(body)
     read_stopped(session, function(data)
       data.snapshot = ours or nil
+      data.stop = { reason = body.reason, description = body.description }
       if not ours then
         return done(data)
       end
