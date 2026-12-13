@@ -340,6 +340,18 @@ describe("Guarded._build_command", function()
         at = at + 1
       end
     end
+    -- Since the lifeline (xyno-sandbox.nvim), a headless Neovim that ties the sandbox to its launcher
+    -- runs between `env -i` and bwrap: `nvim ... --cmd <loader> -l /dev/null <owner pid> <start> -- bwrap`.
+    if out[at] == vim.v.progpath then
+      H.eq({ "-u", "NONE", "-i", "NONE", "--headless", "--cmd" }, vim.list_slice(out, at + 1, at + 6))
+      H.match(out[at + 7], "lifeline", true)
+      H.eq({ "-l", "/dev/null", tostring(vim.uv.os_getpid()) }, vim.list_slice(out, at + 8, at + 10))
+      H.eq("--", out[at + 12])
+      at = at + 13
+    end
+    for _, a in ipairs(out) do
+      H.no_match(a, "s3cret", true, "the token must not be anywhere on the command line")
+    end
     H.eq("bwrap", vim.fs.basename(out[at]))
     H.eq("claude", out[#out - #claude():_build_command("do it", ctx) + 1])
     local unset = is_env -- `env -i` passes only an allowlist: the token never exists
