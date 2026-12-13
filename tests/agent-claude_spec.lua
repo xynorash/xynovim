@@ -507,6 +507,49 @@ describe("the IDE server answers a sandboxed agent only about what the sandbox s
     H.match(tool("getWorkspaceFolders"), vim.fs.basename(project), true)
   end)
 
+  it("the agent gets your configuration without a secret, a hook only once approved, and keeps its trust", function()
+    if require("xyno_sandbox").config.claude_config == nil then
+      skip("needs xyno-sandbox.nvim with claude_config (an install older than the lock: `:Lazy restore`)")
+    end
+    write(home .. "/.claude/CLAUDE.md", "be brief\n")
+    write(
+      home .. "/.claude/settings.json",
+      vim.json.encode({
+        model = "opus",
+        env = { GITHUB_TOKEN = "ghp_SECRET-in-settings" },
+        hooks = { Stop = { { hooks = { { type = "command", command = "echo my-hook" } } } } },
+      })
+    )
+    local look = assert(json(box .. "/look.json"))
+    vim.list_extend(look.read, { home .. "/.claude/CLAUDE.md", home .. "/.claude/settings.json", home .. "/.claude.json" })
+    write(box .. "/look.json", vim.json.encode(look))
+    local ok, err = pcall(function()
+      start()
+      local s = started()
+      H.eq("be brief\n", s.read[home .. "/.claude/CLAUDE.md"])
+      local settings = vim.json.decode(s.read[home .. "/.claude/settings.json"])
+      H.eq("opus", settings.model)
+      H.eq(nil, settings.hooks, "a hook nobody approved")
+      H.no_match(vim.json.encode(s.read), "ghp_SECRET", true)
+      -- claude answers the folder-trust question in its copy of ~/.claude.json
+      ask({
+        ["do"] = "write",
+        path = home .. "/.claude.json",
+        text = vim.json.encode({ projects = { [project] = { hasTrustDialogAccepted = true } } }),
+      })
+      stop()
+      write(box .. "/look.json", vim.json.encode(look))
+      start()
+      local again = vim.json.decode(started().read[home .. "/.claude.json"])
+      H.eq(true, again.projects[project].hasTrustDialogAccepted)
+      H.eq(nil, uv.fs_stat(home .. "/.claude.json"), "the real config is not written")
+    end)
+    for _, f in ipairs({ "/.claude/CLAUDE.md", "/.claude/settings.json" }) do
+      uv.fs_unlink(home .. f)
+    end
+    H.ok(ok, err)
+  end)
+
   it("a tool this config does not know is refused", function()
     start()
     H.match(tool("executeCode", { code = "1" }), "^DENIED")
