@@ -653,9 +653,15 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
       vim.rpcrequest(job, "nvim_input", "Go")
       vim.wait(300)
       vim.rpcrequest(job, "nvim_input", keys)
+      -- the menu of the whole word: on a slow runner one for its first letters is open while the rest of the
+      -- keys are still on their way, and a choice made there is gone when they arrive
       H.wait_for(function()
         return lua(
-          [[return require("blink.cmp").is_menu_visible() and require("blink.cmp").get_selected_item() ~= nil]]
+          [[local word = ...
+          local blink, list = require("blink.cmp"), require("blink.cmp.completion.list")
+          return vim.api.nvim_get_current_line() == word and blink.is_menu_visible()
+            and blink.get_selected_item() ~= nil and list.context ~= nil and list.context.bounds.length == #word]],
+          keys
         )
       end, 5000, "the completion menu for " .. keys)
       if explicit then
