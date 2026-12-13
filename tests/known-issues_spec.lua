@@ -278,11 +278,13 @@ local function rust_buffer(src)
   return buf
 end
 
-describe("an unwritable XDG_STATE_HOME / XDG_CACHE_HOME (was: E739 and no configuration)", function()
+describe("an unwritable XDG_STATE_HOME (was: E739 and no configuration)", function()
   it("starts with the configuration, a temporary directory and a message naming the fix", function()
     H.need_os({ "linux" }, "/proc as a directory nobody can write")
     local script = H.tmpdir() .. "/probe.lua"
-    write(script, [[
+    write(
+      script,
+      [[
       vim.cmd("doautocmd User VeryLazy")
       vim.wait(1500)
       io.write("CMD=" .. vim.fn.exists(":XynoRainbow") .. "\n")
@@ -291,7 +293,8 @@ describe("an unwritable XDG_STATE_HOME / XDG_CACHE_HOME (was: E739 and no config
       io.write(vim.api.nvim_exec2("messages", { output = true }).output .. "\n")
       local h = Snacks.notifier.get_history()
       for _, n in ipairs(h) do io.write(n.msg .. "\n") end
-    ]])
+    ]]
+    )
     local env = vim.fn.environ()
     env.XDG_STATE_HOME = "/proc/xyno-unwritable-state"
     env.XDG_CACHE_HOME = "/proc/xyno-unwritable-cache"
@@ -324,7 +327,15 @@ describe("treesj on a match body (was: nothing happened)", function()
   it("splits the arms one per line and joins them back", function()
     H.very_lazy()
     local split = toggle("fn f(x: u8) -> u8 {\n    match x { 0 => 1, 1 => { 2 } _ => 3 }\n}\n", 2, 13)
-    H.eq({ "fn f(x: u8) -> u8 {", "    match x {", "        0 => 1,", "        1 => { 2 }", "        _ => 3", "    }", "}" }, split)
+    H.eq({
+      "fn f(x: u8) -> u8 {",
+      "    match x {",
+      "        0 => 1,",
+      "        1 => { 2 }",
+      "        _ => 3",
+      "    }",
+      "}",
+    }, split)
     vim.api.nvim_win_set_cursor(0, { 2, 13 })
     require("treesj").toggle()
     H.eq("    match x { 0 => 1, 1 => { 2 } _ => 3 }", lines(0)[2])
@@ -332,7 +343,11 @@ describe("treesj on a match body (was: nothing happened)", function()
 
   it("never leaves invalid Rust when an arm is a multi-line block", function()
     H.very_lazy()
-    toggle("fn f(x: u8) -> u8 {\n    match x {\n        0 => {\n            1\n        }\n        _ => 3,\n    }\n}\n", 2, 6)
+    toggle(
+      "fn f(x: u8) -> u8 {\n    match x {\n        0 => {\n            1\n        }\n        _ => 3,\n    }\n}\n",
+      2,
+      6
+    )
     local tree = vim.treesitter.get_parser(0, "rust"):parse(true)[1]
     H.not_ok(tree:root():has_error(), table.concat(lines(0), "\n"))
   end)
@@ -439,13 +454,18 @@ describe("rust-analyzer keys that said nothing", function()
     H.match(out, "Nothing to move down", true)
   end)
 
-  it("<leader>rP says it started and finished", function()
+  it("<leader>rP says it started, and still asks rust-analyzer", function()
     rust_buffer("fn f() {}\n")
+    local asked
+    vim.api.nvim_create_user_command("RustLsp", function(a)
+      asked = a.args
+    end, { force = true, nargs = "*" })
     local out = with_ra({}, function()
       require("config.rust_assist").rebuild_proc_macros()
     end)
+    vim.api.nvim_del_user_command("RustLsp")
+    H.eq("rebuildProcMacros", asked)
     H.match(out, "Rebuilding proc macros", true)
-    H.match(out, "Proc macros rebuilt", true)
   end)
 
   it("<leader>dr before the project is loaded says why there is nothing", function()
@@ -487,7 +507,10 @@ describe(":RustContext: a stored feature that no longer exists, and the statusli
   local function crate()
     local dir = H.tmpdir()
     vim.fn.mkdir(dir .. "/src", "p")
-    write(dir .. "/Cargo.toml", '[package]\nname = "ctxc"\nversion = "0.1.0"\nedition = "2021"\n[features]\nssr = []\n[workspace]\n')
+    write(
+      dir .. "/Cargo.toml",
+      '[package]\nname = "ctxc"\nversion = "0.1.0"\nedition = "2021"\n[features]\nssr = []\n[workspace]\n'
+    )
     write(dir .. "/src/lib.rs", "pub fn f() {}\n")
     return require("xyno_rust.rust_context").root(dir .. "/src/lib.rs"), dir
   end
@@ -520,7 +543,10 @@ describe(":RustContext: a stored feature that no longer exists, and the statusli
     local guard = require("config.rust_context_guard")
     H.eq("", guard.format(nil))
     H.eq("", guard.format({ all = true }))
-    H.eq("ctx ssr · wasm32-unknown-unknown", guard.format({ all = false, features = { "ssr" }, target = "wasm32-unknown-unknown" }))
+    H.eq(
+      "ctx ssr · wasm32-unknown-unknown",
+      guard.format({ all = false, features = { "ssr" }, target = "wasm32-unknown-unknown" })
+    )
     H.eq("ctx default features", guard.format({ all = false, features = {} }))
     H.need_rust()
     require("lazy").load({ plugins = { "xyno-rust.nvim" } })
@@ -586,7 +612,9 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
       vim.wait(300)
       vim.rpcrequest(job, "nvim_input", keys)
       H.wait_for(function()
-        return lua([[return require("blink.cmp").is_menu_visible() and require("blink.cmp").get_selected_item() ~= nil]])
+        return lua(
+          [[return require("blink.cmp").is_menu_visible() and require("blink.cmp").get_selected_item() ~= nil]]
+        )
       end, 5000, "the completion menu for " .. keys)
       if explicit then
         vim.rpcrequest(job, "nvim_input", "<C-n><C-p>")
@@ -708,10 +736,16 @@ local function sub_nvim(cwd, code, timeout)
   local script = H.tmpdir() .. "/probe.lua"
   write(script, code)
   local r = vim
-    .system(
-      { vim.v.progpath, "--headless", "--cmd", "lua vim.g.xynovim_workspace_trust = false", "-c", "luafile " .. script, "-c", "qa!" },
-      { cwd = cwd, text = true }
-    )
+    .system({
+      vim.v.progpath,
+      "--headless",
+      "--cmd",
+      "lua vim.g.xynovim_workspace_trust = false",
+      "-c",
+      "luafile " .. script,
+      "-c",
+      "qa!",
+    }, { cwd = cwd, text = true })
     :wait(timeout or 100000)
   return (r.stdout or "") .. (r.stderr or "")
 end
@@ -724,7 +758,9 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
     vim.fn.system({ vim.fn.has("win32") == 1 and "xcopy" or "cp", "-r", H.fixtures .. "/basic", root })
     local solo = H.tmpdir() .. "/solo.rs"
     write(solo, 'fn lonely() -> i32 { "no" }\n')
-    local out = sub_nvim(root, ([[
+    local out = sub_nvim(
+      root,
+      ([[
       vim.cmd("edit src/lib.rs") vim.cmd("doautocmd User VeryLazy")
       vim.wait(60000, function()
         for _, d in ipairs(vim.diagnostic.get(0)) do
@@ -736,7 +772,9 @@ describe("a .rs file outside any crate, opened after a crate file (was: no diagn
       vim.wait(40000, function() return #vim.diagnostic.get(0) > 0 end, 200)
       io.write("\nSOLO=" .. #vim.diagnostic.get(0) .. "\n")
       io.write("CLIENTS=" .. #vim.lsp.get_clients({ name = "rust-analyzer" }) .. "\n")
-    ]]):format(solo), 150000)
+    ]]):format(solo),
+      150000
+    )
     H.match(out, "CRATE=bacon-ls", true, "clippy on a path with spaces")
     H.match(out, "SOLO=%d*[1-9]", false, out)
     H.match(out, "CLIENTS=2", true)
@@ -746,7 +784,8 @@ end)
 describe("a pinned toolchain without rust-analyzer (was: three restarts and 'quit with exit code 1')", function()
   it("reads rustup's complaint and names the toolchain and the command", function()
     local t = require("config.ra_toolchain")
-    local name = t.missing_in("error: Unknown binary 'rust-analyzer' in official toolchain '1.99.0-x86_64-unknown-linux-gnu'.\n")
+    local name =
+      t.missing_in("error: Unknown binary 'rust-analyzer' in official toolchain '1.99.0-x86_64-unknown-linux-gnu'.\n")
     H.eq("1.99.0-x86_64-unknown-linux-gnu", name)
     H.is_nil(t.missing_in("rust-analyzer 1.100.1 (20ddd01 2026-11-25)"))
     H.match(t.message(name, "/w"), "rustup component add rust-analyzer --toolchain 1.99.0", true)
@@ -766,12 +805,15 @@ describe("a pinned toolchain without rust-analyzer (was: three restarts and 'qui
     end
     local root = H.fixture("basic")
     write(root .. "/rust-toolchain.toml", ('[toolchain]\nchannel = "%s"\n'):format(without))
-    local out = sub_nvim(root, [[
+    local out = sub_nvim(
+      root,
+      [[
       vim.cmd("edit src/lib.rs") vim.cmd("doautocmd User VeryLazy")
       vim.wait(8000)
       for _, n in ipairs(Snacks.notifier.get_history()) do io.write("\nNOTE " .. n.msg .. "\n") end
       io.write("CLIENTS=" .. #vim.lsp.get_clients({ name = "rust-analyzer" }) .. "\n")
-    ]])
+    ]]
+    )
     H.match(out, "rustup component add rust-analyzer --toolchain " .. without, true)
     H.no_match(out, "exit code 1", true)
     H.match(out, "CLIENTS=0", true)
@@ -783,7 +825,9 @@ describe(":RustNew in a directory whose name has # and % (field test list)", fun
     H.need_rust()
     local parent = H.tmpdir() .. "/h#sh %p"
     vim.fn.mkdir(parent, "p")
-    local out = sub_nvim(H.tmpdir(), ([[
+    local out = sub_nvim(
+      H.tmpdir(),
+      ([[
       vim.cmd("doautocmd User VeryLazy") vim.wait(500)
       require("lazy").load({ plugins = { "xyno-new.nvim" } })
       local answers = { "demo", %q }
@@ -792,7 +836,8 @@ describe(":RustNew in a directory whose name has # and % (field test list)", fun
       vim.wait(30000, function() return vim.api.nvim_buf_get_name(0):match("main%%.rs$") end)
       io.write("\nBUF=" .. vim.api.nvim_buf_get_name(0) .. "\n")
       io.write("LINE=" .. vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] .. "\n")
-    ]]):format(parent))
+    ]]):format(parent)
+    )
     H.match(out, "BUF=" .. vim.uv.fs_realpath(parent) .. "/demo/src/main.rs", true)
     H.match(out, "LINE=fn main()", true)
   end)
@@ -841,16 +886,7 @@ describe(":checkhealth xynovim gives the exact command for what only the machine
 end)
 
 describe("<leader>rm on a built-in derive (was: 'No macro under cursor!')", function()
-  it("goes to :MacroExpand when rust-analyzer has no expansion, to rustaceanvim when it has one", function()
-    local ra = require("rustaceanvim.rust_analyzer")
-    local saved = { ra.get_active_rustaceanvim_clients, ra.buf_request, vim.cmd.RustLsp }
-    local answer
-    ra.get_active_rustaceanvim_clients = function()
-      return { { offset_encoding = "utf-16" } }
-    end
-    ra.buf_request = function(_, _, _, handler)
-      handler(nil, answer)
-    end
+  it("goes to :MacroExpand on a built-in derive, to rustaceanvim everywhere else", function()
     local ran = {}
     vim.api.nvim_create_user_command("MacroExpand", function()
       ran[#ran + 1] = "MacroExpand"
@@ -859,16 +895,17 @@ describe("<leader>rm on a built-in derive (was: 'No macro under cursor!')", func
       ran[#ran + 1] = "RustLsp " .. a.args
     end, { force = true, nargs = "*" })
     local ok, e = pcall(function()
-      rust_buffer("#[derive(Debug)]\nstruct P;\n")
-      require("config.rust_assist").expand_macro()
-      answer = { name = "println", expansion = "x" }
-      require("config.rust_assist").expand_macro()
+      rust_buffer('#[derive(Debug, Serialize)]\nstruct P;\nfn f() { println!("x") }\n')
+      local run = require("config.rust_assist").expand_macro
+      for _, at in ipairs({ { 1, 10 }, { 1, 17 }, { 3, 10 } }) do
+        vim.api.nvim_win_set_cursor(0, at)
+        run()
+      end
     end)
-    ra.get_active_rustaceanvim_clients, ra.buf_request = saved[1], saved[2]
     vim.api.nvim_del_user_command("RustLsp")
     vim.api.nvim_del_user_command("MacroExpand")
     assert(ok, e)
-    H.eq({ "MacroExpand", "RustLsp expandMacro" }, ran)
+    H.eq({ "MacroExpand", "RustLsp expandMacro", "RustLsp expandMacro" }, ran)
   end)
 end)
 

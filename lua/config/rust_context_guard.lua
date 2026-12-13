@@ -96,7 +96,9 @@ local cache = {}
 function M.status()
   local ft = vim.bo.filetype
   local name = vim.api.nvim_buf_get_name(0)
-  if not (ft == "rust" or (ft == "toml" and name:match("Cargo%.toml$"))) or not package.loaded["xyno_rust.rust_context"] then
+  if
+    not (ft == "rust" or (ft == "toml" and name:match("Cargo%.toml$"))) or not package.loaded["xyno_rust.rust_context"]
+  then
     return ""
   end
   local now = vim.uv.now()

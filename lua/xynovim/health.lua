@@ -103,12 +103,13 @@ function M.check()
       vim.health.ok(("%s (%s)%s: %s"):format(bin, where, v and (" " .. v) or "", purpose))
     else
       local command = require("xynovim.install_hints").command(bin)
-      local hint = command and ("install it: " .. command)
-        or (mason and "install it with :Mason or put it on PATH" or "install it and put it on PATH")
+      local hint = mason and "install it with :Mason or put it on PATH" or "install it and put it on PATH"
       if bin == "rust-analyzer" then
         hint = "rustup component add rust-analyzer (or put a rust-analyzer binary on PATH)"
       end
-      vim.health[level](("%s not found: %s"):format(bin, purpose), hint)
+      -- the exact command to type, after the purpose
+      local run = command and (" [install: " .. command .. "]") or ""
+      vim.health[level](("%s not found: %s%s"):format(bin, purpose, run), hint)
     end
     ::continue::
   end
@@ -210,16 +211,18 @@ function M.check()
   local orphans = hints.orphans()
   if #orphans > 0 then
     vim.health.info(
-      ("%d plugin directories the config no longer uses (%s): run :Lazy clean"):format(#orphans, table.concat(orphans, ", "))
+      ("%d plugin directories the config no longer uses (%s): run :Lazy clean"):format(
+        #orphans,
+        table.concat(orphans, ", ")
+      )
     )
   end
   if vim.env.TMUX then
     vim.health.start("xynovim: tmux")
     local missing = hints.tmux_missing(function(option)
-      -- trust: read-only asks the running tmux server for one option
-      local o = vim.system({ "tmux", "show-options", "-gqv", option }, { text = true }):wait(5000)
+      local o = vim.system({ "tmux", "show-options", "-gqv", option }, { text = true }):wait(5000) -- trust: read-only asks the tmux server for an option
       if o.code ~= 0 or vim.trim(o.stdout) == "" then
-        o = vim.system({ "tmux", "show-options", "-sqv", option }, { text = true }):wait(5000) -- trust: read-only
+        o = vim.system({ "tmux", "show-options", "-sqv", option }, { text = true }):wait(5000) -- trust: read-only asks the tmux server for an option
       end
       return o.code == 0 and o.stdout or nil
     end)
@@ -242,6 +245,7 @@ function M.check()
     return
   end
   local out = vim
+    -- trust: read-only lists installed rustup components, runs no project code
     .system({ "rustup", "component", "list", "--toolchain", "stable", "--installed" }, { text = true })
     :wait(10000)
   if out.code ~= 0 then
@@ -261,6 +265,7 @@ function M.check()
   end
   -- :RustContext's target step lists the installed targets: web/WASM crates need this one
   local targets = vim
+    -- trust: read-only lists installed rustup targets, runs no project code
     .system({ "rustup", "target", "list", "--toolchain", "stable", "--installed" }, { text = true })
     :wait(10000)
   if targets.code == 0 then

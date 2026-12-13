@@ -1,8 +1,8 @@
--- An XDG state or cache directory that cannot be written (a read-only home, a full or root-owned
--- ~/.local/state) made lazy.nvim raise E739 out of init.lua: Neovim came up with no configuration at all.
--- Each such directory is replaced for this session by one inside nvim's own temporary directory (private to
--- the user, removed on exit) and a warning says which one and what to run. Must be called before anything
--- that asks stdpath() for a path.
+-- An XDG state directory that cannot be written (a read-only home, a root-owned ~/.local/state) made
+-- lazy.nvim raise E739 out of init.lua: Neovim came up with no configuration at all. It is replaced for this
+-- session by one inside nvim's own temporary directory (private to the user, removed on exit) and a warning
+-- says which one and what to run. Must run before anything asks stdpath("state") for a path. (An unwritable
+-- cache directory only needs lazy's module cache off, see config/lazy.lua.)
 local M = {}
 
 local function writable(dir)
@@ -10,50 +10,34 @@ local function writable(dir)
   return vim.fn.filewritable(dir) == 2
 end
 
---- Returns the list of { var, dir } that were redirected.
+--- Redirects an unwritable state directory; returns the unwritable path, or nil when nothing was done.
 function M.setup()
-  local moved = {}
-  for _, kind in ipairs({ "state", "cache" }) do
-    local dir = vim.fn.stdpath(kind)
-    if not writable(dir) then
-      local var = "XDG_" .. kind:upper() .. "_HOME"
-      local base = vim.fn.tempname() .. "-" .. kind
-      vim.env[var] = base
-      vim.fn.mkdir(vim.fn.stdpath(kind), "p", "0700")
-      moved[#moved + 1] = { var = var, dir = dir, kind = kind }
-    end
+  local dir = vim.fn.stdpath("state")
+  if writable(dir) then
+    return nil
   end
-  if #moved == 0 then
-    return moved
+  vim.env.XDG_STATE_HOME = vim.fn.tempname() .. "-state"
+  local state = vim.fn.stdpath("state")
+  vim.fn.mkdir(state, "p", "0700")
+  -- these defaults were expanded from the old state directory when nvim started
+  vim.o.shadafile = state .. "/main.shada"
+  for _, o in ipairs({ { "undodir", "undo" }, { "directory", "swap" }, { "backupdir", "backup" } }) do
+    vim.fn.mkdir(state .. "/" .. o[2], "p", "0700")
+    vim.o[o[1]] = state .. "/" .. o[2] .. "//"
   end
-  for _, m in ipairs(moved) do
-    if m.kind == "state" then
-      -- these defaults were expanded from the old state directory when nvim started
-      local state = vim.fn.stdpath("state")
-      vim.o.shadafile = state .. "/main.shada"
-      for _, o in ipairs({ { "undodir", "undo" }, { "directory", "swap" }, { "backupdir", "backup" } }) do
-        vim.fn.mkdir(state .. "/" .. o[2], "p", "0700")
-        vim.o[o[1]] = state .. "/" .. o[2] .. "//"
-      end
-      vim.o.viewdir = state .. "/view//"
-    end
-  end
+  vim.o.viewdir = state .. "/view//"
   vim.schedule(function()
-    for _, m in ipairs(moved) do
-      vim.notify(
-        ("%s cannot be written: this session keeps its %s in a temporary directory (nothing is remembered).\n"
-          .. "Fix it with: sudo chown -R \"$USER\" %s && chmod -R u+rwX %s"):format(
-          m.dir,
-          m.kind,
-          vim.fn.shellescape(m.dir),
-          vim.fn.shellescape(m.dir)
-        ),
-        vim.log.levels.WARN,
-        { title = "xynovim" }
-      )
-    end
+    local quoted = vim.fn.shellescape(dir)
+    vim.notify(
+      (
+        "%s cannot be written: this session keeps its state in a temporary directory (nothing is remembered).\n"
+        .. 'Fix it with: sudo chown -R "$USER" %s && chmod -R u+rwX %s'
+      ):format(dir, quoted, quoted),
+      vim.log.levels.WARN,
+      { title = "xynovim" }
+    )
   end)
-  return moved
+  return dir
 end
 
 return M

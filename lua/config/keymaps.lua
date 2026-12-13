@@ -24,47 +24,11 @@ do
   vim.keymap.set({ "n", "x" }, "<leader>r" .. key, not_bound(key), { desc = "which_key_ignore" })
 end
 
--- The stubs above are not enough for a key typed after a pause: with only hidden maps under <leader>r, which-key
--- has nothing to show for `Space r`, gives the keys back after 'timeoutlen', and Vim read `l` + `r<key>` again
--- (reproduced: `hello` became `hvllo` and auto-save wrote it). Outside Rust buffers <leader>r is therefore also
--- a mapping of its own, which Vim runs after the pause: it waits for the key and says where the map lives.
-local HOLD = "Rust maps (Rust buffers only)"
-local function hold()
-  local ok, key = pcall(vim.fn.getcharstr)
-  if ok and key ~= "\27" then
-    not_bound(vim.fn.keytrans(key))()
-  end
-end
-local function hold_leader_r(buf)
-  if not (vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_is_loaded(buf)) then
-    return
-  end
-  vim.api.nvim_buf_call(buf, function()
-    local lhs = vim.keycode("<leader>r")
-    for _, mode in ipairs({ "n", "x" }) do
-      local ours, theirs = false, false
-      for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, mode)) do
-        if vim.keycode(m.lhs) == lhs then
-          ours, theirs = m.desc == HOLD, m.desc ~= HOLD
-        end
-      end
-      if vim.bo[buf].filetype == "rust" then
-        if ours then
-          vim.keymap.del(mode, "<leader>r", { buffer = buf })
-        end
-      elseif not ours and not theirs then
-        vim.keymap.set(mode, "<leader>r", hold, { buffer = buf, desc = HOLD })
-      end
-    end
-  end)
-end
-vim.api.nvim_create_autocmd({ "BufWinEnter", "BufEnter", "FileType" }, {
-  group = vim.api.nvim_create_augroup("xynovim_leader_r_hold", { clear = true }),
-  callback = function(ev)
-    hold_leader_r(ev.buf)
-  end,
-})
-hold_leader_r(vim.api.nvim_get_current_buf())
+-- One stub is visible to which-key on purpose. With only hidden maps under <leader>r it had nothing to show for
+-- `Space r`, gave the keys back after 'timeoutlen', and Vim read `l` + `r<key>` again: a key typed after a pause
+-- replaced a character and auto-save wrote it (reproduced: `hello` became `hvllo`). With one entry to show,
+-- which-key keeps the popup open and takes the next key itself.
+vim.keymap.set({ "n", "x" }, "<leader>r?", not_bound("?"), { desc = "Rust maps work in Rust buffers" })
 
 -- rust-analyzer commands that rustaceanvim exposes but nothing bound.
 -- Buffer-local, set on rust-analyzer attach (scheduled so we also win over
