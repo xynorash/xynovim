@@ -169,8 +169,10 @@ local function reset_world()
     pcall(undo[i])
   end
   undo = {}
-  stop_all_clients()
+  -- the buffers first: a force-stopped server ends by a signal, and xyno-rust's crash restart brings it back
+  -- 500 ms later for the buffers it had, while a slow runner is still waiting for the old one to go
   pcall(vim.cmd, "silent! %bwipeout!")
+  stop_all_clients()
   vim.fn.delete(state_file)
 end
 
