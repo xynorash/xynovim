@@ -1,8 +1,6 @@
 # Running xynovim against the local plugin clones
 
-`lazy-lock.json` pins every `xyno-*.nvim` plugin to a published commit. All nine (rust, imports, crates, macros,
-new, guard, history, clipboard, sandbox) are pinned at the commits merged into their `main` branches (xyno-sandbox.nvim at
-`266db2b`, which includes the policy preview), so work that exists only on a plugin's `dev` branch is not live in xynovim. To try unmerged work together (and to run the specs and benchmarks against it) point
+`lazy-lock.json` pins every `xyno-*.nvim` plugin to a published commit: for rust, sandbox, guard, clipboard and history the head of the plugin's integration branch `next` (on `main` once that pull request is merged with a merge commit), for imports, crates, macros and new their merged `main` commits. Work that is not in the pinned commit is not live in xynovim. To try it (and to run the specs and benchmarks against it) point
 xynovim at the clones:
 
 ```sh
@@ -56,10 +54,8 @@ nvim --headless "+Lazy! restore" +qa
 
 ## Specs that need the dev versions
 
-A few specs check behaviour that only exists on the plugins' `dev` branches (the OSC 52 fallback in
-`clipboard-e2e`, the xyno-sandbox policy preview in `agent-99-guard`, ...). With the pinned plugins of the 2026-11-13 run they skipped with a
-message that names `XYNOVIM_DEV_PLUGINS`; since the lock moved to the merged commits (the xyno-sandbox one included) they
-run in the default mode. On an install older than the lock they still skip, with a message that says to run `Lazy! restore`.
+With an install on the lock none do: the specs of the plugin features run in the default mode. On an install older
+than the lock the ones of the newer features skip with a message that names `XYNOVIM_DEV_PLUGINS` or `Lazy! restore`.
 
 ## Results of the integration run (2026-11-13)
 

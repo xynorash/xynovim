@@ -1261,3 +1261,46 @@ describe("wrapped screen lines as the relative distance", function()
     wait_gutter(d, { one(1), one(1), "  " .. padl(2, 9) .. "   ", "  " .. padl(3, 9) .. "   ", one(4) })
   end)
 end)
+
+-- With 'relativenumber' every line is redrawn on j / k, and snacks' column cache (per line and relnum) missed for
+-- each of them: lines with nothing of their own now share one column per redraw.
+describe("redraw cost", function()
+  it("a cursor move asks snacks for one plain column, not one per line; signs, marks and folds still show", function()
+    local c = start()
+    c:file(200, 100)
+    c:gutter(20)
+    local asked = c:lua([[
+      vim.wait(100)
+      local orig, n = LazyVim.statuscolumn, 0
+      LazyVim.statuscolumn = function(...)
+        n = n + 1
+        return orig(...)
+      end
+      vim.cmd("normal! j")
+      vim.cmd("redraw")
+      LazyVim.statuscolumn = orig
+      return { calls = n, lines = vim.api.nvim_win_get_height(0) }
+    ]])
+    H.ok(asked.lines > 15, "a window of " .. asked.lines .. " lines")
+    H.ok(asked.calls >= 1 and asked.calls <= 3, ("asked %d times for %d lines"):format(asked.calls, asked.lines))
+    -- what a line gets of its own after it was plain
+    local top = c:lua("return vim.fn.line('w0')")
+    c:lua(
+      [[
+      local top = ...
+      local ns = vim.api.nvim_create_namespace("cost_spec")
+      vim.api.nvim_buf_set_extmark(0, ns, top + 1, 0, { sign_text = "S", sign_hl_group = "DiagnosticSignError" })
+      vim.api.nvim_buf_set_mark(0, "q", top + 3, 0, {})
+      vim.wo.foldmethod = "manual"
+      vim.cmd((top + 6) .. "," .. (top + 8) .. "fold")
+      vim.cmd("normal! j")
+    ]],
+      top
+    )
+    H.wait_for(function()
+      local g = c:gutter(8)
+      local folded = vim.trim(vim.fn.strcharpart(g[7], vim.fn.strchars(g[7]) - 2, 2)) ~= ""
+      return g[3]:match("^S ") and g[4]:match("^q ") and folded and g[2]:match("^  ")
+    end, 4000, "sign, mark and fold on their lines: " .. vim.inspect(c:gutter(8)))
+  end)
+end)

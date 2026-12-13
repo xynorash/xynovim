@@ -166,6 +166,9 @@ local marker = "▸"
 local state = { mode = "both", last = "both", saved = false, wrapped = false }
 local focused = true
 local typing_command = false
+--- What is the same for every line of a window: asked once per redraw (`frame`, see the decoration provider
+--- in `setup`), and afresh when the column is evaluated outside a redraw.
+local frame
 M._state = state
 
 local function refresh_config()
@@ -431,6 +434,93 @@ local function stopped(buf, lnum)
   return false
 end
 
+-- one column per redraw for the lines with nothing on them -------------------------------------
+--
+-- With 'relativenumber' a cursor move redraws the number of every line, and every line's 'relnum' is new: the
+-- column snacks caches per (line, relnum) is rebuilt for each of them, only for its number to be replaced by ours.
+-- A line with no sign, no mark and no closed fold has the same column as any other such line, so it is asked of
+-- snacks once per redraw. Nothing is kept between redraws.
+
+local function column_of(f)
+  local lazyvim = _G.LazyVim
+  return lazyvim and lazyvim.statuscolumn() or ""
+end
+
+--- The lines of `buf` with a letter mark (those snacks draws), as a set.
+local function marked_lines(buf)
+  local out = {}
+  for _, list in ipairs({ vim.fn.getmarklist(buf), vim.fn.getmarklist() }) do
+    for _, mark in ipairs(list) do
+      if mark.pos[1] == buf and mark.mark:find("^'%a$") then
+        out[mark.pos[2]] = true
+      end
+    end
+  end
+  return out
+end
+
+--- May the shortcut be used at all? Not when the column is configured to draw something on a plain line.
+local function shareable()
+  local ok, config = pcall(function()
+    return Snacks.config.get("statuscolumn", {})
+  end)
+  return ok
+    and type(config.left) ~= "function"
+    and type(config.right) ~= "function"
+    and not (config.folds and config.folds.open)
+end
+
+--- Is there a sign on line `lnum`? Asked for a block of lines at a time: a column is drawn top to bottom.
+local function has_sign(f, lnum)
+  local s = f.signs
+  if not s or lnum < s.from or lnum > s.to then
+    s = { from = lnum, to = lnum + 127, lines = {} }
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(f.buf, -1, { s.from - 1, 0 }, { s.to - 1, -1 }, { type = "sign" })) do
+      s.lines[mark[2] + 1] = true
+    end
+    f.signs = s
+  end
+  return s.lines[lnum] == true
+end
+
+--- Does line `lnum` of the window have nothing of its own in the column? (Asked while that window is drawn:
+--- it is the current one then.)
+local function plain_line(f, lnum)
+  f.marked = f.marked or marked_lines(f.buf)
+  if f.marked[lnum] or vim.fn.foldclosed(lnum) == lnum then
+    return false
+  end
+  return not has_sign(f, lnum)
+end
+
+--- snacks' column for the screen row being drawn, shared between rows that have nothing of their own.
+---@return string column, boolean plain  whether nothing of the line's own is in it
+local function base_column(f, virtnum, lnum)
+  -- only inside a redraw (the facts are dropped at its end), and only where our number replaces snacks'
+  if not (frame and f.show) then
+    return column_of(f), false
+  end
+  if f.share == nil then
+    f.share = shareable()
+  end
+  if not f.share then
+    return column_of(f), false
+  end
+  local key = virtnum == 0 and "blank" or "blank_wrapped"
+  if virtnum == 0 and not plain_line(f, lnum) then
+    return column_of(f), false
+  end
+  local blank = f[key]
+  if not blank then
+    blank = column_of(f)
+    -- (an icon in it would be a stale one from snacks' own cache: not to be handed to other lines)
+    if blank ~= "" and not blank:find("%#", 1, true) then
+      f[key] = blank
+    end
+  end
+  return blank, true
+end
+
 --- The number segment of one buffer line (no trailing space): statusline syntax.
 ---@param style string  "both"|"hybrid"|"relative"|"absolute"|"interval"
 ---@param relnum integer  distance from the cursor line, 0 on it
@@ -546,10 +636,6 @@ function M.continuation(style, lnum, distance, above, abs_width, rel_width)
   return hl(side, pad(distance, abs_width))
 end
 
---- What is the same for every line of a window: asked once per redraw (`frame`, see the decoration provider
---- in `setup`), and afresh when the column is evaluated outside a redraw.
-local frame
-
 local function facts(win)
   local f = frame and frame[win]
   if f then
@@ -592,18 +678,15 @@ local function facts(win)
   return f
 end
 
---- LazyVim's column `base` with our number segment.
-local function numbered(base, f)
-  if not f.show then
-    return base
-  end
+--- Our number segment for buffer line `lnum`, in the form it takes in the column.
+local function number_part(f, lnum, plain)
   local segment = ""
   if f.style == "off" then
     if cfg.stable_width then
       segment = "%=" .. hl("XynoLineNrAbs", string.rep(" ", f.column)) .. "%* "
     end
   else
-    local lnum, relnum = vim.v.lnum, vim.v.relnum
+    local relnum = vim.v.relnum
     local above = relnum ~= 0 and lnum < f.cursor
     if f.screen then
       local distance = screen_distance(f, lnum, 0)
@@ -616,15 +699,44 @@ local function numbered(base, f)
       above,
       f.style == "both" and f.abs or f.column,
       f.rel,
-      { last = f.last, stopped = stopped(f.buf, lnum) }
+      -- (a line without any sign cannot be the stopped one)
+      { last = f.last, stopped = not plain and stopped(f.buf, lnum) }
     )
     segment = "%=" .. segment .. "%* "
   end
-  -- snacks renders the number as "%=<digits> "
-  local out = base:gsub("%%=%d+ ", function()
-    return segment
-  end, 1)
-  return out
+  return segment
+end
+
+--- What is before and after snacks' number ("%=<digits> ") in the column `base`.
+local function around_number(base)
+  local from, to = base:find("%%=%d+ ")
+  if not from then
+    return base, nil
+  end
+  return base:sub(1, from - 1), base:sub(to + 1)
+end
+
+--- The column `base` with our number segment in place of snacks'.
+local function numbered(base, f, lnum, plain)
+  if not f.show then
+    return base
+  end
+  local head, tail
+  if plain then
+    -- one split (and one set of icon cells) for all the plain lines of a redraw
+    local parts = f.parts
+    if not parts or parts[1] ~= base then
+      parts = { base, around_number(base) }
+      f.parts = parts
+    end
+    head, tail = parts[2], parts[3]
+  else
+    head, tail = around_number(base)
+  end
+  if not tail then
+    return base
+  end
+  return head .. number_part(f, lnum, plain) .. tail
 end
 
 --- The sign drawn beside a mark: the one of highest priority on the line that is not a git sign (those have
@@ -685,24 +797,33 @@ end
 --- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows, and the
 --- run / debug icons in Rust ones.
 function M.statuscolumn()
-  local lazyvim = _G.LazyVim
-  local base = lazyvim and lazyvim.statuscolumn() or ""
+  local f = facts(vim.g.statusline_winid)
+  local virtnum, lnum = vim.v.virtnum, vim.v.lnum
+  local base, plain = base_column(f, virtnum, lnum)
   if base == "" then
     return base
   end
-  local f = facts(vim.g.statusline_winid)
-  local first = vim.v.virtnum == 0
+  local first = virtnum == 0
+  local entry = f.icons and first and f.icons[lnum] or nil
+  -- the empty icon cells of a plain line are the same on all of them: added once per redraw
+  local decorated = false
+  if f.icons and first and plain and not entry then
+    if f.undecorated ~= base then
+      f.undecorated, f.decorated = base, require("config.gutter_run").decorate(base, nil)
+    end
+    base, decorated = f.decorated, true
+  end
   local out = base
   if first then
-    out = numbered(base, f)
-  elseif f.screen and vim.v.virtnum > 0 then
+    out = numbered(base, f, lnum, plain)
+  elseif f.screen and virtnum > 0 then
     out = wrapped_row(base, f)
   end
-  if first and f.buf and base:find("SnacksStatusColumnMark#", 1, true) then
-    out = sign_and_mark(out, f.buf, vim.v.lnum)
+  if first and not plain and f.buf and base:find("SnacksStatusColumnMark#", 1, true) then
+    out = sign_and_mark(out, f.buf, lnum)
   end
-  if f.icons then
-    out = require("config.gutter_run").decorate(out, first and f.icons[vim.v.lnum] or nil)
+  if f.icons and not decorated then
+    out = require("config.gutter_run").decorate(out, entry)
   end
   return out
 end
