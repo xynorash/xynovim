@@ -77,7 +77,7 @@ local function all_stubs(extra)
 end
 
 local RUSTUP_OK =
-  "case \"$*\" in\n  'component list --toolchain stable --installed') printf 'cargo-x86_64\\nclippy-x86_64\\nllvm-tools-x86_64\\nrustfmt-x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n"
+  "case \"$*\" in\n  'component list --toolchain stable --installed') printf 'cargo-x86_64\\nclippy-x86_64\\nllvm-tools-x86_64\\nrust-src\\nrustfmt-x86_64\\n' ;;\n  *) exit 1 ;;\nesac\n"
 
 --- Run health.check() with PATH = `path`, XDG_DATA_HOME = a fresh temp dir (or
 --- `data`), vim.health stubbed. Returns the list of {kind, msg, advice}.
@@ -359,9 +359,13 @@ describe("health: rust toolchain", function()
     )
   end)
 
-  it("ok when clippy and llvm-tools are installed", function()
+  it("ok when clippy, llvm-tools and rust-src are installed", function()
     local tc = toolchain(RUSTUP_OK)
-    H.eq(2, #tc)
+    H.eq(3, #tc)
+    H.eq({
+      kind = "ok",
+      msg = "stable has rust-src: rust-analyzer's standard library (std completion, go to definition, builtin macros)",
+    }, { kind = tc[3].kind, msg = tc[3].msg })
     H.eq(
       { kind = "ok", msg = "stable has clippy: clippy tier and rust-analyzer lints" },
       { kind = tc[1].kind, msg = tc[1].msg }
@@ -374,12 +378,13 @@ describe("health: rust toolchain", function()
 
   it("warns with the rustup command for each missing component", function()
     local tc = toolchain("printf 'cargo-x86_64\\nrustfmt-x86_64\\n'\n")
-    H.eq(3, #tc, "two components and the wasm32 target (this stub answers every call alike)")
+    H.eq(4, #tc, "three components and the wasm32 target (this stub answers every call alike)")
     H.eq("warn", tc[1].kind)
     H.eq("stable lacks clippy: clippy tier and rust-analyzer lints", tc[1].msg)
     H.eq("rustup component add --toolchain stable clippy", tc[1].advice)
     H.eq("stable lacks llvm-tools: cargo-llvm-cov coverage (<leader>tc)", tc[2].msg)
     H.eq("rustup component add --toolchain stable llvm-tools", tc[2].advice)
+    H.eq("rustup component add --toolchain stable rust-src", tc[3].advice)
     local only_clippy = toolchain("printf 'clippy-x86_64\\nrustfmt-x86_64\\n'\n")
     H.eq({ "ok", "warn" }, { only_clippy[1].kind, only_clippy[2].kind })
   end)
@@ -390,18 +395,18 @@ describe("health: rust toolchain", function()
       local with = "case \"$*\" in\n  'target list --toolchain stable --installed') printf 'x86_64-unknown-linux-gnu\\nwasm32-unknown-unknown\\n' ;;\n"
         .. RUSTUP_OK:match('^case "%$%*" in\n(.*)$')
       local tc = toolchain(with)
-      H.eq(3, #tc)
+      H.eq(4, #tc)
       H.eq(
         { kind = "ok", msg = "stable has the wasm32-unknown-unknown target: web/WASM crates (:RustContext target)" },
-        { kind = tc[3].kind, msg = tc[3].msg }
+        { kind = tc[4].kind, msg = tc[4].msg }
       )
       local without = "case \"$*\" in\n  'target list --toolchain stable --installed') printf 'x86_64-unknown-linux-gnu\\n' ;;\n"
         .. RUSTUP_OK:match('^case "%$%*" in\n(.*)$')
       tc = toolchain(without)
-      H.eq(3, #tc)
-      H.eq("warn", tc[3].kind)
-      H.eq("rustup target add --toolchain stable wasm32-unknown-unknown", tc[3].advice)
-      H.eq(2, #toolchain(RUSTUP_OK), "target list fails: no record")
+      H.eq(4, #tc)
+      H.eq("warn", tc[4].kind)
+      H.eq("rustup target add --toolchain stable wasm32-unknown-unknown", tc[4].advice)
+      H.eq(3, #toolchain(RUSTUP_OK), "target list fails: no record")
     end
   )
 
@@ -1105,6 +1110,7 @@ describe("README prerequisites vs health TOOLS and bootstrap", function()
         and n ~= "stable"
         and n ~= "clippy"
         and n ~= "llvm-tools"
+        and n ~= "rust-src" -- a toolchain component, like the two above: health's "rust toolchain" section
         and n ~= "lazy"
       then
         H.ok(

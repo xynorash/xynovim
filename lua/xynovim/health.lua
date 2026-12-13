@@ -217,6 +217,7 @@ function M.check()
   for _, c in ipairs({
     { "clippy", "clippy", "clippy tier and rust-analyzer lints" },
     { "llvm%-tools", "llvm-tools", "cargo-llvm-cov coverage (<leader>tc)" },
+    { "rust%-src", "rust-src", "rust-analyzer's standard library (std completion, go to definition, builtin macros)" },
   }) do
     if comps:find("\n" .. c[1]) or comps:find("^" .. c[1]) then
       vim.health.ok(("stable has %s: %s"):format(c[2], c[3]))
@@ -226,7 +227,7 @@ function M.check()
   end
   -- :RustContext's target step lists the installed targets: web/WASM crates need this one
   local targets = vim
-    .system({ "rustup", "target", "list", "--toolchain", "stable", "--installed" }, { text = true })
+    .system({ "rustup", "target", "list", "--toolchain", "stable", "--installed" }, { text = true }) -- trust: read-only asks rustup, runs no project code
     :wait(10000)
   if targets.code == 0 then
     if (targets.stdout or ""):find("wasm32-unknown-unknown", 1, true) then

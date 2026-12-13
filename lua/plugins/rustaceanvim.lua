@@ -88,10 +88,14 @@ return {
           end
           -- Restricted mode (config/workspace_trust.lua): in a workspace nobody trusted, no build
           -- scripts, no proc macros, no cargo check; trusted workspaces keep the settings above as is.
-          return require("config.workspace_trust").settings_for(
+          settings = require("config.workspace_trust").settings_for(
             ctx.root(root and (root .. "/x"), { nowait = true }),
             settings
           )
+          -- rustaceanvim would now add this workspace to any running server, whose settings are another
+          -- workspace's: only to one with these same settings (config/ra_workspaces.lua)
+          require("config.ra_workspaces").expect(root, settings)
+          return settings
         end,
         default_settings = {
           ["rust-analyzer"] = {

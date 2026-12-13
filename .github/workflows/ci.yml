@@ -72,7 +72,7 @@ jobs:
           ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
 
       - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer clippy
+        run: rustup component add rust-analyzer rust-src clippy
 
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh

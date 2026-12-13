@@ -564,11 +564,12 @@ function H.cleanup()
     vim.cmd("noautocmd silent! %bwipeout!")
   end)
   pcall(function()
-    for _, c in ipairs(vim.lsp.get_clients()) do
+    -- also the ones still initializing: get_clients() hides them by default
+    for _, c in ipairs(vim.lsp.get_clients({ _uninitialized = true })) do
       c:stop(true)
     end
     vim.wait(2000, function()
-      return #vim.lsp.get_clients() == 0
+      return #vim.lsp.get_clients({ _uninitialized = true }) == 0
     end, 20)
   end)
   for sock in pairs(H._tmux) do

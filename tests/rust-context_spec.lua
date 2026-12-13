@@ -7,10 +7,6 @@
 local H = require("xynotest.helpers")
 
 local rc = require("xyno_rust.rust_context")
--- XYNO_DIAG_LSP=1: every LSP message in the log (temporary, the macOS CI loop)
-if vim.env.XYNO_DIAG_LSP then
-  vim.lsp.log.set_level("debug")
-end
 local state_file = vim.fn.stdpath("state") .. "/rust-context.json"
 
 local function write_text(path, text)
@@ -130,13 +126,20 @@ local function record_cmd()
   return log
 end
 
+--- Also the clients still initializing, which get_clients() hides by default: the second rust-analyzer of
+--- the first live test was often not ready when that test ended (under 1 s on macOS), survived into the
+--- next one, and its settings (no features at all) were what the next workspace was analysed with.
 local function stop_all_clients()
-  for _, c in ipairs(vim.lsp.get_clients()) do
+  local function all()
+    return vim.lsp.get_clients({ _uninitialized = true })
+  end
+  for _, c in ipairs(all()) do
     c:stop(true)
   end
   vim.wait(5000, function()
-    return #vim.lsp.get_clients() == 0
+    return #all() == 0
   end, 20)
+  assert(#all() == 0, "a language server of the previous test is still there")
 end
 
 local function reset_world()
@@ -331,7 +334,8 @@ describe("rust_context with live servers", function()
       add("ra cargo settings", ra.settings["rust-analyzer"].cargo)
       local doc = { uri = vim.uri_from_bufnr(session.buf) }
       local status = ra:request_sync("rust-analyzer/analyzerStatus", { textDocument = doc }, 20000, session.buf)
-      out[#out + 1] = "  analyzerStatus:\n" .. tostring(status and status.result)
+      -- workspaces, crates and their enabled cfgs; the dump of the whole configuration that follows is left out
+      out[#out + 1] = "  analyzerStatus:\n" .. tostring(status and status.result):gsub("Configuration:.*", "")
       add(
         "fresh textDocument/diagnostic",
         ra:request_sync(
@@ -359,9 +363,6 @@ describe("rust_context with live servers", function()
     vim.fn.delete(state_file)
   end)
   after_each(function()
-    if vim.env.XYNO_DIAG_LSP and vim.env.XYNO_DIAG_DIR then
-      pcall(vim.uv.fs_copyfile, vim.lsp.log.get_filename(), vim.env.XYNO_DIAG_DIR .. "/lsp.log")
-    end
     session = nil
     reset_world()
   end)
