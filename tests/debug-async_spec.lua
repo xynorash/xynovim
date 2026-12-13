@@ -211,17 +211,25 @@ local S -- { dir, bin, main, line = { TAG = n }, tag = { n = TAG } }
 
 local function session_setup()
   H.need_rust()
-  if vim.fn.has("win32") == 1 then
+  if vim.fn.has("win32") == 1 and vim.env.XYNO_WINDOWS_DEBUG ~= "1" then
     -- seen on windows-latest (run 49048121577): codelldb.CMD exits 1 before any session, and the MSVC
     -- toolchain writes PDB files, not the DWARF this view reads
     H.skip_file("real sessions are not run on Windows: CodeLLDB does not start there and MSVC has no DWARF")
   end
-  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+  if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
   if not S then
     local dir = vim.uv.fs_realpath(H.tmpdir())
-    vim.fn.system({ "cp", "-r", H.fixtures .. "/async-tasks/.", dir })
+    for name, t in vim.fs.dir(H.fixtures .. "/async-tasks", { depth = 8 }) do
+      local dst = dir .. "/" .. name
+      if t == "directory" then
+        vim.fn.mkdir(dst, "p")
+      else
+        vim.fn.mkdir(vim.fs.dirname(dst), "p")
+        assert(vim.uv.fs_copyfile(H.fixtures .. "/async-tasks/" .. name, dst))
+      end
+    end
     H.very_lazy()
     -- dependencies live under `~/.cargo` unless CARGO_HOME says otherwise: build from a home spelled that
     -- way wherever this machine keeps it, so library frames are told apart in the layout most people have

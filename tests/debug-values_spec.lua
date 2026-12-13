@@ -42,7 +42,9 @@ local function session_setup()
     return S
   end
   local dir = vim.uv.fs_realpath(H.tmpdir())
-  vim.fn.system({ "cp", "-r", H.fixtures .. "/debug-values/.", dir })
+  vim.fn.mkdir(dir .. "/src", "p")
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/Cargo.toml", dir .. "/Cargo.toml"))
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/src/main.rs", dir .. "/src/main.rs"))
   vim.cmd.cd(vim.fn.fnameescape(dir))
   vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/main.rs"))
   H.very_lazy()
@@ -56,7 +58,7 @@ local function session_setup()
       end
     end
   end
-  S = { dir = dir, bin = dir .. "/target/debug/debug-values", buf = vim.api.nvim_get_current_buf(), lines = lines }
+  S = { dir = dir, bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or ""), buf = vim.api.nvim_get_current_buf(), lines = lines }
   return S
 end
 
