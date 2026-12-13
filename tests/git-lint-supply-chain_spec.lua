@@ -194,8 +194,9 @@ describe("gitsigns attach_to_untracked", function()
 
   it("an untracked file in a repo without commits gets 3 signs; 0 without the override", function()
     local function say(line)
-      io.stdout:write(line, "\n")
-      io.stdout:flush()
+      local f = assert(io.open((vim.env.RUNNER_TEMP or vim.env.XDG_RUNTIME_DIR) .. "/diag-gitsigns.txt", "a"))
+      f:write(line, "\n")
+      f:close()
     end
     require("gitsigns")
     local gcfg = require("gitsigns.config").config
