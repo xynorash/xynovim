@@ -193,27 +193,34 @@ describe("gitsigns attach_to_untracked", function()
   end)
 
   it("an untracked file in a repo without commits gets 3 signs; 0 without the override", function()
+    local function say(line)
+      io.stdout:write(line, "\n")
+      io.stdout:flush()
+    end
     require("gitsigns")
     local gcfg = require("gitsigns.config").config
     gcfg.debug_mode, gcfg._verbose = true, true
     local t0 = vim.uv.hrtime()
     local function ms() return math.floor((vim.uv.hrtime() - t0) / 1e6) end
     local dir = untracked_repo()
-    print("DIAG repo made at " .. ms() .. " dir=" .. dir .. " real=" .. tostring(vim.uv.fs_realpath(dir)))
+    say("DIAG repo made at " .. ms() .. " dir=" .. dir .. " real=" .. tostring(vim.uv.fs_realpath(dir)))
     local b = H.open(dir .. "/new.txt")
-    print("DIAG opened at " .. ms() .. " name=" .. vim.api.nvim_buf_get_name(b))
+    say("DIAG opened at " .. ms() .. " name=" .. vim.api.nvim_buf_get_name(b))
     local next_report = 0
     vim.wait(90000, function()
       if ms() >= next_report then
         next_report = next_report + 5000
-        print(("DIAG t=%d signs=%d cached=%s status=%s"):format(ms(), sign_count(b), tostring(require("gitsigns.cache").cache[b] ~= nil), vim.inspect(vim.b[b].gitsigns_status_dict):gsub("%s+", " ")))
+        say(("DIAG t=%d signs=%d cached=%s status=%s"):format(ms(), sign_count(b), tostring(require("gitsigns.cache").cache[b] ~= nil), vim.inspect(vim.b[b].gitsigns_status_dict):gsub("%s+", " ")))
       end
       return sign_count(b) == 3
     end, 50)
-    print("DIAG done at " .. ms() .. " signs=" .. sign_count(b))
+    say("DIAG done at " .. ms() .. " signs=" .. sign_count(b))
+    local c = require("gitsigns.cache").cache[b]
+    say("DIAG cache=" .. vim.inspect(c and { git_obj = c.git_obj and { relpath = c.git_obj.relpath, object_name = c.git_obj.object_name, repo = c.git_obj.repo and { toplevel = c.git_obj.repo.toplevel, gitdir = c.git_obj.repo.gitdir } }, hunks = c.hunks, compare_text = c.compare_text }):gsub("%s+", " "))
+    say("DIAG buf loaded=" .. tostring(vim.api.nvim_buf_is_loaded(b)) .. " ft=" .. vim.bo[b].filetype .. " bt=" .. vim.bo[b].buftype .. " lines=" .. vim.api.nvim_buf_line_count(b))
     for i, m in ipairs(require("gitsigns.debug.log").messages) do
-      if i <= 200 then
-        print(("DIAG log %.3f %s %s %s"):format(m[1], m[2], m[3], (tostring(m[4]):gsub("%s+", " "):sub(1, 220))))
+      if i <= 250 then
+        say(("DIAG log %.3f %s %s %s"):format(m[1], m[2], m[3], (tostring(m[4]):gsub("%s+", " "):sub(1, 220))))
       end
     end
     H.eq(3, sign_count(b))
