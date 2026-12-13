@@ -975,7 +975,7 @@ describe("command and keys", function()
     local c = start()
     c:file(200, 6)
     H.eq(
-      { "both", "hybrid", "relative", "absolute", "interval", "off", "cycle", "toggle", "status", "reset" },
+      { "both", "hybrid", "relative", "absolute", "interval", "off", "cycle", "toggle", "wrapped", "status", "reset" },
       c:lua("return vim.fn.getcompletion('XynoLineNumbers ', 'cmdline')")
     )
     H.eq({ "relative", "reset" }, c:lua("return vim.fn.getcompletion('XynoLineNumbers re', 'cmdline')"))
@@ -1177,5 +1177,87 @@ describe("checkhealth", function()
     H.match(text, "mode: both", true)
     H.match(text, "statuscolumn wraps LazyVim's", true)
     vim.cmd("silent! close")
+  end)
+end)
+
+-- Relative distance in screen lines (`wrapped`, as Zed's wrapped relative numbers): every screen row of a
+-- wrapped line has its own distance, and a counted j / k moves that many screen lines.
+describe("wrapped screen lines as the relative distance", function()
+  local long = string.rep("word ", 24) -- 120 cells: three rows beside a 14-cell gutter in 60 columns
+  local lines = { "first", long, "third", "fourth", "fifth" }
+
+  local function wrapped(cmd)
+    local c = start({ cols = 60, cmd = { cmd or "lua vim.g.xynovim_line_numbers = { wrapped = true }" } })
+    c:file(lines, 1)
+    c:cmd("setlocal wrap")
+    return c
+  end
+
+  local function cont(rel)
+    return "  " .. string.rep(" ", 6) .. " " .. padl(rel, 2) .. "   "
+  end
+
+  local function wait_gutter(c, want)
+    local got
+    H.wait_for(function()
+      got = c:gutter(#want)
+      return vim.deep_equal(want, got)
+    end, 4000)
+    H.eq(want, got)
+  end
+
+  it("numbers every screen row from the cursor's, also while it moves inside a wrapped line", function()
+    local c = wrapped()
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), both(3, 4), both(4, 5) })
+    c:input("gj") -- onto line 2
+    wait_gutter(c, { both(1, 1), both(2, "▸"), cont(1), cont(2), both(3, 3) })
+    c:input("gj") -- its second row: the line number of the cursor does not change
+    wait_gutter(c, { both(1, 2), both(2, 1), cont("▸"), cont(1), both(3, 2) })
+    c:input("gj")
+    wait_gutter(c, { both(1, 3), both(2, 2), cont(1), cont("▸"), both(3, 1) })
+    c:input("gk")
+    wait_gutter(c, { both(1, 2), both(2, 1), cont("▸"), cont(1), both(3, 2) })
+  end)
+
+  it("a counted j / k moves that many screen lines; a virtual line is not one", function()
+    local c = wrapped()
+    c:lua([[
+      vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("v"), 1, 0,
+        { virt_lines = { { { "a virtual line" } } } })
+    ]])
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), string.rep(" ", 14), both(3, 4) })
+    c:input("4j")
+    H.wait_for(function()
+      return c:lua("return vim.api.nvim_win_get_cursor(0)[1]") == 3
+    end, 4000, "4j reaches the line numbered 4")
+    c:input("2k")
+    H.wait_for(function()
+      return c:lua("return vim.api.nvim_win_get_cursor(0)[1]") == 2
+    end, 4000, "2k goes back up into the wrapped line")
+    H.eq(1, c:lua("return math.floor((vim.fn.virtcol('.') - 1) / (vim.api.nvim_win_get_width(0) - 14))"))
+  end)
+
+  it("off by default; :XynoLineNumbers wrapped switches it and gives j / k back", function()
+    local c = wrapped("lua vim.g.xynovim_line_numbers = {}")
+    local before = c:lua([[return { vim.fn.maparg("j", "n"), vim.fn.maparg("k", "x") }]])
+    wait_gutter(c, { both(1, "▸"), both(2, 1), string.rep(" ", 14), string.rep(" ", 14), both(3, 2) })
+    c:cmd("XynoLineNumbers wrapped")
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), both(3, 4) })
+    H.eq("gj", c:lua([[return vim.fn.maparg("j", "n")]]))
+    c:cmd("XynoLineNumbers wrapped")
+    wait_gutter(c, { both(1, "▸"), both(2, 1), string.rep(" ", 14), string.rep(" ", 14), both(3, 2) })
+    H.eq(before, c:lua([[return { vim.fn.maparg("j", "n"), vim.fn.maparg("k", "x") }]]))
+  end)
+
+  it("is part of the saved choice, and counts screen lines in hybrid and relative too", function()
+    local c = wrapped("lua vim.g.xynovim_line_numbers = {}")
+    c:cmd("XynoLineNumbers wrapped")
+    c:cmd("XynoLineNumbers hybrid")
+    wait_gutter(c, { one(1), one(1), "  " .. padl(2, 9) .. "   ", "  " .. padl(3, 9) .. "   ", one(4) })
+    c:stop()
+    local d = start({ cols = 60, keep_state = true })
+    d:file(lines, 1)
+    d:cmd("setlocal wrap")
+    wait_gutter(d, { one(1), one(1), "  " .. padl(2, 9) .. "   ", "  " .. padl(3, 9) .. "   ", one(4) })
   end)
 end)
