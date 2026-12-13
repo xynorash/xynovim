@@ -541,7 +541,7 @@ describe("lcov total from a real cargo-llvm-cov report", function()
 end)
 
 -- Windows runs tests in a pseudo console that repaints instead of passing bytes on. The two streams are what
--- neotest wrote on windows-latest (Neovim 0.12.5, cargo-nextest 0.9.152, a screen of 20 rows) for
+-- neotest wrote on windows-latest (Neovim 0.12.5, cargo-nextest 0.9.152, a screen of 76 x 20) for
 -- tests/fixtures/failing-tests.
 describe("a run through a Windows pseudo console (ConPTY)", function()
   local function raw(name)
@@ -560,7 +560,7 @@ describe("a run through a Windows pseudo console (ConPTY)", function()
     it(name .. ": every failure has its location and message, and wrapped lines are whole", function()
       local stream = raw(name)
       H.ok(T.is_conpty(stream))
-      local text = T.conpty_text(stream, 20)
+      local text = T.conpty_text(stream, 20, 76)
       H.no_match(text, "\27", true)
       H.match(text, "test tests::vec_mismatch ...", true)
       H.match(text, "finished in 0.00s", true)
@@ -580,13 +580,18 @@ describe("a run through a Windows pseudo console (ConPTY)", function()
     end)
   end
 
-  it("moves, erases and wide characters", function()
-    H.eq("ab\n\n  cd", T.conpty_text("ab\27[3;3Hcd", 24))
-    H.eq("axy", T.conpty_text("abc\r\27[Cxy", 24))
-    H.eq("ab", T.conpty_text("abcdef\r\27[2C\27[K", 24))
-    H.eq("漢x!", T.conpty_text("漢字\r\27[2Cx!\27[K", 24))
+  it("moves, erases, wide characters and wrapped lines", function()
+    H.eq("ab\n\n  cd", T.conpty_text("ab\27[3;3Hcd", 24, 80))
+    H.eq("axy", T.conpty_text("abc\r\27[Cxy", 24, 80))
+    H.eq("ab", T.conpty_text("abcdef\r\27[2C\27[K", 24, 80))
+    H.eq("漢x!", T.conpty_text("漢字\r\27[2Cx!\27[K", 24, 80))
     -- a screen of 2 rows that scrolled: row 1 is then the second line
-    H.eq("one\nTWO\nthree", T.conpty_text("one\r\ntwo\r\nthree\27[1;1HTWO", 2))
+    H.eq("one\nTWO\nthree", T.conpty_text("one\r\ntwo\r\nthree\27[1;1HTWO", 2, 80))
+    -- 5 columns: the long line is one line, and the row after it is the third of the screen
+    H.eq("abcdefgh\nnext", T.conpty_text("abcdefgh\r\nnext", 24, 5))
+    H.eq("abcdefgh\nNext", T.conpty_text("abcdefgh\r\nnext\27[3;1HN", 24, 5))
+    -- ConPTY's way of finishing a line that reached the last column: back to it, and write on
+    H.eq("abcdefg", T.conpty_text("abcde\r\n\27[1;5Hefg", 24, 5))
     H.ok(not T.is_conpty("running 1 test\n"))
   end)
 end)

@@ -263,10 +263,9 @@ describe("results of a run in a Windows pseudo console", function()
     out:write(stream)
     out:close()
     local i = info("failing-tests", "tests::vec_mismatch")
-    local spec = {
-      strategy = { height = 20 }, -- the rows of the run that wrote the stream
-      context = { pos_id = "file", xyno = { infos = { i }, positions = { { id = i.id } }, root = root } },
-    }
+    local pty = { width = 76, height = 20 } -- the size of the run that wrote the stream
+    local spec =
+      { context = { pos_id = "file", xyno = { infos = { i }, positions = { { id = i.id } }, root = root, pty = pty } } }
     local r = A.results(spec, { code = 100, output = log })
     H.eq("failed", r[i.id].status)
     H.eq(29, r[i.id].errors[1].line)

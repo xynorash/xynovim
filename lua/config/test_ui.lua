@@ -41,76 +41,100 @@ function M.is_conpty(text)
   return text:find("^\27%[%?9001h") ~= nil
 end
 
---- The text a ConPTY stream of a screen `height` rows tall puts on that screen and its scroll-back. ConPTY does
---- not pass a program's bytes on: it repaints, so a blank line is a cursor move, a wrapped line is written in two
---- places and lines of one failure message are positioned by row and column. Reading such a stream line by line
---- lost the failure locations and messages, and even statuses.
+--- The text a ConPTY stream puts on a screen of `height` x `width` cells and its scroll-back. ConPTY does not
+--- pass a program's bytes on: it repaints, so a blank line is a cursor move and a long line is written in pieces
+--- placed by row and column, relying on the terminal to wrap it. Reading such a stream line by line lost the
+--- failure locations and messages, and even statuses. Wrapped rows are joined again.
 ---@param text string
----@param height integer rows of the pseudo console (the neotest strategy's)
+---@param height integer rows of the pseudo console: the size the job was started with
+---@param width integer its columns
 ---@return string
-function M.conpty_text(text, height)
-  local rows, last = {}, 1
-  local top, row, col = 1, 1, 1 -- `row` counts from the first line ever, `top` is the screen's first row
+function M.conpty_text(text, height, width)
+  local rows, wrapped, last = {}, {}, 1
+  -- `row` counts from the first line ever, `top` is the screen's first row; `full` is the terminal's pending
+  -- wrap: the last column is written and the next character goes to the next row
+  local top, row, col, full = 1, 1, 1, false
 
-  local function cells(n)
-    local c = rows[n]
+  local function down()
+    row = row + 1
+    top = math.max(top, row - height + 1)
+    last = math.max(last, row)
+  end
+
+  local function goto_cell(r, c)
+    row, col, full = math.max(top, math.min(top + height - 1, r)), math.max(1, math.min(width, c)), false
+  end
+
+  local function cells()
+    local c = rows[row]
     if not c then
       c = {}
-      rows[n] = c
+      rows[row] = c
     end
-    last = math.max(last, n)
+    last = math.max(last, row)
     return c
   end
 
-  local function put(run)
-    local c = cells(row)
+  local function put_char(ch, cols)
+    if full or col + cols - 1 > width then
+      wrapped[row] = true
+      col, full = 1, false
+      down()
+    end
+    local c = cells()
     for i = #c + 1, col - 1 do
       c[i] = " "
     end
+    c[col] = ch
+    for i = 1, cols - 1 do
+      c[col + i] = ""
+    end
+    col = col + cols
+    if col > width then
+      col, full = width, true
+    end
+  end
+
+  local function put(run)
     if not run:find("[\128-\255]") then
       for i = 1, #run do
-        c[col] = run:sub(i, i)
-        col = col + 1
+        put_char(run:sub(i, i), 1)
       end
       return
     end
     for ch in run:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-      c[col] = ch
-      col = col + 1
-      for _ = 2, vim.api.nvim_strwidth(ch) do -- a wide character takes two cells
-        c[col] = ""
-        col = col + 1
-      end
+      put_char(ch, math.max(1, vim.api.nvim_strwidth(ch)))
     end
   end
 
-  local function cut(n, from)
-    local c = rows[n]
+  local function cut(r, from)
+    local c = rows[r]
     for i = c and #c or 0, from, -1 do
       c[i] = nil
     end
+    wrapped[r] = nil
   end
 
   local function csi(params, final)
-    if params:sub(1, 1) == "?" then
-      return -- private modes
+    if params:sub(1, 1) == "?" or final == "m" then
+      return -- private modes, colours
     end
     local a, b = params:match("^(%d*);?(%d*)")
     local n, m = tonumber(a), tonumber(b)
     if final == "H" or final == "f" then
-      row, col = top + (n or 1) - 1, m or 1
+      goto_cell(top + (n or 1) - 1, m or 1)
     elseif final == "d" then
-      row = top + (n or 1) - 1
+      goto_cell(top + (n or 1) - 1, col)
     elseif final == "G" then
-      col = n or 1
+      goto_cell(row, n or 1)
     elseif final == "A" then
-      row = math.max(top, row - (n or 1))
+      goto_cell(row - (n or 1), col)
     elseif final == "B" then
-      row = math.min(top + height - 1, row + (n or 1))
+      goto_cell(row + (n or 1), col)
     elseif final == "C" then
-      col = col + (n or 1)
+      goto_cell(row, col + (n or 1))
     elseif final == "D" then
-      col = math.max(1, col - (n or 1))
+      goto_cell(row, col - (n or 1))
     elseif final == "K" then
       if not n or n == 0 then
         cut(row, col)
@@ -153,16 +177,17 @@ function M.conpty_text(text, height)
         i = i + 2
       end
     elseif b == 13 then
-      col, i = 1, i + 1
+      col, full, i = 1, false, i + 1
     elseif b == 10 then
-      row = row + 1
-      top = math.max(top, row - height + 1)
-      last = math.max(last, row)
+      full = false
+      down()
       i = i + 1
     elseif b == 8 then
-      col, i = math.max(1, col - 1), i + 1
+      goto_cell(row, col - 1)
+      i = i + 1
     elseif b == 9 then
-      col, i = col + 8 - (col - 1) % 8, i + 1
+      goto_cell(row, col + 8 - (col - 1) % 8)
+      i = i + 1
     elseif b == 7 then
       i = i + 1
     else
@@ -172,9 +197,13 @@ function M.conpty_text(text, height)
     end
   end
 
-  local out = {}
+  local out, line = {}, {}
   for r = 1, last do
-    out[r] = (table.concat(rows[r] or {}):gsub("%s+$", ""))
+    line[#line + 1] = table.concat(rows[r] or {})
+    if not wrapped[r] or r == last then
+      out[#out + 1] = (table.concat(line):gsub("%s+$", ""))
+      line = {}
+    end
   end
   return table.concat(out, "\n")
 end
