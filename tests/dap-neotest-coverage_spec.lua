@@ -1227,82 +1227,15 @@ describe("coverage honours :RustContext", function()
     require("xyno_rust.rust_context").apply(dir, { all = false, no_default = false, features = { "a", "b" } })
     local items
     stub(Snacks, "picker", function(o)
-      io.stdout:write("DIAG picker called " .. tostring(#o.items) .. " @" .. vim.uv.hrtime() / 1e6 .. "\n")
       items = o.items
     end)
-    if vim.env.XYNO_DIAG_DIR then -- temporary
-      local rcm = require("xyno_rust.rust_context")
-      local ra_ = rcm.root_async
-      rcm.root_async = function(path, cb)
-        io.stdout:write("DIAG root_async " .. tostring(path) .. " buf " .. vim.api.nvim_buf_get_name(0) .. "\n")
-        return ra_(path, function(r)
-          local ok, e = pcall(cb, r)
-          io.stdout:write(
-            "DIAG root cb "
-              .. tostring(r)
-              .. " ok "
-              .. tostring(ok)
-              .. " "
-              .. tostring(e)
-              .. " picker stub "
-              .. tostring(Snacks.picker)
-              .. "\n"
-          )
-        end)
-      end
-      io.stdout:write(
-        "DIAG tools buf " .. vim.api.nvim_buf_get_name(0) .. " ft " .. vim.bo.filetype .. " @" .. vim.uv.now() .. "\n"
-      )
-      local n = vim.notify
-      vim.notify = function(m, ...)
-        io.stdout:write("DIAG notify @" .. vim.uv.now() .. " " .. tostring(m):sub(1, 200) .. "\n")
-        return n(m, ...)
-      end
-    end
-    io.stdout:write("DIAG before tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
     require("xyno_rust.rust_tasks").tools()
-    io.stdout:write("DIAG after tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
-    local polls, shown = 0, 0
-    local t0 = vim.uv.hrtime()
-    local peek = assert(vim.uv.new_timer())
-    peek:start(1500, 1500, function()
-      shown = shown + 1
-      if shown < 4 then
-        io.stdout:write(
-          "DIAG stack "
-            .. (vim.uv.hrtime() - t0) / 1e6
-            .. " polls "
-            .. polls
-            .. " items "
-            .. tostring(items ~= nil)
-            .. "\n"
-            .. debug.traceback()
-            .. "\nDIAG end\n"
-        )
-      end
-    end)
-    local ok, code = vim.wait(10000, function()
-      polls = polls + 1
-      return items ~= nil
-    end, 20)
-    peek:stop()
-    io.stdout:write(
-      "DIAG wait "
-        .. tostring(ok)
-        .. " "
-        .. tostring(code)
-        .. " polls "
-        .. polls
-        .. " items "
-        .. tostring(items and #items)
-        .. " @"
-        .. vim.uv.hrtime() / 1e6
-        .. "\n"
-    )
-    -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous
+    -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous.
+    -- (The picker opens within a second; while rust-analyzer reloads, Neovim drains its events for longer
+    -- than that before vim.wait looks again - over 10 s seen on a 3-core macOS runner.)
     H.wait_for(function()
       return items
-    end, 10000, "the tools picker")
+    end, 90000, "the tools picker")
     H.ok(items, "the tools picker was opened")
     local cov
     for _, i in ipairs(items) do
@@ -1317,7 +1250,7 @@ describe("coverage honours :RustContext", function()
     require("xyno_rust.rust_tasks").tools()
     H.wait_for(function()
       return items
-    end, 10000, "the tools picker (second call)")
+    end, 90000, "the tools picker (second call)")
     for _, i in ipairs(items) do
       if i.text:find("coverage report", 1, true) then
         H.eq({ "cargo", "llvm-cov", "--workspace", "--ignore-run-fail", "--summary-only", "--all-features" }, i.cmd)

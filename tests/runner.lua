@@ -30,13 +30,6 @@ for _, name in ipairs({ "helpers", "harness" }) do
 end
 
 local function finish(n)
-  if vim.env.XYNO_DIAG_DIR then -- temporary
-    pcall(
-      vim.uv.fs_copyfile,
-      vim.lsp.log.get_filename(),
-      vim.env.XYNO_DIAG_DIR .. "/" .. vim.fs.basename(spec) .. ".lsp.log"
-    )
-  end
   -- The result goes out first: a cleanup that hangs (a language server that does
   -- not die) must not turn a finished spec into a timeout; test.sh gives the
   -- process a grace period after the result line, then kills it.
@@ -67,9 +60,6 @@ end
 ---   -- xyno-os: linux,macos (why it cannot run elsewhere)
 --- On any other platform the whole file is skipped with that reason, printed as a SKIP line.
 local function os_skip_reason()
-  if vim.env.XYNO_DIAG_UNSKIP then -- temporary: see what still fails
-    return
-  end
   local n = 0
   for line in io.lines(spec) do
     n = n + 1
@@ -90,61 +80,6 @@ local function os_skip_reason()
 end
 
 local function main()
-  if vim.env.XYNO_DIAG_DIR then -- temporary
-    vim.lsp.log.set_level("debug")
-    if vim.fs.basename(spec):find("dap-neotest", 1, true) or vim.fs.basename(spec):find("auto-save", 1, true) then
-      local system, last = vim.system, vim.uv.now()
-      local beat = assert(vim.uv.new_timer())
-      beat:start(200, 200, function()
-        local now = vim.uv.now()
-        if now - last > 1500 then
-          io.stdout:write(("DIAG main loop blocked %d ms\n"):format(now - last))
-        end
-        last = now
-      end)
-      vim.system = function(cmd, opts, cb)
-        if not tostring(cmd[1]):find("cargo", 1, true) then
-          return system(cmd, opts, cb)
-        end
-        local started = vim.uv.now()
-        local what = table.concat(cmd, " "):sub(1, 160)
-        io.stdout:write(("DIAG cargo start @%d %s\n"):format(started, what))
-        local function done(o)
-          io.stdout:write(
-            ("DIAG cargo +%d ms code %s: %s %s\n"):format(
-              vim.uv.now() - started,
-              o.code,
-              what,
-              (o.stderr or ""):sub(-200)
-            )
-          )
-          if cb then
-            cb(o)
-          end
-        end
-        return system(cmd, opts, cb and done or nil)
-      end
-    end
-    if vim.fs.basename(spec):find("agent-99", 1, true) then
-      local system, t0 = vim.system, vim.uv.now()
-      vim.system = function(cmd, opts, cb)
-        if not tostring(cmd[1]):find("git", 1, true) then
-          return system(cmd, opts, cb)
-        end
-        local started = vim.uv.now()
-        local what = table.concat(cmd, " "):sub(1, 160)
-        local function done(o)
-          io.stdout:write(
-            ("DIAG git @%d +%d ms code %s: %s\n"):format(started - t0, vim.uv.now() - started, o.code, what)
-          )
-          if cb then
-            cb(o)
-          end
-        end
-        return system(cmd, opts, cb and done or nil)
-      end
-    end
-  end
   local harness = require("xynotest.harness")
   harness.install()
   local why = os_skip_reason()

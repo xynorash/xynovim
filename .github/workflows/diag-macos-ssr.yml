@@ -1,6 +1,6 @@
 name: diag-macos-ssr
 
-# TEMPORARY (branch fix/macos-ssr only): the formerly skipped tests in a loop on macOS and Windows.
+# TEMPORARY (branch fix/macos-ssr only, removed before merge): the rust-context specs in a loop.
 on:
   push:
     branches: [fix/macos-ssr]
@@ -42,26 +42,13 @@ jobs:
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh
 
-      - name: Loop
+      - name: rust-context, ten times in one job
         run: |
-          mkdir -p "$RUNNER_TEMP/diag"
-          for i in 1 2; do
+          fails=0
+          for i in $(seq 1 10); do
             echo "=== iteration $i"
-            export XYNO_DIAG_DIR="$RUNNER_TEMP/diag/$i"
-            mkdir -p "$XYNO_DIAG_DIR"
-            nvim --clean -l scripts/test.lua --timeout 400 -v dap-neotest > "$XYNO_DIAG_DIR/suite.txt" 2>&1 || true
-            grep -a -E "^(PASS|FAIL|TIMEOUT|CRASH|total|failed)|^    \| (FAIL|       )|DIAG (main|picker|before|after|wait|stack|end)|stack traceback|in function|\\[C\\]|selecting only ssr|compile_error|coverage entry|stored context" "$XYNO_DIAG_DIR/suite.txt" || true
-            rm -f "$XYNO_DIAG_DIR"/*.lsp.log
+            nvim --clean -l scripts/test.lua -v --timeout 500 rust-context rust-multi > "$RUNNER_TEMP/out.txt" 2>&1 || { fails=$((fails+1)); cat "$RUNNER_TEMP/out.txt"; }
+            grep -a -E "^(PASS|FAIL|total)|selecting only ssr|default context reports" "$RUNNER_TEMP/out.txt" || true
           done
-
-      - name: Mason log
-        if: always()
-        run: cp "$HOME/.local/state/nvim/mason.log" "$RUNNER_TEMP/diag/mason.log" || true
-
-      - name: Logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: loop-macos
-          path: ${{ runner.temp }}/diag
-          if-no-files-found: ignore
+          echo "failed iterations: $fails"
+          [ "$fails" -eq 0 ]

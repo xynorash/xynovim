@@ -315,9 +315,6 @@ H.is_win = H.os == "windows"
 
 --- Skip the test (or, at load time, the file) unless this platform is in `list`.
 function H.need_os(list, reason)
-  if vim.env.XYNO_DIAG_UNSKIP then -- temporary: see what still fails
-    return
-  end
   if not vim.tbl_contains(list, H.os) then
     harness.skip(("needs %s, this is %s: %s"):format(table.concat(list, " or "), H.os, reason))
   end
@@ -326,9 +323,6 @@ end
 --- Skip the test on the platforms in `list`: a failure seen in a CI run that is
 --- not diagnosed or fixed yet. Always names the reason; listed in docs/KNOWN_ISSUES.md.
 function H.known_issue(list, reason)
-  if vim.env.XYNO_DIAG_UNSKIP then -- temporary: see what still fails
-    return
-  end
   if vim.tbl_contains(list, H.os) then
     harness.skip(("known issue on %s: %s"):format(H.os, reason))
   end
