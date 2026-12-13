@@ -142,9 +142,10 @@ local function both(abs, rel, sign, git, width)
   return (sign or "  ") .. padl(abs, width or 6) .. " " .. padl(rel, 2) .. " " .. (git or "  ")
 end
 
---- gutter of the single-column modes; `width` = 4 in windows narrower than 70 columns
+--- gutter of the single-column modes: padded to the width of "both" (6 + 1 + 2 = 9), so switching modes does
+--- not move the text; `width` = 6 in windows narrower than min_width, where "both" cannot show
 local function one(n, sign, git, width)
-  return (sign or "  ") .. padl(n, width or 6) .. " " .. (git or "  ")
+  return (sign or "  ") .. padl(n, width or 9) .. " " .. (git or "  ")
 end
 
 --- expected rows for lines 1..count with the cursor on `at`
@@ -163,7 +164,7 @@ local function rows(mode, count, at, width)
     elseif mode == "interval" then
       out[i] = one((i % 10 == 0 or d == 0) and i or "", nil, nil, width)
     elseif mode == "off" then
-      out[i] = "      "
+      out[i] = one("", nil, nil, width)
     end
   end
   return out
@@ -360,6 +361,37 @@ describe("what shares the gutter keeps working", function()
     H.ok(ratio >= 4.5, ("on the stopped band: %.2f:1"):format(ratio))
   end)
 
+  it("a mark on the stopped line (drawn instead of the DapStopped sign): the numbers stay bright", function()
+    local c = start()
+    c:file(20, 1)
+    local r = c:lua([[
+      require("lazy").load({ plugins = { "nvim-dap" } })
+      vim.api.nvim_buf_set_mark(0, "a", 7, 0, {})
+      vim.fn.sign_place(0, "dap_pos", "DapStopped", vim.api.nvim_get_current_buf(), { lnum = 7, priority = 22 })
+      vim.wait(200)
+      vim.cmd("redraw!")
+      local function eval(lnum)
+        local e = vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = lnum, highlights = true })
+        return { str = e.str, groups = vim.tbl_map(function(h) return h.group end, e.highlights) }
+      end
+      return { stopped = eval(7), plain = eval(8) }
+    ]])
+    H.match(r.stopped.str, "^a ", false)
+    H.has(r.stopped.groups, "XynoLineNrStopped")
+    H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrAbs"), "absolute number not dim")
+    H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrBelow"), "distance not dim")
+    H.has(r.plain.groups, "XynoLineNrAbs")
+    -- and the line loses the highlight when the debugger moves on
+    local after = c:lua([[
+      vim.fn.sign_unplace("dap_pos")
+      vim.wait(100)
+      vim.cmd("redraw!")
+      local e = vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = 7, highlights = true })
+      return vim.tbl_map(function(h) return h.group end, e.highlights)
+    ]])
+    H.not_ok(vim.tbl_contains(after, "XynoLineNrStopped"))
+  end)
+
   it("coverage signs", function()
     local c = start()
     local dir = H.tmpdir()
@@ -392,17 +424,155 @@ describe("what shares the gutter keeps working", function()
   end)
 end)
 
+-- ------------------------------------------------------------------ diff windows
+
+--- textoff, 'relativenumber' and gutter of every diff window of the tab, left to right
+local DIFF_WINS = [[
+  vim.cmd("redraw!")
+  local out = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.wo[w].diff then
+      local info = vim.fn.getwininfo(w)[1]
+      local cells = {}
+      for col = 0, info.textoff - 1 do
+        cells[#cells + 1] = vim.fn.screenstring(info.winrow + (info.winbar or 0) + 1, info.wincol + col)
+      end
+      out[#out + 1] = {
+        textoff = info.textoff,
+        rnu = vim.wo[w].relativenumber,
+        width = info.width,
+        col = info.wincol,
+        row2 = table.concat(cells),
+        buftype = vim.bo[vim.api.nvim_win_get_buf(w)].buftype,
+      }
+    end
+  end
+  table.sort(out, function(a, b) return a.col < b.col end)
+  return out
+]]
+
+local function git_file(lines)
+  local dir = H.tmpdir()
+  local text = {}
+  for i = 1, lines do
+    text[i] = "fn f" .. i .. "() {}"
+  end
+  vim.fn.writefile(text, dir .. "/s.conf")
+  H.git(dir, "init", "-q")
+  H.git(dir, "add", "s.conf")
+  H.git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "i")
+  text[30] = "fn changed() {}"
+  vim.fn.writefile(text, dir .. "/s.conf")
+  return dir .. "/s.conf"
+end
+
+local function diffthis(c)
+  c:lua(
+    [[
+    vim.cmd.edit(...)
+    require("lazy").load({ plugins = { "gitsigns.nvim" } })
+    vim.wait(5000, function() return (vim.b.gitsigns_status_dict or {}).changed == 1 end, 20)
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    vim.cmd("Gitsigns diffthis HEAD")
+  ]],
+    git_file(40)
+  )
+  local wins
+  local ok = vim.wait(8000, function()
+    wins = c:lua(DIFF_WINS)
+    return #wins == 2 and wins[1].textoff == wins[2].textoff and wins[1].rnu and wins[2].rnu
+  end, 20)
+  H.ok(ok, "both diff sides alike: " .. vim.inspect(wins))
+  -- put the bound cursors of both sides on line 1
+  c:input("Ggg")
+  vim.wait(200)
+  return c:lua(DIFF_WINS)
+end
+
+describe("diff windows: both sides in the same format", function()
+  it("gitsigns diffthis: the revision buffer (buftype=nowrite) has the same numbers", function()
+    local c = start({ cols = 180 })
+    local wins = diffthis(c)
+    H.eq("nowrite", wins[1].buftype)
+    H.eq({ 14, 14 }, { wins[1].textoff, wins[2].textoff })
+    -- screen row 2 of each side: diff mode folds the unchanged lines, so it is line 24, one fold below the cursor
+    -- (the last two cells are the git sign, which only the working side has)
+    H.eq(both(24, 1):sub(1, -3), vim.fn.strcharpart(wins[1].row2, 0, 12))
+    H.eq(both(24, 1):sub(1, -3), vim.fn.strcharpart(wins[2].row2, 0, 12))
+    c:cmd("XynoLineNumbers hybrid")
+    local after = c:lua(DIFF_WINS)
+    H.eq(after[1].textoff, after[2].textoff, "hybrid")
+  end)
+
+  it("a narrow pair (49 and 50 columns): both sides fall back together", function()
+    local c = start({ cols = 100 })
+    local wins
+    c:lua([[vim.cmd.edit(...); vim.api.nvim_win_set_cursor(0, { 1, 0 })]], git_file(40))
+    c:cmd("vertical diffsplit " .. git_file(40))
+    H.wait_for(function()
+      wins = c:lua(DIFF_WINS)
+      return #wins == 2 and wins[1].textoff == wins[2].textoff
+    end, 5000, "alike: " .. vim.inspect(wins))
+    H.ok((wins[1].width < 50) ~= (wins[2].width < 50), "one side each side of min_width: " .. vim.inspect(wins))
+    H.eq(wins[1].row2, wins[2].row2)
+    -- diffoff: each window decides by its own width again
+    c:cmd("diffoff!")
+    H.wait_for(function()
+      local t = c:lua([[
+        vim.cmd("redraw!")
+        return vim.tbl_map(function(w) return vim.fn.getwininfo(w)[1].textoff end, vim.api.nvim_tabpage_list_wins(0))
+      ]])
+      table.sort(t)
+      return vim.deep_equal(t, { 11, 14 })
+    end, 3000, "own widths after diffoff")
+  end)
+
+  it("'diffthis' and 'diffoff' on a scratch buffer (:DiffOrig) switch the numbers on and off", function()
+    local c = start({ cols = 180 })
+    c:file(50, 1)
+    c:cmd("vertical new | setlocal buftype=nofile | call setline(1, ['fn f1() {}', 'x'])")
+    H.wait_for(function()
+      return c:rnu() == false
+    end, 3000, "scratch without diff: left alone")
+    c:cmd("diffthis")
+    H.wait_for(function()
+      return c:rnu()
+    end, 3000, "numbers in diff mode")
+    c:cmd("diffoff")
+    H.wait_for(function()
+      return c:rnu() == false
+    end, 3000, "and gone after diffoff")
+  end)
+
+  it("a gitsigns revision buffer without diff mode (:Gitsigns show) is code too", function()
+    local c = start()
+    c:lua(
+      [[
+      vim.cmd.edit(...)
+      require("lazy").load({ plugins = { "gitsigns.nvim" } })
+      vim.wait(5000, function() return (vim.b.gitsigns_status_dict or {}).changed == 1 end, 20)
+      vim.cmd("Gitsigns show HEAD")
+    ]],
+      git_file(40)
+    )
+    H.wait_for(function()
+      return c:lua("return vim.api.nvim_buf_get_name(0)"):find("^gitsigns://") and c:rnu()
+    end, 8000, "revision buffer numbered")
+    H.eq(14, c:textoff())
+  end)
+end)
+
 -- ------------------------------------------------------------------ widths
 
 describe("fixed column widths", function()
-  it("9, 99, 999, 9999 and 100000 lines: the same text column in every numbered mode", function()
+  it("9, 99, 999, 9999 and 100000 lines: the same text column in every mode", function()
     local c = start()
     local seen = {}
     for _, n in ipairs({ 9, 99, 999, 9999, 100000 }) do
       c:file(n, math.min(n, 5), "f" .. n .. ".conf")
-      for mode, width in pairs({ both = 14, hybrid = 11, absolute = 11, interval = 11, relative = 11 }) do
+      for _, mode in ipairs({ "both", "hybrid", "absolute", "interval", "relative", "off" }) do
         c:cmd("XynoLineNumbers " .. mode)
-        H.eq(width, c:textoff(), n .. " lines, " .. mode)
+        H.eq(14, c:textoff(), n .. " lines, " .. mode)
       end
       c:cmd("XynoLineNumbers both")
       c:lua("vim.cmd('normal! G')")
@@ -429,6 +599,24 @@ describe("fixed column widths", function()
     H.eq(11, c:textoff())
     c:file(12345, 1, "b.conf")
     H.eq(13, c:textoff())
+  end)
+
+  it("a tall window: a 9-line file and a long one have the same text column", function()
+    local c = start({ lines = 130 })
+    c:file(500, 1)
+    local long = c:textoff()
+    c:file(9, 1, "short.conf")
+    H.eq(long, c:textoff())
+  end)
+
+  it("stable_width = false keeps each mode as narrow as it can be", function()
+    local c = start({ cmd = { "let g:xynovim_line_numbers = { 'stable_width': v:false }" } })
+    c:file(200, 6)
+    H.eq(14, c:textoff())
+    c:cmd("XynoLineNumbers hybrid")
+    H.eq(11, c:textoff())
+    c:cmd("XynoLineNumbers off")
+    H.eq(6, c:textoff())
   end)
 end)
 
@@ -464,11 +652,18 @@ end)
 -- ------------------------------------------------------------------ narrow windows
 
 describe("narrow windows", function()
-  it("a narrow window keeps room for the code: at most four number cells", function()
-    local c = start({ cols = 60 })
-    c:file(200, 6)
-    H.eq(rows("both", 8, 6, 4), c:gutter(8))
-    H.eq(12, c:textoff())
+  it("9999 and 100000 lines in a narrow window: the same text column, in every mode", function()
+    for _, cols in ipairs({ 60, 40 }) do
+      local c = start({ cols = cols })
+      local want = cols == 60 and 14 or 11
+      for _, n in ipairs({ 9, 9999, 100000 }) do
+        c:file(n, 5, "f" .. n .. ".conf")
+        for _, mode in ipairs({ "both", "hybrid", "absolute", "off" }) do
+          c:cmd("XynoLineNumbers " .. mode)
+          H.eq(want, c:textoff(), ("%d columns, %d lines, %s"):format(cols, n, mode))
+        end
+      end
+    end
   end)
 
   it("'both' shows hybrid below min_width and comes back", function()
@@ -476,7 +671,7 @@ describe("narrow windows", function()
     c:file(200, 6)
     c:cmd("vsplit")
     H.wait_for(function()
-      return vim.deep_equal(rows("hybrid", 8, 6, 4), c:gutter(8))
+      return vim.deep_equal(rows("hybrid", 8, 6, 6), c:gutter(8))
     end, 3000, "hybrid in a 40-column window: " .. vim.inspect(c:gutter(8)))
     c:cmd("only")
     H.wait_for(function()
@@ -488,7 +683,7 @@ describe("narrow windows", function()
     local c = start({ cmd = { "let g:xynovim_line_numbers = { 'min_width': 0 }" } })
     c:file(200, 6)
     c:cmd("vsplit")
-    H.eq(rows("both", 8, 6, 4), c:gutter(8))
+    H.eq(rows("both", 8, 6), c:gutter(8))
   end)
 end)
 
@@ -504,7 +699,7 @@ describe("smart switching", function()
         c:input(key)
         c:wait_mode(key)
         H.eq(rows("absolute", 8, 6), c:gutter(8), mode .. " in " .. key)
-        H.eq(11, c:textoff())
+        H.eq(14, c:textoff())
         c:input("<Esc>")
         c:wait_mode("n")
         H.eq(rows(mode, 8, 6), c:gutter(8), mode .. " after " .. key)
@@ -651,24 +846,46 @@ describe("special windows keep their look", function()
     local s =
       c:lua("return vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = 3 }).str")
     H.eq(both(3, 47), s)
+    -- a header more than 99 lines above: the distance takes room from the absolute number's padding
+    c:file(400, 250, "long.conf")
+    local far =
+      c:lua("return vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = 1 }).str")
+    H.eq("      1 249   ", far)
+    H.eq(vim.api.nvim_strwidth(both(1, 1)), vim.api.nvim_strwidth(far), "same width")
+    -- no room left at all (six digits and three): a mark, not a blank
+    c:file(100300, 100300, "huge.conf")
+    local full =
+      c:lua("return vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = 100000 }).str")
+    H.eq(both(100000, "++"), full)
   end)
 
-  it("a big file (native column) follows the mode too", function()
+  it("a big file (snacks bigfile) has the same gutter as any other file, in every mode", function()
     local c = start()
     local lines = {}
     for i = 1, 30000 do
       lines[i] = "// " .. string.rep("x", 70) .. i
     end
-    c:file(lines, 5, "big.rs")
+    c:file(lines, 6, "big.rs")
     H.eq("bigfile", c:lua("return vim.bo.filetype"))
-    H.ok(c:rnu())
-    c:cmd("XynoLineNumbers absolute")
-    H.not_ok(c:rnu())
-    c:cmd("XynoLineNumbers off")
-    H.eq(false, c:lua("return vim.wo.number"))
-    c:cmd("XynoLineNumbers both")
-    H.eq(true, c:lua("return vim.wo.number"))
-    H.ok(c:rnu())
+    local function check(mode, count)
+      count = count or 12
+      c:cmd("XynoLineNumbers " .. mode)
+      c:lua("vim.fn.winrestview({ topline = 1, lnum = 6, col = 0 })")
+      H.wait_for(function()
+        return vim.deep_equal(rows(mode, count, 6), c:gutter(count))
+      end, 3000, mode)
+      H.eq(14, c:textoff(), mode)
+    end
+    for _, mode in ipairs({ "both", "hybrid", "relative", "absolute", "interval", "off", "both" }) do
+      check(mode)
+    end
+    -- to a normal file and back: the text does not jump, and the window option comes back
+    c:file(200, 6)
+    H.eq(14, c:textoff())
+    c:cmd("buffer big.rs")
+    check("both")
+    c:cmd("split")
+    check("interval", 9) -- half the height
   end)
 
   it("'nonumber' set by hand stays", function()
@@ -850,6 +1067,10 @@ describe("colours", function()
         seen[#seen + 1] = ("%s %.2f"):format(group, r)
         H.ok(r >= floor, ("%s: %.2f:1"):format(group, r))
       end
+      require("lazy").load({ plugins = { "nvim-dap" } })
+      local band = hl("DapStoppedLine").bg
+      local stopped = ratio(hl("XynoLineNrStopped").fg, band)
+      H.ok(stopped >= math.max(floor, 4.5), ("stopped line numbers on its band: %.2f:1"):format(stopped))
       local cur = hl("XynoLineNrCurrent")
       local r_line, r_bg = ratio(cur.fg, line), ratio(cur.fg, bg)
       H.ok(r_line >= math.max(floor, 4.5), ("current on the caret row: %.2f:1"):format(r_line))

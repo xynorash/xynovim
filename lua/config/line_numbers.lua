@@ -4,14 +4,21 @@
 --   :XynoLineNumbers [both|hybrid|relative|absolute|interval|off|cycle|toggle|status|reset]
 --   <leader>uL  cycle the modes          <leader>ul  line numbers off / back on
 --
--- Only code/file windows are touched: a normal or acwrite buffer in a non-floating window. Neo-tree,
--- terminals, the dashboard, pickers, test / debug panels, quickfix, help and floats keep their gutter.
+-- Only code/file windows are touched: a normal or acwrite buffer in a non-floating window, plus both sides of
+-- a diff (the old side of ':Gitsigns diffthis' is a "nowrite" buffer) and gitsigns / fugitive / diffview
+-- revision buffers. Neo-tree, terminals, the dashboard, pickers, test / debug panels, quickfix, help and
+-- floats keep their gutter.
 --
 -- The gutter is still LazyVim's / snacks' statuscolumn (signs, breakpoints, git, coverage, folds and the fold
 -- click): this module only replaces the number segment in its output, so wrapped and virtual lines keep
--- getting no number. The number column has a FIXED width (at least `min_digits`, and for the relative
--- column a width taken from the window height), so the text does not move while the cursor moves, when the
--- smart switching kicks in, or between files of up to 999999 lines.
+-- getting no number. Big files (snacks' bigfile empties 'statuscolumn') get it back, so their gutter is the
+-- same as everywhere else.
+--
+-- The number column has a FIXED width: at least `min_digits` for the position, a width taken from the window
+-- height for the distance, and every mode (also "off") is padded to it (`stable_width`). So the text does not
+-- move while the cursor moves, when the mode changes, when the smart switching kicks in, or between files of
+-- up to 999999 lines. Below `min_width` columns, where "both" cannot show, all modes use the narrower
+-- single column. Diff windows are laid out by the narrowest of them, so both sides match.
 --
 -- Smart switching (hybrid and relative): plain absolute numbers in insert mode and in unfocused windows,
 -- relative again afterwards (the same idea as nvim-numbertoggle). Implemented by switching the window's
@@ -26,8 +33,8 @@
 --     smart_cmdline = false,  -- hybrid/relative: absolute while a ":" command is typed (for :10,20d ranges)
 --     interval = 10,          -- "interval": every n-th line, the current one and the last one
 --     min_width = 50,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
---     min_digits = 6,         -- width of the number column (files with more lines get a wider one); windows
---                             -- narrower than 70 columns use at most 4, to leave room for the code
+--     min_digits = 6,         -- width of the number column (files with more lines get a wider one)
+--     stable_width = true,    -- every mode as wide as "both"; false: each mode as narrow as it can be
 --     marker = nil,           -- what marks the current line in the relative column of "both" (default ▸, > in ascii mode)
 --     exclude_filetypes = {}, -- more filetypes to leave alone
 --   }
@@ -62,6 +69,7 @@ local DEFAULTS = {
   interval = 10,
   min_width = 50,
   min_digits = 6,
+  stable_width = true,
   marker = false,
   exclude_filetypes = {},
 }
@@ -93,6 +101,9 @@ local CHECK = {
   end,
   min_digits = function(v)
     return int(v, 1, 12)
+  end,
+  stable_width = function(v)
+    return type(v) == "boolean"
   end,
   marker = function(v)
     return type(v) == "string" and api.nvim_strwidth(v) == 1
@@ -225,22 +236,59 @@ local function put(win, name, value)
   end
 end
 
---- "code" for a window this module manages, "bigfile" for snacks' big files (native number column, only the
---- options are set), nil for everything else (special windows keep their look).
----@return "code"|"bigfile"|nil
+--- buffers that show a revision of a file (not plain "nowrite" buffers, which can be anything)
+local REVISION = { "^gitsigns://", "^fugitive://", "^diffview://" }
+
+local function is_revision(name)
+  for _, pattern in ipairs(REVISION) do
+    if name:find(pattern) then
+      return true
+    end
+  end
+  return false
+end
+
+--- "code" for a window this module manages, nil for everything else (special windows keep their look).
+---@return "code"|nil
 function M.kind(win)
   local buf = api.nvim_win_get_buf(win)
-  local ft = vim.bo[buf].filetype
   local bt = vim.bo[buf].buftype
-  if (bt ~= "" and bt ~= "acwrite") or excluded[ft] or vim.fn.win_gettype(win) == "popup" then
+  if excluded[vim.bo[buf].filetype] or vim.fn.win_gettype(win) == "popup" then
     return nil
   end
-  return ft == "bigfile" and "bigfile" or "code"
+  if bt == "" or bt == "acwrite" then
+    return "code"
+  end
+  -- a diff shows code on both sides: gitsigns' old side is "nowrite", a :DiffOrig scratch buffer "nofile"
+  if (bt == "nowrite" or bt == "nofile") and get(win, "diff") then
+    return "code"
+  end
+  return bt == "nowrite" and is_revision(api.nvim_buf_get_name(buf)) and "code" or nil
+end
+
+--- What decides the layout of a window: its width and its buffer's line count. For a diff window the
+--- narrowest and the longest of the tab's diff windows, so that both sides get the same gutter.
+local function layout_of(win)
+  local width = api.nvim_win_get_width(win)
+  local lines = api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+  if get(win, "diff") then
+    for _, other in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(win))) do
+      if other ~= win and get(other, "diff") and vim.fn.win_gettype(other) ~= "popup" then
+        width = math.min(width, api.nvim_win_get_width(other))
+        lines = math.max(lines, api.nvim_buf_line_count(api.nvim_win_get_buf(other)))
+      end
+    end
+  end
+  return width, lines
+end
+
+local function too_narrow(width)
+  return width < cfg.min_width
 end
 
 --- The mode as this window shows it before the smart switching: "both" in a narrow window is "hybrid".
 function M.effective_mode(win)
-  if state.mode == "both" and api.nvim_win_get_width(win) < cfg.min_width then
+  if state.mode == "both" and too_narrow((layout_of(win))) then
     return "hybrid"
   end
   return state.mode
@@ -273,25 +321,17 @@ function M.apply(win, leaving)
   if not api.nvim_win_is_valid(win) then
     return
   end
-  local kind = M.kind(win)
-  if not kind then
+  if not M.kind(win) then
     -- a split from a code window inherits 'relativenumber': special windows keep their current look
     if get(win, "relativenumber") and not vim.go.relativenumber then
       put(win, "relativenumber", false)
     end
     return
   end
-  if kind == "bigfile" then
-    -- snacks cleared 'statuscolumn' there: the native column, so "both" can only look like "hybrid"
-    local buf = api.nvim_win_get_buf(win)
-    if state.mode == "off" then
-      put(win, "number", false)
-      vim.b[buf].xyno_ln_hidden = true
-    elseif vim.b[buf].xyno_ln_hidden then
-      put(win, "number", true)
-    end
-    put(win, "relativenumber", state.mode ~= "interval" and want_rnu(win, leaving))
-    return
+  -- snacks' bigfile empties 'statuscolumn' (the native column can show neither "both" nor "interval", and
+  -- it is narrower): the column costs the same per screen line in a big file as in a small one
+  if vim.bo[api.nvim_win_get_buf(win)].filetype == "bigfile" and get(win, "statuscolumn") == "" then
+    put(win, "statuscolumn", M.STATUSCOLUMN)
   end
   -- 'number' is left to the user (:set nonumber hides the numbers in one window)
   put(win, "relativenumber", get(win, "number") and want_rnu(win, leaving) or false)
@@ -320,36 +360,41 @@ local function pad(n, width)
   return string.rep(" ", width - #s) .. s
 end
 
---- windows narrower than this pad the number column to NARROW_DIGITS at most
-local NARROW_WIDTH, NARROW_DIGITS = 70, 4
-
---- width of the absolute / single number column, and of the relative column of "both"
+--- the width of the position column and of the distance column of "both"
 function M.widths(win)
-  local buf = api.nvim_win_get_buf(win)
-  local lines = api.nvim_buf_line_count(buf)
-  local min = cfg.min_digits
-  if api.nvim_win_get_width(win) < NARROW_WIDTH then
-    min = math.min(min, NARROW_DIGITS)
-  end
-  local abs = math.max(min, #tostring(lines))
-  -- the largest distance the window can show: its height or the file, whichever is less
-  local rel = math.max(2, #tostring(math.max(1, math.min(api.nvim_win_get_height(win), lines) - 1)))
+  local _, lines = layout_of(win)
+  local abs = math.max(cfg.min_digits, #tostring(lines))
+  -- the largest distance the window can show (by its height alone: the file length must not move the text)
+  local rel = math.max(2, #tostring(math.max(1, api.nvim_win_get_height(win) - 1)))
   return abs, rel
+end
+
+--- The cells the single-column modes (and "off") take: with `stable_width` as many as "both", where "both"
+--- can show at all.
+function M.column_width(win)
+  local abs, rel = M.widths(win)
+  if cfg.stable_width and not too_narrow((layout_of(win))) then
+    return abs + 1 + rel
+  end
+  return abs
 end
 
 local function hl(group, text)
   return "%#" .. group .. "#" .. text
 end
 
---- Is this the debugger's stopped line? Its sign (nvim-dap's DapStopped) is in the column snacks rendered.
---- The sign's text is read each time: it is redefined after nvim-dap loads, so a cached one went stale.
-local function stopped(base)
+--- Is this the line the debugger stopped on? Asked of the signs of the line, not of the rendered column:
+--- there a mark (or a sign of higher priority) may be drawn instead of nvim-dap's DapStopped.
+local function stopped(buf, lnum)
   if not package.loaded["dap"] then
     return false
   end
-  local def = vim.fn.sign_getdefined("DapStopped")[1]
-  local text = def and def.text and vim.trim(def.text)
-  return text ~= nil and text ~= "" and base:find(text, 1, true) ~= nil
+  for _, sign in ipairs(vim.fn.sign_getplaced(buf, { group = "*", lnum = lnum })[1].signs) do
+    if sign.name == "DapStopped" then
+      return true
+    end
+  end
+  return false
 end
 
 --- The number segment of one buffer line (no trailing space): statusline syntax.
@@ -367,9 +412,18 @@ function M.segment(style, lnum, relnum, above, abs_width, rel_width, opts)
   local abs = opts.stopped and "XynoLineNrStopped" or "XynoLineNrAbs"
   local side = opts.stopped and "XynoLineNrStopped" or above and "XynoLineNrAbove" or "XynoLineNrBelow"
   if style == "both" then
-    -- (a distance wider than the column only happens for treesitter-context's lines far above)
-    local rel = #tostring(relnum) <= rel_width and pad(relnum, rel_width) or string.rep(" ", rel_width)
-    return hl(abs, pad(lnum, abs_width)) .. " " .. hl(side, rel)
+    -- a distance wider than its column only happens for treesitter-context's lines far above the window: it
+    -- takes room from the padding of the position, so the width stays; "++" when there is none left
+    local position, distance = abs_width, rel_width
+    local need = #tostring(relnum)
+    if need > rel_width then
+      if #tostring(lnum) + need <= abs_width + rel_width then
+        position, distance = abs_width + rel_width - need, need
+      else
+        relnum = "++"
+      end
+    end
+    return hl(abs, pad(lnum, position)) .. " " .. hl(side, pad(relnum, distance))
   elseif style == "hybrid" or style == "relative" then
     return hl(side, pad(relnum, abs_width))
   elseif style == "interval" then
@@ -407,13 +461,21 @@ function M.statuscolumn()
     style = M.effective_mode(win)
   end
   local segment = ""
-  if style ~= "off" then
+  if style == "off" then
+    if cfg.stable_width then
+      segment = "%=" .. hl("XynoLineNrAbs", string.rep(" ", M.column_width(win))) .. "%* "
+    end
+  else
     local lnum, relnum = vim.v.lnum, vim.v.relnum
+    local buf = api.nvim_win_get_buf(win)
     local abs_width, rel_width = M.widths(win)
+    if style ~= "both" then
+      abs_width = M.column_width(win)
+    end
     local above = relnum ~= 0 and lnum < api.nvim_win_get_cursor(win)[1]
     segment = M.segment(style, lnum, relnum, above, abs_width, rel_width, {
-      last = style == "interval" and api.nvim_buf_line_count(api.nvim_win_get_buf(win)) or nil,
-      stopped = stopped(base),
+      last = style == "interval" and api.nvim_buf_line_count(buf) or nil,
+      stopped = stopped(buf, lnum),
     })
     segment = "%=" .. segment .. "%* "
   end
@@ -497,8 +559,6 @@ function M.describe()
       shown = "off ('nonumber' set in this window)"
     end
     lines[#lines + 1] = ("this window: shows %s; column widths: number %d, relative %d"):format(shown, abs, rel)
-  elseif kind == "bigfile" then
-    lines[#lines + 1] = "this window: big file, native number column"
   else
     lines[#lines + 1] = "this window: special window, left as it is"
   end
@@ -510,9 +570,10 @@ function M.describe()
     onoff(cfg.smart_unfocused),
     onoff(cfg.smart_cmdline)
   )
-  lines[#lines + 1] = ('interval: every %d lines; "both" shows "hybrid" below %d columns'):format(
+  lines[#lines + 1] = ('interval: every %d lines; "both" shows "hybrid" below %d columns; stable width %s'):format(
     cfg.interval,
-    cfg.min_width
+    cfg.min_width,
+    onoff(cfg.stable_width)
   )
   lines[#lines + 1] = "state file: " .. M.state_file()
   return table.concat(lines, "\n")
@@ -602,14 +663,22 @@ local function autocommands()
     end,
   })
   au("OptionSet", {
-    pattern = "buftype",
+    pattern = { "buftype", "diff" },
     callback = function()
-      vim.schedule(M.apply_all)
+      vim.schedule(function()
+        M.apply_all(true) -- a diff window changes the layout of the other diff windows too
+      end)
     end,
   })
   au("WinResized", {
     callback = function()
-      for _, win in ipairs(vim.v.event.windows or {}) do
+      local wins = vim.v.event.windows or {}
+      for _, win in ipairs(wins) do
+        if api.nvim_win_is_valid(win) and get(win, "diff") then
+          return M.apply_all(true) -- the layout of a diff window depends on the others
+        end
+      end
+      for _, win in ipairs(wins) do
         M.apply(win)
         reset_width(win)
       end
