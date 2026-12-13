@@ -46,7 +46,6 @@ jobs:
         run: scripts\bootstrap.ps1
 
       - name: Loop
-        env:
         run: |
           $d = Join-Path $env:RUNNER_TEMP 'diag'
           New-Item -ItemType Directory -Force -Path $d | Out-Null
