@@ -103,6 +103,7 @@ for _, name in ipairs(TOOLS) do
     and pkg:is_installed()
     and pkg:get_installed_version() ~= pkg:get_latest_version()
   if ok and (stale or not pkg:is_installed()) and not pkg:is_installing() then
+    mason_repair.links(pkg, vim.fn.stdpath("data") .. "/mason")
     say("installing Mason package " .. name)
     pkg:install()
   end
