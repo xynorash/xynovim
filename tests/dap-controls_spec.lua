@@ -1,0 +1,240 @@
+-- xyno-timeout: 300
+-- Debug keys and the step bar (config/dap_controls.lua): the standard keys (F5 F9 F10 F11 S-F11 S-F5, JetBrains
+-- F7 F8) drive a REAL codelldb session through nvim's own input, and the winbar shows the controls while the
+-- session lives, fits a narrow window and is clickable.
+local H = require("xynotest.helpers")
+local C = require("config.dap_controls")
+
+local KEYS = { "<F5>", "<S-F5>", "<F6>", "<F7>", "<F8>", "<S-F8>", "<F9>", "<F10>", "<F11>", "<S-F11>" }
+-- what a terminal without the kitty keyboard protocol sends for Shift-F<n>
+local ALIASES = { ["<S-F5>"] = "<F17>", ["<S-F11>"] = "<F23>", ["<S-F8>"] = "<F20>" }
+
+describe("debug keys", function()
+  it("are mapped from the start, in both spellings a terminal can send", function()
+    H.very_lazy()
+    for _, key in ipairs(KEYS) do
+      for _, lhs in ipairs({ key, ALIASES[key] }) do
+        local map = vim.fn.maparg(lhs, "n", false, true)
+        H.match(map.desc or "", "^Debug: ", false, lhs .. " is not mapped")
+        H.match(vim.fn.maparg(lhs, "i", false, true).desc or "", "^Debug: ", false, lhs .. " in insert mode")
+      end
+    end
+  end)
+end)
+
+describe("step bar (pure)", function()
+  local function text(parts)
+    local t = {}
+    for _, p in ipairs(parts) do
+      t[#t + 1] = p[1]
+    end
+    return table.concat(t)
+  end
+
+  it("names every control with its key, and drops words before controls in a narrow window", function()
+    local full = text(C.parts("stopped", "breakpoint", 200))
+    for _, want in ipairs({ "Stopped: breakpoint", "F5 Continue", "F10 Over", "F11 Into", "S-F11 Out", "S-F5 Stop" }) do
+      H.match(full, want, true)
+    end
+    -- a Ghostty window opens at 93 columns: every control keeps its name there
+    local ghostty = text(C.parts("stopped", "breakpoint", 93))
+    for _, want in ipairs({ "breakpoint", "F5 Continue", "F10 Over", "F11 Into", "S-F11 Out", "Restart", "S-F5 Stop" }) do
+      H.match(ghostty, want, true)
+    end
+    H.ok(vim.api.nvim_strwidth(ghostty) <= 93)
+    for _, width in ipairs({ 80, 60, 40, 24 }) do
+      local parts = C.parts("stopped", "breakpoint", width)
+      local shown, actions = text(parts), 0
+      H.ok(vim.api.nvim_strwidth(shown) <= width, width .. " columns: " .. shown)
+      for _, p in ipairs(parts) do
+        actions = actions + (p[2] and 1 or 0)
+      end
+      H.eq(6, actions, "every control stays at " .. width)
+    end
+    H.match(text(C.parts("running", nil, 200)), "F6 Pause", true)
+  end)
+end)
+
+local S
+
+local function need()
+  H.need_rust()
+  if not H.mason_bin("codelldb") then
+    H.skip_file("Mason's codelldb is not installed")
+  end
+  H.known_issue_live_debug()
+end
+
+local MAIN = table.concat({
+  "fn double(v: u32) -> u32 {",
+  "    let twice = v * 2;", -- 2
+  "    twice",
+  "}",
+  "",
+  "fn main() {",
+  "    let a = 1;", -- 7
+  "    let b = double(a);", -- 8
+  "    let c = b + 1;", -- 9
+  "    let d = c + 1;", -- 10
+  "    std::thread::sleep(std::time::Duration::from_secs(30));", -- 11
+  "    println!(\"{d}\");",
+  "}",
+  "",
+}, "\n")
+
+local function session_setup()
+  need()
+  if not S then
+    local dir = vim.uv.fs_realpath(H.tmpdir())
+    vim.fn.mkdir(dir .. "/src", "p")
+    vim.fn.writefile({ "[package]", 'name = "keys"', 'version = "0.1.0"', 'edition = "2021"' }, dir .. "/Cargo.toml")
+    vim.fn.writefile(vim.split(MAIN, "\n"), dir .. "/src/main.rs")
+    local b = vim.system({ "cargo", "build" }, { cwd = dir, text = true }):wait(180000)
+    H.eq(0, b.code, "building: " .. (b.stderr or ""))
+    S = { dir = dir, main = dir .. "/src/main.rs", bin = dir .. "/target/debug/keys" .. (H.is_win and ".exe" or "") }
+  end
+  vim.cmd("silent! only")
+  vim.o.columns, vim.o.lines = 120, 40
+  vim.cmd.cd(vim.fn.fnameescape(S.dir))
+  vim.cmd.edit(vim.fn.fnameescape(S.main))
+  H.very_lazy()
+  return S
+end
+
+local function press(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "mx", false)
+end
+
+local function at(line, timeout)
+  local dap = require("dap")
+  H.wait_for(function()
+    local s = dap.session()
+    return s and s.stopped_thread_id and s.current_frame and s.current_frame.line == line
+  end, timeout or 30000, "a stop on line " .. line)
+  return dap.session()
+end
+
+local function bar_windows()
+  return vim.tbl_filter(C.has_bar, vim.api.nvim_list_wins())
+end
+
+local function bar_text(win)
+  return vim.api.nvim_eval_statusline(C.winbar(), { winid = win, use_winbar = true }).str
+end
+
+after_each(function()
+  local ok, dap = pcall(require, "dap")
+  if ok then
+    pcall(function()
+      dap.terminate()
+      require("dap.breakpoints").clear()
+      H.wait_for(function()
+        return dap.session() == nil
+      end, 15000, "the session to end")
+    end)
+  end
+end)
+
+describe("debug keys and step bar (real codelldb)", function()
+  local function start()
+    local s0 = session_setup()
+    require("lazy").load({ plugins = { "nvim-dap", "mason-nvim-dap.nvim" } })
+    require("lazy.core.config").plugins["mason-nvim-dap.nvim"].opts.handlers.codelldb({
+      name = "codelldb",
+      adapters = require("mason-nvim-dap.mappings.adapters").codelldb,
+      configurations = require("mason-nvim-dap.mappings.configurations").codelldb,
+      filetypes = require("mason-nvim-dap.mappings.filetypes").codelldb,
+    })
+    local dap = require("dap")
+    -- F5 without a session starts the first launch configuration the user picks
+    local select = vim.ui.select
+    local program = vim.fn.input
+    vim.ui.select = function(items, _, on_choice)
+      on_choice(items[1])
+    end
+    vim.fn.input = function()
+      return s0.bin
+    end
+    vim.api.nvim_win_set_cursor(0, { 7, 0 })
+    press("<F9>")
+    H.eq(1, vim.tbl_count(require("dap.breakpoints").get()), "F9 sets a breakpoint")
+    press("<F5>")
+    local ok, err = pcall(at, 7, 90000)
+    vim.ui.select, vim.fn.input = select, program
+    assert(ok, err)
+    return dap
+  end
+
+  it("F5 F9 F10 F11 S-F11 drive the program; the bar is there while stopped", function()
+    start()
+    press("<F10>")
+    at(8)
+    local win = vim.api.nvim_get_current_win()
+    H.wait_for(function()
+      return #bar_windows() == 1
+    end, 5000, "no step bar")
+    win = bar_windows()[1]
+    H.eq(S.main, vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)))
+    H.match(bar_text(win), "F10", true)
+    H.match(bar_text(win), "Stopped", true)
+    -- the grid shows it (the first row of the window)
+    vim.cmd("redraw!")
+    local pos = vim.api.nvim_win_get_position(win)
+    local row = {}
+    for col = 1, vim.api.nvim_win_get_width(win) do
+      row[#row + 1] = vim.fn.screenstring(pos[1] + 1, pos[2] + col)
+    end
+    H.match(table.concat(row), "F5 Continue", true)
+    press("<F11>")
+    at(2)
+    press("<S-F11>")
+    at(8)
+    press("<F8>") -- JetBrains step over
+    at(9)
+    -- a click on "Over" in the bar (the handler the winbar names)
+    _G.XynoDapClick(2, 1, "l", "")
+    at(10)
+  end)
+
+  it("F6 pauses a running program, S-F5 stops it and the bar goes", function()
+    local dap = start()
+    press("<F5>") -- runs into the 30 s sleep
+    H.wait_for(function()
+      local s = dap.session()
+      return s and not s.stopped_thread_id
+    end, 20000, "the program to run")
+    local win
+    H.wait_for(function()
+      win = bar_windows()[1]
+      return win and bar_text(win):find("Running", 1, true)
+    end, 5000, "no running bar")
+    press("<F6>")
+    H.wait_for(function()
+      local s = dap.session()
+      return s and s.stopped_thread_id
+    end, 20000, "F6 to pause")
+    press("<S-F5>")
+    H.wait_for(function()
+      return dap.session() == nil
+    end, 20000, "S-F5 to end the session")
+    H.wait_for(function()
+      return #bar_windows() == 0
+    end, 5000, "the bar stayed after the session")
+  end)
+
+  it("keeps a winbar the window had before", function()
+    start()
+    H.wait_for(function()
+      return #bar_windows() == 1
+    end, 5000, "no step bar")
+    local win = bar_windows()[1]
+    require("dap").terminate()
+    H.wait_for(function()
+      return #bar_windows() == 0
+    end, 10000, "bar stayed")
+    vim.api.nvim_set_option_value("winbar", "mine", { win = win, scope = "local" })
+    C.refresh()
+    H.eq("mine", vim.api.nvim_get_option_value("winbar", { win = win, scope = "local" }))
+    vim.api.nvim_set_option_value("winbar", "", { win = win, scope = "local" })
+  end)
+end)

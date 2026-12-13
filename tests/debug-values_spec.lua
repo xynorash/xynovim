@@ -20,9 +20,6 @@ after_each(function()
 end)
 
 local S -- { dir, bin, buf, lines = { STOP, LOOP, IN_TEST } }
--- how lldb names `i32`: from DWARF "int", from the MSVC debug information of Windows "i32"
-local INT = H.is_win and "i32" or "int"
-
 local function need()
   H.need_rust()
   if not H.mason_bin("codelldb") then
@@ -272,7 +269,7 @@ describe("value float, hover, inline text (real codelldb)", function()
     vim.api.nvim_win_close(w, true)
     DV.show_value("m")
     lines = H.wait_for(float_lines, 10000, "the map float")
-    H.eq("m : HashMap<String, " .. INT .. ">", lines[1])
+    H.eq("m : HashMap<String, i32>", lines[1])
     H.match(table.concat(lines, "\n"), "size=1", true)
     H.match(table.concat(lines, "\n"), '"a"', true)
     _, w = float_lines()
@@ -563,8 +560,8 @@ describe("variable types (real codelldb)", function()
     launch()
     local s = stopped()
     local v = locals(s)
-    H.eq("Vec<" .. INT .. ">", v.v.type)
-    H.eq("HashMap<String, " .. INT .. ">", v.m.type)
+    H.eq("Vec<i32>", v.v.type)
+    H.eq("HashMap<String, i32>", v.m.type)
     H.eq("Rc<String>", v.rc.type)
     H.eq("Option<i32>", v.some.type)
     wait_gone()

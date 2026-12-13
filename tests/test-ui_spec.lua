@@ -358,6 +358,9 @@ describe("render", function()
 
   it("header: counts, time, profile, coverage; failure summary lists each failed test with file:line", function()
     H.match(r.lines[1], "4 failed  6 passed", true)
+    -- one duration, not the runner's and the wall clock's side by side
+    H.match(r.lines[1], "took 2.500s", true)
+    H.eq(1, select(2, r.lines[1]:gsub("%d+%.%d+s", "")), r.lines[1])
     H.match(r.lines[1], "nextest profile ci", true)
     H.match(r.lines[1], "coverage 87.2%", true)
     H.match(text, "FAIL more::vec_mismatch  src/lib.rs:154  assert_eq!: ports differ", true)

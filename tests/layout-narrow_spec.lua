@@ -108,3 +108,104 @@ describe("dap-ui layouts", function()
     end)
   end)
 end)
+
+describe("the narrow debugger pane (93 columns, a Ghostty default)", function()
+  local function open_ui(cols, lines)
+    vim.o.columns, vim.o.lines = cols, lines
+    vim.cmd("silent! only | enew!")
+    require("lazy").load({ plugins = { "nvim-dap", "nvim-dap-ui" } })
+    narrow.follow_dapui()
+    local dapui = require("dapui")
+    dapui.open({})
+    return dapui
+  end
+
+  local function debugger_windows()
+    local out = {}
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local ft = vim.bo[vim.api.nvim_win_get_buf(w)].filetype
+      if ft:find("^dapui_") or ft == "dap-repl" then
+        out[#out + 1] = { win = w, ft = ft, width = vim.api.nvim_win_get_width(w) }
+      end
+    end
+    return out
+  end
+
+  local function grid_row(win, row)
+    vim.cmd("redraw!")
+    local pos = vim.api.nvim_win_get_position(win)
+    local out = {}
+    for col = 1, vim.api.nvim_win_get_width(win) do
+      out[#out + 1] = vim.fn.screenstring(pos[1] + row, pos[2] + col)
+    end
+    return table.concat(out)
+  end
+
+  local old = { vim.o.columns, vim.o.lines }
+  after_each(function()
+    pcall(function()
+      require("dapui").close({})
+    end)
+    require("config.dap_panel").show("stacks")
+    require("dap.breakpoints").clear()
+    vim.o.columns, vim.o.lines = old[1], old[2]
+  end)
+
+  it("two panes, wide enough for frame names, with every panel one tab away", function()
+    open_ui(93, 30)
+    local panel = require("config.dap_panel")
+    local wins = debugger_windows()
+    H.eq(2, #wins, vim.inspect(wins))
+    for _, w in ipairs(wins) do
+      H.ok(w.width >= 40, w.ft .. " is " .. w.width .. " columns")
+      H.ok(vim.wo[w.win].linebreak, w.ft .. " breaks inside words")
+    end
+    local pane = panel.windows()[1]
+    H.ok(pane, "no tabbed pane")
+    local bar = grid_row(pane, 1)
+    for _, name in ipairs({ "Stack", "Watch", "Br", "Console", "REPL" }) do
+      H.match(bar, name, true)
+    end
+    H.eq("dapui_stacks", vim.bo[vim.api.nvim_win_get_buf(pane)].filetype)
+    -- a click and <Tab> switch the pane
+    _G.XynoDapTabClick(2, 1, "l", "")
+    H.eq("dapui_watches", vim.bo[vim.api.nvim_win_get_buf(pane)].filetype)
+    vim.api.nvim_set_current_win(pane)
+    H.feed("<Tab>")
+    H.eq("dapui_breakpoints", vim.bo[vim.api.nvim_win_get_buf(pane)].filetype)
+    H.feed("<Tab><Tab>")
+    H.eq("dap-repl", vim.bo[vim.api.nvim_win_get_buf(pane)].filetype)
+    H.eq(2, #debugger_windows(), "a tab switch opened or closed windows")
+  end)
+
+  it("the tab names say how many breakpoints there are, and shorten with the pane", function()
+    open_ui(93, 30)
+    local panel = require("config.dap_panel")
+    vim.cmd("enew!")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "a", "b" })
+    require("dap.breakpoints").set({}, vim.api.nvim_get_current_buf(), 1)
+    require("dap.breakpoints").set({}, vim.api.nvim_get_current_buf(), 2)
+    local function text(width)
+      local out = ""
+      for _, l in ipairs(panel.labels(width)) do
+        out = out .. l.text
+      end
+      return out
+    end
+    H.match(text(60), "Breakpoints 2", true)
+    for _, width in ipairs({ 40, 28, 12 }) do
+      H.ok(vim.api.nvim_strwidth(text(width)) <= width, width .. ": " .. text(width))
+      H.eq(5, #panel.labels(width))
+    end
+  end)
+
+  it("a resize across the threshold while open changes the layout", function()
+    open_ui(200, 40)
+    H.ok(#debugger_windows() > 2, "wide layout")
+    vim.o.columns = 93
+    vim.api.nvim_exec_autocmds("VimResized", {})
+    H.wait_for(function()
+      return #debugger_windows() == 2
+    end, 5000, "the narrow layout")
+  end)
+end)

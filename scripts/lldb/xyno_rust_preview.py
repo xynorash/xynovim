@@ -147,6 +147,36 @@ def _bound_stock_loops():
         lldb_providers.unwrap_scalar_wrappers = _unwrap_scalar_wrappers
 
 
+_ESCAPES = {0x09: "\\t", 0x0A: "\\n", 0x0D: "\\r", 0x27: "\\'", 0x5C: "\\\\", 0: "\\0"}
+
+
+def char_summary(valobj, _dict):
+    """A Rust `char` as its literal (`'é'`), not lldb's `U+00E9 'é'`."""
+    code = valobj.GetValueAsUnsigned()
+    if code in _ESCAPES:
+        return "'%s'" % _ESCAPES[code]
+    ch = chr(code) if code < 0x110000 and not 0xD800 <= code <= 0xDFFF else None
+    return "'%s'" % (ch if ch and ch.isprintable() else "\\u{%x}" % code)
+
+
+def bytes_summary(valobj, _dict):
+    """`[u8; N]` / `[i8; N]` are numbers to Rust; lldb prints C's char arrays as a string."""
+    element = valobj.GetType().GetArrayElementType().GetCanonicalType().GetBasicType()
+    signed = element in (lldb.eBasicTypeChar, lldb.eBasicTypeSignedChar)
+    n = valobj.GetNumChildren()
+    out = []
+    for i in range(min(n, MAX_ITEMS)):
+        c = valobj.GetChildAtIndex(i)
+        v = c.GetValueAsUnsigned()
+        out.append(str(v - 256 if signed and v > 127 else v))
+    return _clip("[%s%s]" % (", ".join(out), ", …" if n > MAX_ITEMS else ""))
+
+
+def address_summary(valobj, _dict):
+    """`*const u8` / `&i8` are addresses; lldb follows them as C strings into whatever comes after."""
+    return "0x%x" % valobj.GetValueAsUnsigned()
+
+
 def __lldb_init_module(debugger, _dict):
     _bound_stock_loops()
     # Own category, enabled after "Rust": lldb consults the most recently enabled category first.
@@ -166,6 +196,10 @@ def __lldb_init_module(debugger, _dict):
         (r"^(alloc::([a-z_]+::)+)Rc<.+>$", "rc_summary"),
         (r"^(alloc::([a-z_]+::)+)Arc<.+>$", "rc_summary"),
         (r"^(core::([a-z_]+::)+)Ref(Cell|Mut)?<.+>$", "refcell_summary"),
+        # the builtin types C's formatters render as C (a string, a code point)
+        (r"^char32_t$", "char_summary"),
+        (r"^(unsigned |signed )?char ?\[[0-9]+\]$", "bytes_summary"),
+        (r"^(unsigned |signed )?char \*$", "address_summary"),
     ]
     for rx, fn in table:
         spec = lldb.SBTypeNameSpecifier(rx, lldb.eFormatterMatchRegex)
