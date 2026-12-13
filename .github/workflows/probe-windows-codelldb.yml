@@ -16,9 +16,7 @@ jobs:
       matrix:
         include:
           - nvim: v0.12.5
-            sha: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
           - nvim: v0.13.0
-            sha: ""
     defaults:
       run:
         shell: pwsh
@@ -30,20 +28,29 @@ jobs:
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
           Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}/nvim-win64.zip" -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          Write-Host "sha256 $hash"
-          if ('${{ matrix.sha }}' -and $hash -ne '${{ matrix.sha }}'.ToUpper()) { throw "sha256 mismatch" }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
       - name: Config junction
         run: cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
       - name: Rust
-        run: |
-          rustup component add rust-analyzer rust-src clippy
-          rustup target add x86_64-pc-windows-gnu
+        run: rustup component add rust-analyzer rust-src clippy
       - name: Bootstrap
         run: scripts\bootstrap.ps1
-      - name: Debug specs with the Windows skips off
+      - name: Probes
         env:
-          XYNO_WINDOWS_DEBUG: "1"
-        run: scripts\test.ps1 --timeout 300 -v zz-windows-probe debug-values debug-async dap-neotest-coverage
+          PROBE_DIR: ${{ github.workspace }}/probe
+        run: |
+          $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
+          $env:PROBE_DIR = "$ws/probe"
+          $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
+          New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
+          foreach ($p in 'crash_base','crash_wipe','crash_internal','crash_noui','eval') {
+            $env:XYNO_SPEC = "$ws/probe/$p.lua"
+            Write-Host "=== $p"
+            $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "$p.out" -RedirectStandardError "$p.err"
+            if (-not $proc.WaitForExit(420000)) { $proc.Kill(); Write-Host "TIMEOUT $p" }
+            Write-Host ("EXIT {0} 0x{1:X8}" -f $p, $proc.ExitCode)
+            Get-Content "$p.out","$p.err" | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL|Error|error|access|^ok' } | Select-Object -Last 80
+          }
+          Write-Host "=== crash dumps"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message -split "`n" | Select-Object -First 8 }
