@@ -376,7 +376,10 @@ function M.refresh()
   state.busy = true
   close_floats(state)
   state.rows, state.drawn = {}, {}
-  if api.nvim_win_get_buf(state.win) == state.buf and api.nvim_win_get_tabpage(state.win) == api.nvim_get_current_tabpage() then
+  if
+    api.nvim_win_get_buf(state.win) == state.buf
+    and api.nvim_win_get_tabpage(state.win) == api.nvim_get_current_tabpage()
+  then
     paint(state.win) -- the screen without the box is what the layout is read from
     local ok, err = pcall(api.nvim_win_call, state.win, function()
       compute(state)

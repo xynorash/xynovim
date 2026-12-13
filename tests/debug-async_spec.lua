@@ -92,7 +92,10 @@ describe("async view: data and drawing", function()
   end)
 
   it("shortens dependency and std paths", function()
-    H.eq("tokio-1.54.2/src/sync/mutex.rs", A.short_path("/c/registry/src/index.crates.io-1949/tokio-1.54.2/src/sync/mutex.rs"))
+    H.eq(
+      "tokio-1.54.2/src/sync/mutex.rs",
+      A.short_path("/c/registry/src/index.crates.io-1949/tokio-1.54.2/src/sync/mutex.rs")
+    )
     H.eq("library/core/src/a.rs", A.short_path("/rustc/abc123/library/core/src/a.rs"))
   end)
 
@@ -153,7 +156,13 @@ local function session_setup()
       end
     end
     local ext = vim.fn.has("win32") == 1 and ".exe" or ""
-    S = { dir = dir, bin = dir .. "/target/debug/async-tasks" .. ext, main = dir .. "/src/main.rs", line = line, tag = tag }
+    S = {
+      dir = dir,
+      bin = dir .. "/target/debug/async-tasks" .. ext,
+      main = dir .. "/src/main.rs",
+      line = line,
+      tag = tag,
+    }
   end
   vim.cmd.cd(vim.fn.fnameescape(S.dir))
   vim.cmd.edit(vim.fn.fnameescape(S.main))
@@ -309,6 +318,22 @@ describe("async view (real codelldb, multi-thread runtime)", function()
     stopped()
     local data = fetch()
     all_tasks_as_expected(s, data)
+    local function locals_of(name)
+      for _, t in ipairs(data.tasks) do
+        if t.tree.name == name then
+          local out = {}
+          for _, v in ipairs(t.tree.locals) do
+            out[v.name] = v.value
+          end
+          return out
+        end
+      end
+    end
+    -- what a suspended task holds, by value where it is a scalar or a string
+    local middle = locals_of("async_tasks::middle")
+    H.eq("1", middle.id)
+    H.eq('"task 1"', middle.label)
+    H.is_nil(locals_of("async_tasks::selecting").disabled, "no macro bookkeeping")
     local main = main_task(data)
     H.eq("running", main.state)
     H.eq({ "STOP", "MAIN_CALL", "AWAIT_RUN_UNTIL" }, stack_tags(s, main))

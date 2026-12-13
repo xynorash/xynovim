@@ -279,7 +279,7 @@ describe("scope box", function()
   end)
 
   it("code reaching the window edge leaves the right side open", function()
-    local long = "    let s = \"" .. string.rep("x", 90) .. "\";"
+    local long = '    let s = "' .. string.rep("x", 90) .. '";'
     open("struct X;\nfn f() {\n" .. long .. "\n}\n", { cols = 60 })
     local drawn = show(2, "{")
     H.is_nil(drawn.right)
@@ -310,7 +310,7 @@ describe("scope box", function()
   end)
 
   it("tabs and wide characters are measured as drawn", function()
-    open("struct X;\nfn f() {\n\tif a {\n\t\tb(\"漢字漢字漢字\");\n\t}\n}\n")
+    open('struct X;\nfn f() {\n\tif a {\n\t\tb("漢字漢字漢字");\n\t}\n}\n')
     vim.bo.tabstop = 4
     vim.cmd("redraw!")
     local drawn = show(3, "{")
@@ -325,7 +325,13 @@ describe("scope box", function()
     -- an inlay-hint-like inline text, an end-of-line diagnostic and a lens line above line 4
     vim.api.nvim_buf_set_extmark(buf, ns, 2, 9, { virt_text = { { ": i32", "Comment" } }, virt_text_pos = "inline" })
     vim.api.nvim_buf_set_extmark(buf, ns, 4, 0, { virt_text = { { "● unused value", "Comment" } } })
-    vim.api.nvim_buf_set_extmark(buf, ns, 3, 0, { virt_lines = { { { "        ▶ Run", "Comment" } } }, virt_lines_above = true })
+    vim.api.nvim_buf_set_extmark(
+      buf,
+      ns,
+      3,
+      0,
+      { virt_lines = { { { "        ▶ Run", "Comment" } } }, virt_lines_above = true }
+    )
     vim.cmd("redraw!")
     local drawn = show(3, "(")
     local want = color()
@@ -419,7 +425,10 @@ describe("scope box", function()
       for c = other.wincol, other.wincol + other.width - 1 do
         local a = attrs(r, c)
         local ch = vim.fn.screenstring(r, c)
-        H.not_ok((ch == "▕" or ch == "▏") and hex(a.foreground) == want, ("a bar in the other window %d,%d"):format(r, c))
+        H.not_ok(
+          (ch == "▕" or ch == "▏") and hex(a.foreground) == want,
+          ("a bar in the other window %d,%d"):format(r, c)
+        )
         H.not_ok(a.underline and hex(a.special) == want, ("an edge in the other window %d,%d"):format(r, c))
       end
     end

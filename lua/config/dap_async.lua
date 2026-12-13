@@ -416,11 +416,15 @@ local function follow_session()
     end
     timer = timer or assert(vim.uv.new_timer())
     timer:stop()
-    timer:start(250, 0, vim.schedule_wrap(function()
-      if panel_win() and dap.session() and dap.session().stopped_thread_id then
-        M.refresh()
-      end
-    end))
+    timer:start(
+      250,
+      0,
+      vim.schedule_wrap(function()
+        if panel_win() and dap.session() and dap.session().stopped_thread_id then
+          M.refresh()
+        end
+      end)
+    )
   end
   local function over()
     vim.schedule(function()

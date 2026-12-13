@@ -14,6 +14,7 @@ Grids reached (columns x lines): `*-60`: 58x27, `*-120`: 117x57, `*-200`: 187x88
 | `off-{60,120,200}.png` | before: the same file with `:XynoRainbow off` |
 | `on-{60,120,200}.png` | after: Island Dark, defaults (6 colours) |
 | `scope-{60,120,200}.png` | after `Ctrl`+right-click equivalent (`:XynoRainbow scope`) on `(a + b)`: tint alpha 0.2, the two brackets inverted |
+| `box-inner.png`, `box-column0.png`, `box-window-top.png` | 2026-12-13, the boxed outline drawn on cell edges (Ghostty under Hyprland, grabbed with `grim`): an indented scope, a scope in column 0 (left side in the gutter), a scope on the first row of the window (the top edge is an overline and takes the text's colours). The `scope-*.png` pictures above predate the box |
 | `restrain-120.png` | `Alt`+right-click equivalent: everything outside `(a + b)` dimmed |
 | `light-120.png` | `:colorscheme island-light` |
 | `cb-120.png`, `lightcb-120.png` | the colour-blind palette, dark and light |

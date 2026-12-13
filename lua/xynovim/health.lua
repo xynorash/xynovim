@@ -259,6 +259,12 @@ function M.check()
     else
       vim.health.warn("scripts/lldb/xyno_rust_preview.py is missing: containers show only their size")
     end
+    local async_view = require("config.dap_async").script()
+    if async_view then
+      vim.health.ok("async task view (:AsyncTasks, <leader>dT): " .. async_view)
+    else
+      vim.health.warn("scripts/lldb/xyno_async.py is missing: :AsyncTasks can not read the program's tasks")
+    end
     local nextest = vim.fn.executable("cargo-nextest") == 1
     vim.health[nextest and "ok" or "info"](
       nextest and "cargo-nextest found: neotest runs nextest, profiles via <leader>tP"

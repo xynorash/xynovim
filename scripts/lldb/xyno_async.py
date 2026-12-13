@@ -931,6 +931,8 @@ class Collector:
                     node["locals"].append({"name": m.name, "value": self.render(holder.at(m))})
                 except D.DwarfError:
                     pass
+        if node.get("macro"):  # `select!`'s own bookkeeping is not a variable of the program
+            node["locals"] = [v for v in node["locals"] if v["name"] not in ("disabled", "futures")]
         return node
 
     def macro_line(self, node, value, member):
