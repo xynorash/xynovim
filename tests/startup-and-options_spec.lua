@@ -5,7 +5,7 @@
 -- Facts about a FRESH startup (what is loaded, which messages appeared) come
 -- from child nvim processes (`child()`), because the runner's own editor is
 -- changed by the earlier tests. Everything else runs in the runner's nvim.
--- xyno-os: linux (the clipboard provider is Linux only)
+-- xyno-os: linux,macos (XDG directories, "/" paths and symlinked tools)
 local H = require("xynotest.helpers")
 
 local repo = H.repo
@@ -88,7 +88,17 @@ local function xdg_env()
   for _, k in ipairs({ "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR" }) do
     env[k] = vim.env[k]
   end
+  env.XDG_DATA_HOME = env.XDG_DATA_HOME or vim.fs.dirname(vim.fn.stdpath("data"))
   return env
+end
+
+--- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on
+--- Linux only (elsewhere Neovim's own pbcopy / win32yank stay in charge).
+local function tmux_provider()
+  if H.os == "linux" then
+    return "XynoClipboard"
+  end
+  return nil
 end
 
 -- Facts of one fresh startup, computed once.
@@ -1071,10 +1081,11 @@ describe("clipboard through xyno-clipboard.nvim (plugins/xyno-clipboard.lua)", f
     env.PATH = vim.env.PATH
     env.TMUX = "/tmp/fake-tmux,1,0"
     local res = child([[ return { clip = vim.g.clipboard and vim.g.clipboard.name } ]], { env = env, clear_env = true })
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 
   it("vim.g.xynovim_remote_clipboard_osc52 = false still suppresses the OSC52 emit at run time", function()
+    H.need_os({ "linux" }, "there is no OSC 52 emit to suppress: the plugin installs no provider elsewhere")
     local saved = {
       g = vim.g.clipboard,
       flag = vim.g.xynovim_remote_clipboard_osc52,
@@ -1136,7 +1147,7 @@ describe("clean startup in unusual environments", function()
       { env = env, clear_env = true }
     )
     check(res)
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 
   it("with an empty environment (only HOME and the XDG dirs)", function()
@@ -1146,7 +1157,8 @@ describe("clean startup in unusual environments", function()
 
   it("with a PATH holding only nvim, git and timeout, and no WAYLAND_DISPLAY", function()
     local bin = H.tmpdir()
-    for _, tool in ipairs({ "nvim", "git", "timeout" }) do
+    -- (a stock macOS has no `timeout`; nothing here needs it)
+    for _, tool in ipairs(H.os == "linux" and { "nvim", "git", "timeout" } or { "nvim", "git" }) do
       local exe = vim.fn.exepath(tool)
       H.ok(exe ~= "", tool .. " not on PATH")
       vim.uv.fs_symlink(exe, bin .. "/" .. tool)
@@ -1160,6 +1172,6 @@ describe("clean startup in unusual environments", function()
       { env = env, clear_env = true, cmd = bin .. "/nvim" }
     )
     check(res)
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 end)
