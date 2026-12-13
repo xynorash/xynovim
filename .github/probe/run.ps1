@@ -1,2 +1,1 @@
-Get-Command cp, rm, sh -ErrorAction SilentlyContinue | Format-Table Name, Source
-scripts\test.ps1 --timeout 600 -v zz-probe
+scripts\test.ps1 --timeout 600 test-ui-neotest test-nextest workspace-trust known-issues test-adapter

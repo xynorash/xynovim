@@ -6,10 +6,7 @@ local T = require("config.test_ui")
 
 local function setup()
   H.need_rust()
-  H.known_issue(
-    { "windows" },
-    "a live rust-analyzer + neotest run hangs on windows-latest (240 s timeout in run 43436212295; live rust-analyzer flows are already a known issue there)"
-  )
+  H.console_for_ptys()
   -- parallel `cargo test` threads print into one stream when nothing captures them (the debugger)
   vim.env.RUST_TEST_THREADS = "1"
   local dir = vim.uv.fs_realpath(H.tmpdir())
@@ -82,10 +79,6 @@ describe("neotest run -> results panel", function()
   end)
 
   it("<CR> on a failure row jumps to the test; the failed ids are what `r` reruns", function()
-    H.known_issue(
-      { "windows" },
-      "needs the panel of the previous test, whose live rust-analyzer + neotest run hangs on windows-latest (run 43440285823)"
-    )
     local w = T.state.win
     H.ok(w and vim.api.nvim_win_is_valid(w))
     vim.api.nvim_set_current_win(w)
@@ -103,10 +96,6 @@ describe("neotest run -> results panel", function()
   end)
 
   it("rerun failed runs the failed tests again and keeps the rest of the run", function()
-    H.known_issue(
-      { "windows" },
-      "needs the panel of the previous test, whose live rust-analyzer + neotest run hangs on windows-latest (run 43440285823)"
-    )
     local before = T.state.run
     T.rerun_failed()
     H.wait_for(function()

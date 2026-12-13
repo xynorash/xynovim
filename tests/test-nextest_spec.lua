@@ -8,10 +8,7 @@ local T = require("config.test_ui")
 
 local function need_nextest()
   H.need_rust()
-  H.known_issue(
-    { "windows" },
-    "a live rust-analyzer + neotest run hangs on windows-latest (run 43436212295, tests/test-ui-neotest_spec.lua)"
-  )
+  H.console_for_ptys()
   if vim.fn.executable("cargo-nextest") ~= 1 then
     return skip("cargo-nextest is not installed")
   end
