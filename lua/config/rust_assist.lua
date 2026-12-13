@@ -427,4 +427,41 @@ end
 --- How long organize_on_save waits for xyno-imports before it gives the buffer back.
 M.organize_timeout_ms = 20000
 
+--- The grouped usages view of the pinned xyno-rust.nvim, when it can count hidden groups (nil for an older one).
+local function usages_view()
+  local ok, nav = pcall(require, "xyno_rust.rust_nav")
+  return ok and nav.toggle_group and nav or nil
+end
+
+--- `gr` and the right-click "Find Usages": in a Rust buffer with rust-analyzer the grouped view (declaration,
+--- code, imports, tests, docs; a single usage is jumped to), elsewhere LazyVim's references picker.
+function M.references()
+  local nav = vim.bo.filetype == "rust"
+    and #vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" }) > 0
+    and usages_view()
+  if nav then
+    return nav.all_usages({ jump_single = true, declaration = true })
+  end
+  Snacks.picker.lsp_references()
+end
+
+--- <leader>rT: hide / show the usages in tests. rust-analyzer always returns them; the view counts them either
+--- way. (An older xyno-rust.nvim cannot hide them itself: then rust-analyzer is told to leave them out.)
+function M.toggle_test_usages()
+  local nav = usages_view()
+  if nav then
+    local hidden = nav.toggle_group("tests")
+    vim.notify("find usages: usages in tests are " .. (hidden and "hidden (still counted)" or "shown"))
+    return
+  end
+  local c = vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" })[1]
+  if not c then
+    return
+  end
+  local refs = c.settings["rust-analyzer"].references
+  refs.excludeTests = not refs.excludeTests
+  c:notify("workspace/didChangeConfiguration", { settings = c.settings })
+  vim.notify("find usages: tests " .. (refs.excludeTests and "excluded" or "included"))
+end
+
 return M

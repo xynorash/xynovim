@@ -253,6 +253,17 @@ return {
               mode = { "n" },
               has = { "workspace/didRenameFiles", "workspace/willRenameFiles" },
             },
+            -- gr: in a Rust buffer "find usages" is the grouped view (nothing dropped, imports and tests
+            -- labelled and counted); elsewhere LazyVim's references picker, as before.
+            {
+              "gr",
+              function()
+                require("config.rust_assist").references()
+              end,
+              desc = "References",
+              nowait = true,
+              mode = { "n" },
+            },
             -- <leader>ca: in a Rust buffer the code actions come with a diff preview (xyno-rust.nvim,
             -- :RustActions); everywhere else LazyVim's vim.lsp.buf.code_action. Same description, so
             -- which-key and the existing mapping tests see no change.

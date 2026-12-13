@@ -179,17 +179,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
         require("xyno_rust.rust_tasks").doctests()
       end, "Doctests (cargo test --doc)")
 
-      -- Flip references.excludeTests live (rust-analyzer re-pulls config on
-      -- didChangeConfiguration, answered from client.settings).
+      -- usages in tests are always found; this hides them from the grouped view (still counted)
       map("n", "<leader>rT", function()
-        local c = vim.lsp.get_clients({ bufnr = ev.buf, name = "rust-analyzer" })[1]
-        if not c then
-          return
-        end
-        local refs = c.settings["rust-analyzer"].references
-        refs.excludeTests = not refs.excludeTests
-        c:notify("workspace/didChangeConfiguration", { settings = c.settings })
-        vim.notify("find usages: tests " .. (refs.excludeTests and "excluded" or "included"))
+        require("config.rust_assist").toggle_test_usages()
       end, "Toggle tests in find usages")
 
       map("n", "<leader>ru", function()

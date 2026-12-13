@@ -237,9 +237,10 @@ return {
                 },
               },
             },
-            -- Find usages (`gr`, call hierarchy): drop `use` lines and test
-            -- code. Toggle tests back in live with <leader>rT (keymaps.lua).
-            references = { excludeImports = true, excludeTests = true },
+            -- Find usages (`gr`, <leader>rU, call hierarchy) drop nothing: `use` lines and test code are
+            -- references too. The grouped view (xyno_rust.rust_nav) labels them, counts them and can hide them
+            -- (<leader>rT hides tests; <a-x> / <a-o> in the picker).
+            references = { excludeImports = false, excludeTests = false },
             -- Resource budget (16 cores / 15 GiB box): cap the main loop and
             -- the startup cache priming instead of "all cores". Do NOT turn
             -- procMacro.attributes off: it breaks tokio::main / axum.

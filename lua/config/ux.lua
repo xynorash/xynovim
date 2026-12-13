@@ -220,7 +220,7 @@ end
 -- { menu path, <leader> suffix | Lua expression }
 local RUST_MENU = {
   { "Rust.Rename", "lua vim.lsp.buf.rename()" },
-  { "Rust.Find\\ Usages", "lua Snacks.picker.lsp_references()" },
+  { "Rust.Find\\ Usages", "lua require('config.rust_assist').references()" },
   { "Rust.Refactor.Actions\\ \\.\\.\\.", "ra" },
   { "Rust.Refactor.Extract\\ Variable", "rv" },
   { "Rust.Refactor.Extract\\ Function", "rf" },
