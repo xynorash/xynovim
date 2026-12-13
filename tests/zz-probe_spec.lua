@@ -11,12 +11,12 @@ local function say(...)
 end
 
 describe("probe", function()
-  it("which ids neotest finds on windows", function()
+  it("the raw output of a neotest run on windows", function()
     vim.env.RUST_TEST_THREADS = "1"
     local dir = vim.uv.fs_realpath(H.tmpdir())
     vim.fn.system({ "cp", "-r", H.fixtures .. "/failing-tests/.", dir })
     vim.cmd.cd(vim.fn.fnameescape(dir))
-    vim.cmd.edit("src/lib.rs") -- as a user would: nvim src/lib.rs
+    vim.cmd.edit("src/lib.rs")
     H.very_lazy()
     local buf = vim.api.nvim_get_current_buf()
     H.wait_lsp("rust-analyzer", buf, 120000)
@@ -24,44 +24,39 @@ describe("probe", function()
     vim.wait(180000, function()
       return status.component():match("^RA ready") ~= nil
     end, 200)
-    say("cwd", vim.uv.cwd(), "bufname", vim.api.nvim_buf_get_name(buf), "expand", vim.fn.expand("%"), "p", vim.fn.fnamemodify(vim.fn.expand("%"), ":p"))
     local T = require("config.test_ui")
-    local nio = require("nio")
-    local nt = require("neotest")
-    local captured = {}
-    local notify = vim.notify
-    vim.notify = function(m, l, o)
-      captured[#captured + 1] = tostring(m)
-      return notify(m, l, o)
+    local A = require("config.test_adapter")
+    local real = A.results
+    A.results = function(spec, strategy_result)
+      require("nio").scheduler()
+      local f = io.open(strategy_result.output, "rb")
+      local text = f:read("*a")
+      f:close()
+      say("command", spec.command)
+      say("output bytes", #text)
+      for i = 1, math.min(#text, 6000), 600 do
+        say("raw", vim.inspect(text:sub(i, i + 599)))
+      end
+      local p = T.parse(text)
+      say("parsed", p.summary, #p.tests, p.errors and #p.errors)
+      return real(spec, strategy_result)
     end
-    local function try(label, id)
-      T.state.run = nil
-      captured = {}
-      local t0 = vim.uv.hrtime()
-      nio.run(function()
-        nt.run.run(id)
-      end, function(ok, err)
-        if not ok then
-          say("error", tostring(err))
+    for _, nextest in ipairs({ true, false }) do
+      say("nextest", nextest)
+      if not nextest then
+        A.use_nextest = function()
+          return false
         end
+      end
+      T.state.run = nil
+      require("nio").run(function()
+        require("neotest").run.run(vim.fn.expand("%"))
       end)
-      vim.wait(120000, function()
+      vim.wait(150000, function()
         return T.state.run ~= nil
       end, 200)
-      say(label, id or "nil", "->", T.state.run and T.state.run.parsed.summary or "nil", (vim.uv.hrtime() - t0) / 1e9, captured)
-      vim.wait(3000)
+      say("summary", T.state.run and T.state.run.parsed.summary or "nil")
+      vim.wait(5000)
     end
-    try("expand", vim.fn.expand("%"))
-    try("full", vim.fn.fnamemodify(vim.fn.expand("%"), ":p"))
-    try("backslash", (vim.fn.fnamemodify(vim.fn.expand("%"), ":p"):gsub("/", "\\")))
-    try("cwd", vim.uv.cwd())
-    vim.api.nvim_win_set_cursor(0, { 34, 4 })
-    try("nearest", nil)
-    for _, a in ipairs(nt.state.adapter_ids()) do
-      say("adapter", a)
-    end
-    local panel = T.state.win and vim.api.nvim_win_is_valid(T.state.win)
-      and vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(T.state.win), 0, -1, false)
-    say("panel", panel or "closed")
   end)
 end)
