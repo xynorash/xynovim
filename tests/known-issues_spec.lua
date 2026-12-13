@@ -1173,3 +1173,77 @@ describe("codelldb's console (was: commands mode, `sum + 100` was an unknown com
     H.match(out, "EVAL=141", true)
   end)
 end)
+
+describe("neotest results from rustaceanvim (were: ignored tests passed, stale marks after a build error)", function()
+  local function crate(body)
+    local dir = H.tmpdir()
+    vim.fn.mkdir(dir .. "/src", "p")
+    write(dir .. "/Cargo.toml", '[package]\nname = "nt"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
+    write(dir .. "/src/lib.rs", body)
+    local o = vim.system({ "cargo", "test", "--offline", "--no-fail-fast" }, { cwd = dir, text = true }):wait(90000)
+    local out = dir .. "/output"
+    write(out, (o.stderr or "") .. (o.stdout or ""))
+    return dir .. "/src/lib.rs", out, o.code
+  end
+
+  local function run(file, out, code)
+    local trans = require("rustaceanvim.neotest.trans")
+    local nodes = { { id = file, type = "file" } }
+    for _, n in ipairs({ "tests::good", "tests::off" }) do
+      nodes[#nodes + 1] = { id = trans.get_position_id(file, n), type = "test" }
+    end
+    local tree = {
+      iter_nodes = function()
+        return ipairs(vim.tbl_map(function(d)
+          return {
+            data = function()
+              return d
+            end,
+          }
+        end, nodes))
+      end,
+    }
+    local results = require("config.neotest_results").wrap(require("rustaceanvim.neotest").results)({
+      context = { pos_id = file, file = file, type = "file", tree = tree, is_cargo_test = true },
+    }, { code = code, output = out })
+    return function(i)
+      return results[nodes[i].id] and results[nodes[i].id].status
+    end
+  end
+
+  local SRC =
+    "#[cfg(test)]\nmod tests {\n    #[test]\n    fn good() {}\n    #[test]\n    #[ignore]\n    fn off() {}\n}\n"
+
+  it("an ignored test is skipped, not passed, after an all-green run", function()
+    H.need_rust()
+    require("lazy").load({ plugins = { "rustaceanvim" } })
+    local file, out, code = crate(SRC)
+    H.eq(0, code)
+    local status = run(file, out, code)
+    H.eq("passed", status(1))
+    H.eq("skipped", status(3))
+  end)
+
+  it("a build error replaces every test's mark", function()
+    H.need_rust()
+    local file, out, code = crate(SRC .. 'fn broken() -> u8 { "no" }\n')
+    H.ok(code ~= 0)
+    local status = run(file, out, code)
+    H.eq("failed", status(1))
+    H.eq("skipped", status(2))
+    H.eq("skipped", status(3))
+  end)
+
+  it("is installed on the adapter when neotest is set up", function()
+    local out = sub_nvim(
+      H.tmpdir(),
+      [[
+      vim.cmd("doautocmd User VeryLazy") vim.wait(500)
+      require("lazy").load({ plugins = { "neotest" } })
+      vim.wait(2000, function() return (package.loaded["rustaceanvim.neotest"] or {}).xynovim_results end)
+      io.write("\nWRAPPED=" .. tostring((package.loaded["rustaceanvim.neotest"] or {}).xynovim_results) .. "\n")
+    ]]
+    )
+    H.match(out, "WRAPPED=true", true)
+  end)
+end)
