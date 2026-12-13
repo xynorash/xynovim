@@ -76,15 +76,17 @@ end
 -- dap-ui layouts for the current width.
 function M.dapui_layouts()
   if M.is_narrow() then
+    -- two panes, not five columns: the variables, and a tabbed pane (config/dap_panel.lua) with the stack,
+    -- watches, breakpoints, console and REPL
+    require("config.dap_panel").register()
     return {
       {
         elements = {
-          { id = "scopes", size = 0.4 },
-          { id = "console", size = 0.4 },
-          { id = "stacks", size = 0.2 },
+          { id = "scopes", size = 0.5 },
+          { id = require("config.dap_panel").NAME, size = 0.5 },
         },
         position = "bottom",
-        size = 12,
+        size = math.max(8, math.min(16, math.floor(vim.o.lines * 0.35))),
       },
     }
   end
@@ -109,6 +111,12 @@ function M.dapui_layouts()
       size = 10,
     },
   }
+end
+
+--- The options dap-ui takes for the current width: the narrow layout has no controls row in the REPL (the step
+--- bar of config/dap_controls.lua has them).
+function M.dapui_opts()
+  return { wrap = true, layouts = M.dapui_layouts(), controls = { enabled = not M.is_narrow() } }
 end
 
 -- dap-ui reads its layouts at setup(). The window may have been resized (or a session started in a
@@ -137,20 +145,38 @@ function M.follow_dapui()
     applied = M.is_narrow()
     local was_open = any_open()
     pcall(dapui.close, {})
-    pcall(dapui.setup, { wrap = true, layouts = M.dapui_layouts() })
+    pcall(dapui.setup, M.dapui_opts())
     return was_open
   end
   local open, toggle = dapui.open, dapui.toggle
+  local function attach()
+    require("config.dap_panel").attach()
+  end
   dapui.open = function(...)
     refresh()
-    return open(...)
+    open(...)
+    attach()
   end
   dapui.toggle = function(...)
     if refresh() then
       return -- it was open: this press closes it (done above), the next one opens the new layout
     end
-    return toggle(...)
+    toggle(...)
+    attach()
   end
+  require("config.dap_panel").listen()
+  -- a window resized across the threshold while the debugger is open gets the other layout right away
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = vim.api.nvim_create_augroup("xynovim_dap_narrow", { clear = true }),
+    callback = function()
+      vim.schedule(function()
+        if M.is_narrow() ~= applied and any_open() then
+          refresh()
+          dapui.open({})
+        end
+      end)
+    end,
+  })
 end
 
 return M

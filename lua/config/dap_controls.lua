@@ -150,6 +150,8 @@ function M.parts(state, reason, width)
   local label = state == "stopped" and ("Stopped" .. (reason and (": " .. reason) or "")) or "Running"
   local forms = {
     { head = " " .. ic[state] .. " " .. label .. "  ", button = "%s %s %s", gap = "  " },
+    -- a Ghostty-default 93 columns: the reason without "Stopped", the names kept, restart without its chord
+    { head = " " .. ic[state] .. " " .. (state == "stopped" and reason or label) .. " ", button = "named", gap = " " },
     { head = " " .. ic[state] .. " " .. label .. " ", button = "%s %s", gap = " " },
     { head = " " .. ic[state] .. " ", button = "%s %s", gap = " " },
     { head = " ", button = "%s", gap = " " },
@@ -162,7 +164,9 @@ function M.parts(state, reason, width)
       local text
       if n == 1 then
         text = form.button:format(ic[action], key, name)
-      elseif n == 4 then
+      elseif form.button == "named" then
+        text = action == "restart" and (ic[action] .. " " .. name) or ("%s %s %s"):format(ic[action], key, name)
+      elseif form.button == "%s" then
         text = form.button:format(ic[action])
       else
         text = form.button:format(ic[action], key)

@@ -36,6 +36,12 @@ describe("step bar (pure)", function()
     for _, want in ipairs({ "Stopped: breakpoint", "F5 Continue", "F10 Over", "F11 Into", "S-F11 Out", "S-F5 Stop" }) do
       H.match(full, want, true)
     end
+    -- a Ghostty window opens at 93 columns: every control keeps its name there
+    local ghostty = text(C.parts("stopped", "breakpoint", 93))
+    for _, want in ipairs({ "breakpoint", "F5 Continue", "F10 Over", "F11 Into", "S-F11 Out", "Restart", "S-F5 Stop" }) do
+      H.match(ghostty, want, true)
+    end
+    H.ok(vim.api.nvim_strwidth(ghostty) <= 93)
     for _, width in ipairs({ 80, 60, 40, 24 }) do
       local parts = C.parts("stopped", "breakpoint", width)
       local shown, actions = text(parts), 0

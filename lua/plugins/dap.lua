@@ -505,15 +505,12 @@ return {
         end,
       })
     end,
-    opts = function()
+    opts = function(_, opts)
       -- the sidebar is wide enough for `alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>`
       -- on a normal terminal, but never more than a third of it.
-      return {
-        wrap = true,
-        -- a side bar plus a bottom strip on a wide window, one bottom strip below 120 columns
-        -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
-        layouts = require("config.narrow").dapui_layouts(),
-      }
+      -- a side bar plus a bottom strip on a wide window, one bottom strip with a tabbed pane below 120 columns
+      -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
+      return vim.tbl_deep_extend("force", opts or {}, require("config.narrow").dapui_opts())
     end,
   },
   {
