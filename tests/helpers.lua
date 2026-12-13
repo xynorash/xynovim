@@ -577,7 +577,8 @@ function H.fixture(name, opts)
     local r = run({ "cp", "-a", "--no-preserve=ownership", src, dir .. "/" })
     assert(r.code == 0, "copying fixture " .. name .. ": " .. (r.stderr or ""))
   else
-    H.copy_tree(src, dir .. "/" .. name) -- BSD cp lacks --no-preserve, Windows has no cp
+    local ok, err = pcall(H.copy_tree, src, dir .. "/" .. name) -- BSD cp lacks --no-preserve, Windows has no cp
+    assert(ok, "copying fixture " .. name .. ": " .. tostring(err))
   end
   local dest = dir .. "/" .. name
   if opts.git then

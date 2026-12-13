@@ -53,7 +53,8 @@ for f in "$repo"/tests/*_spec.lua; do
 done
 
 if [ $list = 1 ]; then
-  printf '%s\n' "${specs[@]}"
+  # (bash 3.2, the /bin/bash of macOS: "${specs[@]}" of an empty list is an "unbound variable" under set -u)
+  printf '%s\n' ${specs[@]+"${specs[@]}"}
   exit 0
 fi
 if [ ${#specs[@]} -eq 0 ]; then

@@ -622,7 +622,9 @@ describe("scripts/test.sh full run (throwaway specs)", function()
     -- state written by the spec (shada, lsp.log location) is inside the work dir
     H.eq(1, d.shada, "shada was written in the temp state dir")
     H.eq(work .. "/state/nvim/", d.lsplog:sub(1, #work + 12))
-    H.eq(work .. "/tmp/", d.tmpdir:sub(1, #work + 5), "H.tmpdir() lives in the temp TMPDIR")
+    -- (H.tmpdir() answers one spelling: macOS /var is /private/var)
+    local tmpdir = H.os == "macos" and (d.tmpdir:gsub("^/private/var/", "/var/")) or d.tmpdir
+    H.eq(work .. "/tmp/", tmpdir:sub(1, #work + 5), "H.tmpdir() lives in the temp TMPDIR")
     local real_state = (vim.env.HOME or "") .. "/.local/state/nvim"
     H.not_ok(d.lsplog:sub(1, #real_state) == real_state)
   end)
