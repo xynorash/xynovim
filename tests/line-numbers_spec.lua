@@ -15,6 +15,13 @@ Child.__index = Child
 
 local children = {}
 
+-- Notification popups lie over the top rows of a window: where there is no clipboard tool (the CI runner)
+-- xyno-clipboard says so in one. Run in the child right before cells of the screen are read.
+local DISMISS_POPUPS = [[
+  pcall(function() require("noice").cmd("dismiss") end)
+  pcall(function() require("snacks").notifier.hide() end)
+]]
+
 --- opts: cmd = list of --cmd arguments, cols, lines, keep_state
 local function start(opts)
   opts = opts or {}
@@ -100,10 +107,10 @@ end
 
 --- The gutter (the first `textoff` cells) of screen rows 1..n of the window `win` (0 = current).
 function Child:gutter(n, win)
-  return self:lua(
-    [[
+  return self:lua([[
     local n, win = ...
     vim.wait(30)
+    ]] .. DISMISS_POPUPS .. [[
     vim.cmd("redraw!")
     win = win == 0 and vim.api.nvim_get_current_win() or win
     local info = vim.fn.getwininfo(win)[1]
@@ -116,10 +123,7 @@ function Child:gutter(n, win)
       out[#out + 1] = table.concat(s)
     end
     return out
-  ]],
-    n,
-    win or 0
-  )
+  ]], n, win or 0)
 end
 
 function Child:textoff()
@@ -428,7 +432,8 @@ end)
 -- ------------------------------------------------------------------ diff windows
 
 --- textoff, 'relativenumber' and gutter of every diff window of the tab, left to right
-local DIFF_WINS = [[
+local DIFF_WINS = DISMISS_POPUPS
+  .. [[
   vim.cmd("redraw!")
   local out = {}
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
