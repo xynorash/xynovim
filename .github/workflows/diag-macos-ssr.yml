@@ -46,6 +46,8 @@ jobs:
         run: scripts\bootstrap.ps1
 
       - name: bacon-ls and local history on Windows
+        env:
+          BLS_REV: 8b059385fde28b358c66c958784108aee99fe210
         run: |
           nvim --headless "+luafile .github/ci/diag_tmp.lua"
           exit 0

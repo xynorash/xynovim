@@ -34,12 +34,11 @@ local init = {
     initializationOptions = { backend = "cargo", cargo = { command = "clippy", updateOnInsert = true } },
   },
 }
-local function try(label, cmd)
+local function try(label, cmd, nudge)
   print("=== " .. label .. ": " .. vim.inspect(cmd))
   local out, err = {}, {}
   local ok, proc = pcall(vim.system, cmd, {
     cwd = dir,
-    env = { RUST_LOG = "trace" },
     stdin = true,
     stdout = function(_, d)
       out[#out + 1] = d
@@ -53,29 +52,31 @@ local function try(label, cmd)
     return
   end
   proc:write(frame(init))
-  local got = vim.wait(30000, function()
+  local function answered()
     return table.concat(out):find("capabilities") ~= nil
-  end, 100)
-  print("answered: " .. tostring(got))
-  print("stdout: " .. table.concat(out):sub(1, 400))
-  print("stderr: " .. table.concat(err):sub(1, 1500))
-  pcall(proc.kill, proc, 9)
-  local log = dir .. "/bacon-ls.log"
-  if vim.uv.fs_stat(log) then
-    local lines = vim.fn.readfile(log)
-    for i = 1, math.min(#lines, 40) do
-      print("log: " .. lines[i]:sub(1, 400))
-    end
-    vim.uv.fs_unlink(log)
-  else
-    print("no bacon-ls.log")
   end
+  print("answered in 15 s: " .. tostring(vim.wait(15000, answered, 100)))
+  if nudge and not answered() then
+    -- one more message: completes the server's pending read of stdin
+    proc:write(frame({ jsonrpc = "2.0", method = "$/cancelRequest", params = { id = 99 } }))
+    print("answered after one more message: " .. tostring(vim.wait(10000, answered, 100)))
+  end
+  print("stderr: " .. table.concat(err):sub(1, 500))
+  pcall(proc.kill, proc, 9)
 end
 if exe then
-  try("exe", { exe })
+  try("0.31.0", { exe }, true)
 end
-try("name", { "bacon-ls" })
-try("exepath", { shim })
+local root = dir .. "/bls032"
+local b = vim.system({
+  "cargo", "install", "--git", "https://github.com/crisidev/bacon-ls", "--rev", vim.env.BLS_REV, "--locked", "--root", root,
+}, { text = true }):wait(900000)
+print("cargo install 0.32.0: " .. b.code .. " " .. (b.stderr or ""):sub(-600))
+try("0.32.0", { root .. "/bin/bacon-ls.exe" }, true)
+vim.cmd("qa!")
+do
+  return
+end
 print("git: " .. vim.fn.exepath("git"))
 -- local history: does a forced snapshot finish?
 local repo = dir .. "/repo"
