@@ -138,6 +138,20 @@ function H.wait_for(pred, timeout_ms, msg)
   return value
 end
 
+--- `:checkhealth <name>` and its report lines. Neovim 0.13 runs the checks asynchronously and sets
+--- filetype=checkhealth only when all of them have run (0.12 ran them before the command returned), so a
+--- spec that reads the buffer at once sees an empty or partial report.
+function H.checkhealth(name, timeout_ms)
+  vim.cmd("checkhealth " .. (name or ""))
+  local buf = vim.api.nvim_get_current_buf()
+  H.wait_for(function()
+    return vim.bo[buf].filetype == "checkhealth"
+  end, timeout_ms or 60000, ":checkhealth " .. (name or ""))
+  -- LazyVim maps `q` in the report from a scheduled callback: run it now, or it hits the wiped buffer later
+  vim.wait(100)
+  return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+end
+
 function H.clients(bufnr, name)
   return vim.lsp.get_clients({ bufnr = bufnr, name = name })
 end

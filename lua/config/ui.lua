@@ -614,6 +614,43 @@ local function vt_wrap()
   }
 end
 
+local VT_HL = {
+  [vim.diagnostic.severity.ERROR] = "DiagnosticVirtualTextError",
+  [vim.diagnostic.severity.WARN] = "DiagnosticVirtualTextWarn",
+  [vim.diagnostic.severity.INFO] = "DiagnosticVirtualTextInfo",
+  [vim.diagnostic.severity.HINT] = "DiagnosticVirtualTextHint",
+}
+
+--- The chunks of one line's virtual text, as Neovim's own handler draws them. 0.12 exposes that function
+--- (vim.diagnostic._get_virt_text_chunks); 0.13 made it local, so it is restated here.
+--- tests/diag-cursor-incremental_spec.lua compares the result with a full vim.diagnostic.show.
+local function vt_chunks(diags, opts)
+  if vim.diagnostic._get_virt_text_chunks then
+    return vim.diagnostic._get_virt_text_chunks(diags, opts)
+  end
+  if #diags == 0 then
+    return
+  end
+  local prefix, suffix = opts.prefix or "■", opts.suffix or ""
+  local chunks = { { string.rep(" ", opts.spacing or 4) } }
+  for i, d in ipairs(diags) do
+    local p = prefix
+    if type(prefix) == "function" then
+      p = prefix(d, i, #diags) or ""
+    end
+    chunks[#chunks + 1] = { p, VT_HL[d.severity] }
+  end
+  local last = diags[#diags]
+  if last.message then
+    if type(suffix) == "function" then
+      suffix = suffix(last) or ""
+    end
+    chunks[#chunks + 1] =
+      { (" %s%s"):format(last.message:gsub("\r", ""):gsub("\n", "  "), suffix), VT_HL[last.severity] }
+    return chunks
+  end
+end
+
 --- Redraw the virtual text of line `l` of one remembered (namespace, buffer) with the current cursor.
 local function vt_redraw_line(buf, vns, st, l)
   local diags = st.lines[l] or {}
@@ -630,7 +667,7 @@ local function vt_redraw_line(buf, vns, st, l)
     end
     diags = out
   end
-  local chunks = vim.api.nvim_buf_line_count(buf) > l and vim.diagnostic._get_virt_text_chunks(diags, st.opts) or nil
+  local chunks = vim.api.nvim_buf_line_count(buf) > l and vt_chunks(diags, st.opts) or nil
   local marks = vim.api.nvim_buf_get_extmarks(buf, vns, { l, 0 }, { l, -1 }, {})
   local id = marks[1] and marks[1][1]
   if not chunks and not id then

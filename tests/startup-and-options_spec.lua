@@ -323,8 +323,11 @@ describe("config/lazy.lua", function()
     H.eq(false, Config.options.rocks.enabled)
     local r = child([[
       vim.cmd("checkhealth lazy")
-      return { lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+      -- Neovim 0.13 fills the report asynchronously: wait for the finished buffer
+      local done = vim.wait(30000, function() return vim.bo.filetype == "checkhealth" end, 50)
+      return { done = done, lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
     ]])
+    H.ok(r.done, "the :checkhealth lazy report finished")
     local text = table.concat(r.lines, "\n")
     H.match(text, "lazy", true)
     for _, l in ipairs(r.lines) do
@@ -408,6 +411,24 @@ describe("config/lazy.lua", function()
 end)
 
 -- ------------------------------------------------------------ 10 - 13 options
+
+describe("Neovim 0.13 deprecations", function()
+  it("lua/ and plugin/ call no vim.uri_* helper directly (renamed to vim.uri.* in 0.13)", function()
+    local bad = {}
+    for _, dir in ipairs({ "lua", "plugin" }) do
+      for _, f in ipairs((vim.fn.globpath(H.repo .. "/" .. dir, "**/*.lua", false, true))) do
+        local n = 0
+        for _, l in ipairs(vim.fn.readfile(f)) do
+          n = n + 1
+          if l:find("vim%.uri_[a-z_]+%(") then
+            bad[#bad + 1] = ("%s:%d %s"):format(f:sub(#H.repo + 2), n, vim.trim(l))
+          end
+        end
+      end
+    end
+    H.eq({}, bad)
+  end)
+end)
 
 describe("config/options.lua (field-test fixes)", function()
   it("hides nextest's progress bar (neotest's pty output) and keeps the navic breadcrumb", function()

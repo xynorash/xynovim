@@ -739,12 +739,12 @@ describe("rainbow brackets: unmatched brackets", function()
     }) do
       for _, d in ipairs(spec[1]) do
         if vim.uv.fs_stat(H.repo .. "/" .. d) then
-          vim.list_extend(
-            files,
-            vim.fs.find(function(name)
-              return name:match(spec[2]) ~= nil
-            end, { path = H.repo .. "/" .. d, type = "file", limit = math.huge })
-          )
+          -- one result only: Neovim 0.13's vim.fs.find also returns the list of errors, which list_extend
+          -- would take for its start index
+          local found = vim.fs.find(function(name)
+            return name:match(spec[2]) ~= nil
+          end, { path = H.repo .. "/" .. d, type = "file", limit = math.huge })
+          vim.list_extend(files, found)
         end
       end
     end
@@ -1877,9 +1877,7 @@ describe("rainbow brackets: health and cost", function()
   end)
 
   it(":checkhealth xynovim has a rainbow brackets section with the contrast line", function()
-    vim.cmd("checkhealth xynovim")
-    vim.wait(200)
-    local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    local text = table.concat(H.checkhealth("xynovim"), "\n")
     vim.cmd("bwipeout!")
     H.match(text, "rainbow brackets", true)
     H.match(text, "contrast: lowest colour", true)
@@ -1889,9 +1887,7 @@ describe("rainbow brackets: health and cost", function()
   it("health reports an invalid option", function()
     vim.g.xynovim_rainbow = { colors = 100 }
     R.setup()
-    vim.cmd("checkhealth xynovim")
-    vim.wait(200)
-    local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    local text = table.concat(H.checkhealth("xynovim"), "\n")
     vim.cmd("bwipeout!")
     H.match(text, "option ignored", true)
   end)

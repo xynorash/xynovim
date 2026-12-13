@@ -38,7 +38,7 @@ local function text_buffers(edit)
   end
   local seen, bufs = {}, {}
   for _, uri in ipairs(uris) do
-    local ok, buf = pcall(vim.uri_to_bufnr, uri)
+    local ok, buf = pcall(vim.uri and vim.uri.to_buf or vim.uri_to_bufnr, uri) -- vim.uri.* from 0.13
     if ok and not seen[buf] then
       seen[buf] = true
       bufs[#bufs + 1] = buf

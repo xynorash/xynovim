@@ -23,6 +23,19 @@ Everything that still prints a warning or an error, or is skipped, after the war
 | Narrow terminals (about 93 columns, Ghostty's default here) | the neotest summary float overlaps the right part of the dap-ui strip when both are open | By design: the code window keeps its width (it went from 21 to 93 columns); the float is limited to 60 % of the screen height. Stacking them differently was not tried. | You (layout preference) |
 | Terminals without the features | no 140x40 Ghostty window was verified; tmux was tested at 93x46 and 140x40, Ghostty at 93 columns and about 133 columns with a smaller font (`--window-width` was ignored) | Environment of the test machine. | You, if your terminal differs |
 
+## Neovim 0.13.0 (2026-12-13, branch `fix/nvim-0.13`)
+
+LazyVim replaces `vim.deprecate` with a no-op unless `vim.g.deprecation_warnings` is true, so none of the deprecation rows below prints anything in normal use; they matter when the old names are removed.
+
+| Where | Message | Why it is still there | Who decides |
+|---|---|---|---|
+| bufferline.nvim, diffview.nvim, kulala.nvim | `vim.F.if_nil` / `vim.F.npcall` deprecated (removal 0.15) | Third-party code. bufferline: [issue 1054](https://github.com/akinsho/bufferline.nvim/issues/1054), fix in [PR 1051](https://github.com/akinsho/bufferline.nvim/pull/1051) (open); no issue found for the other two. Excused by caller in the warnings guard. | Upstream |
+| neotest, nvim-dap, nvim-dap-ui, rustaceanvim, LazyVim (during use, not at start) | old-signature `vim.str_utfindex`, `vim.uri_*`, `vim.treesitter.get_captures_at_pos` | Third-party code; soft deprecations. | Upstream |
+| LazyVim `]d` / `[d` / `]e` / `]w` | `vim.diagnostic.jump`'s `float` option, removal 0.14 | [LazyVim PR 7228](https://github.com/LazyVim/LazyVim/pull/7228) (open). | Upstream (a lock bump) |
+| `:checkhealth vim.lsp` | `v:errmsg` `E28: No such highlight group name: healthLspCurBuf` | Neovim's own health check runs `syntax clear` on a group that does not exist yet; nothing is shown. | Upstream (Neovim) |
+| `:checkhealth vim.health` in tmux or headless | `ERROR Graphics protocol: not supported by this terminal` | New 0.13 check of `vim.ui.img`. | Nothing to do |
+| Behaviour, not a warning | `Q` adds a multicursor (0.12: replay the last recorded register; `@@` still repeats a macro you have played) | Neovim 0.13 default, kept. `<Esc>` or `:help multicursor` to clear; `gQ` restores. | You (map `Q` back if you miss it) |
+
 ## Skips in the whole-suite runs
 
 The runner prints every skip with its reason. The counts below are those of the 2026-11-13 run, before the lock moved to the merged plugin commits: pinned mode had 43, dev mode 25, and the 18 that differed were the first group. With all nine plugins now pinned at merged commits, that group runs in pinned mode too, the xyno-sandbox policy-preview checks included; the numbers are not re-measured here.

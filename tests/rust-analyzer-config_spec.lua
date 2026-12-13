@@ -126,9 +126,12 @@ describe("rustaceanvim spec", function()
     H.ok(Config.plugins["nvim-dap"]._.loaded, "nvim-dap loads through lazy.nvim")
   end)
 
-  it("2. init: vim.npcall is vim.F.npcall, dap autoload_configurations stays false", function()
+  it("2. init: vim.npcall exists, dap autoload_configurations stays false", function()
     H.ok(vim.npcall, "vim.npcall missing (rustaceanvim's workspaceSymbol prompt needs it)")
-    H.eq(vim.F.npcall, vim.npcall)
+    if vim.fn.has("nvim-0.13") == 0 then -- 0.13 has a native vim.npcall, the shim leaves it alone
+      H.eq(vim.F.npcall, vim.npcall)
+    end
+    H.is_nil(vim.npcall(error, "boom"))
     H.eq(false, vim.g.rustaceanvim.dap.autoload_configurations)
     -- the rust extra's opts.dap would overwrite a setting made in `opts`
     local eff = require("rustaceanvim.config.internal")

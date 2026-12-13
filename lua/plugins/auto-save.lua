@@ -54,7 +54,7 @@ return {
         for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
           if client:supports_method("textDocument/didSave", buf) then
             client:notify("textDocument/didSave", {
-              textDocument = { uri = vim.uri_from_bufnr(buf) },
+              textDocument = { uri = (vim.uri and vim.uri.from_buf or vim.uri_from_bufnr)(buf) },
             })
           end
         end
