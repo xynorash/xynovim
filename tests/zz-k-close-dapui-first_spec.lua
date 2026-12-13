@@ -35,21 +35,12 @@ local function setup()
   return dap, cfg, line, vim.api.nvim_get_current_buf()
 end
 
-describe("zz f-internal-terminate", function()
-  it("f-internal-terminate", function()
+describe("zz k-close-dapui-first", function()
+  it("k-close-dapui-first", function()
     local dap, cfg, line, buf = setup()
-    cfg.console = "internalConsole"
-    if false then
-      for _, when in ipairs({ "before", "after" }) do
-        for ev, t in pairs(dap.listeners[when]) do
-          for k in pairs(t) do
-            if tostring(k) ~= "zz" then
-              t[k] = nil
-            end
-          end
-        end
-      end
-      say("listeners cleared")
+    cfg.console = "integratedTerminal"
+    local drop = function()
+      return false
     end
     require("dap.breakpoints").set({}, buf, line)
     for i = 1, 3 do
@@ -61,6 +52,22 @@ describe("zz f-internal-terminate", function()
       end, 50)
       say("stopped " .. i .. " " .. tostring(ok))
       vim.wait(1500)
+      for _, when in ipairs({ "before", "after" }) do
+        for ev, t in pairs(dap.listeners[when]) do
+          for k in pairs(t) do
+            if i == 1 then
+              say("listener " .. when .. " " .. ev .. " " .. tostring(k))
+            end
+            if tostring(k) ~= "zz" and drop(tostring(k)) then
+              t[k] = nil
+              say("dropped " .. ev .. " " .. tostring(k))
+            end
+          end
+        end
+      end
+      require("dapui").close()
+      vim.wait(1000)
+      say("closed dapui")
       say("terminate " .. i)
       dap.terminate()
       say("waiting for end " .. i)

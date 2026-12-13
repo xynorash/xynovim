@@ -35,28 +35,39 @@ local function setup()
   return dap, cfg, line, vim.api.nvim_get_current_buf()
 end
 
-describe("zz c-term-stop", function()
-  it("c-term-stop", function()
+describe("zz j-no-xynovim", function()
+  it("j-no-xynovim", function()
     local dap, cfg, line, buf = setup()
     cfg.console = "integratedTerminal"
-    if true then
-      require("dap.breakpoints").set({}, buf, line)
+    local drop = function(k)
+      return k:find("xynovim") ~= nil
     end
-    for i = 1, 4 do
+    require("dap.breakpoints").set({}, buf, line)
+    for i = 1, 3 do
       say("run " .. i)
       dap.run(vim.deepcopy(cfg))
-      if true then
-        local ok = vim.wait(60000, function()
-          local x = dap.session()
-          return x ~= nil and x.stopped_thread_id ~= nil
-        end, 50)
-        say("stopped " .. i .. " " .. tostring(ok))
-        vim.wait(1500)
-        say("terminate " .. i)
-        dap.terminate()
-      else
-        vim.wait(3000)
+      local ok = vim.wait(60000, function()
+        local x = dap.session()
+        return x ~= nil and x.stopped_thread_id ~= nil
+      end, 50)
+      say("stopped " .. i .. " " .. tostring(ok))
+      vim.wait(1500)
+      for _, when in ipairs({ "before", "after" }) do
+        for ev, t in pairs(dap.listeners[when]) do
+          for k in pairs(t) do
+            if i == 1 then
+              say("listener " .. when .. " " .. ev .. " " .. tostring(k))
+            end
+            if tostring(k) ~= "zz" and drop(tostring(k)) then
+              t[k] = nil
+              say("dropped " .. ev .. " " .. tostring(k))
+            end
+          end
+        end
       end
+
+      say("terminate " .. i)
+      dap.terminate()
       say("waiting for end " .. i)
       vim.wait(20000, function()
         return dap.session() == nil

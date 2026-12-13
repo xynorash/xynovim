@@ -129,6 +129,10 @@ local function fresh_setup()
   return spec, dap.configurations.rust, dap.listeners.on_config["xynovim_rust_lldb"]
 end
 
+-- Windows: on the first instruction (MSVC debug information puts "after the prologue" in the abort path)
+local PANIC_BP = vim.fn.has("win32") == 1 and "breakpoint set --skip-prologue false -n rust_panic"
+  or "breakpoint set -n rust_panic"
+
 local function by_name(list, name)
   for _, c in ipairs(list) do
     if c.name == name then
@@ -541,7 +545,7 @@ describe("lldb_lookup_script (sysroot cache)", function()
       listener({ type = "codelldb", sourceLanguages = { "rust" } })
     end)
     H.eq(1, n)
-    H.eq({ "breakpoint set -n rust_panic" }, out.initCommands)
+    H.eq({ PANIC_BP }, out.initCommands)
   end)
 
   it("a toolchain without lldb_lookup.py is cached as missing too", function()
@@ -554,7 +558,7 @@ describe("lldb_lookup_script (sysroot cache)", function()
       listener({ type = "codelldb", sourceLanguages = { "rust" } })
     end)
     H.eq(1, n)
-    H.eq({ "breakpoint set -n rust_panic" }, out.initCommands)
+    H.eq({ PANIC_BP }, out.initCommands)
   end)
 end)
 
@@ -575,7 +579,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq({
       'command script import "' .. script .. '"',
       'command script import "' .. preview .. '"',
-      "breakpoint set -n rust_panic",
+      PANIC_BP,
     }, out.initCommands)
     H.eq({ "type category enable XynoRust" }, out.postRunCommands)
     for _, c in ipairs(out.initCommands) do
@@ -596,7 +600,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
       'command script import "' .. require("config.dap_values").preview_script() .. '"',
       "settings set x y",
       "log enable lldb all",
-      "breakpoint set -n rust_panic",
+      PANIC_BP,
     }, out.initCommands)
   end)
 
@@ -608,7 +612,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq(mine, out.initCommands[1])
     H.eq(3, #out.initCommands)
     H.match(out.initCommands[2], "xyno_rust_preview.py", true, "the content previews still load")
-    H.eq("breakpoint set -n rust_panic", out.initCommands[3])
+    H.eq(PANIC_BP, out.initCommands[3])
   end)
 
   it("is idempotent: a second call adds nothing", function()
@@ -620,7 +624,7 @@ describe("rust_lldb_init (dap.listeners.on_config)", function()
     H.eq(snapshot, twice.initCommands)
     local n = 0
     for _, c in ipairs(twice.initCommands) do
-      if c == "breakpoint set -n rust_panic" then
+      if c == PANIC_BP then
         n = n + 1
       end
     end

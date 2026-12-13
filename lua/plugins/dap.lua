@@ -171,6 +171,12 @@ local function lldb_lookup_script()
   return sysroot_script or nil
 end
 
+--- With the MSVC debug information of Windows the usual "after the prologue" address of `rust_panic` lies in
+--- its abort path (the inlined abort_internal), which a panic never runs: the program ended with exit 101 and
+--- no stop. The breakpoint goes on the function's first instruction there.
+local panic_breakpoint = vim.fn.has("win32") == 1 and "breakpoint set --skip-prologue false -n rust_panic"
+  or "breakpoint set -n rust_panic"
+
 --- Every codelldb launch of Rust code (configs 1-3 below, <leader>dr via
 --- rustaceanvim, <leader>dR, launch.json: all carry sourceLanguages = rust)
 --- gets rust's lldb formatters and a breakpoint on `rust_panic`, so a panic
@@ -214,8 +220,8 @@ local function rust_lldb_init(config)
     end
     config.postRunCommands = post
   end
-  if not vim.tbl_contains(cmds, "breakpoint set -n rust_panic") then
-    cmds[#cmds + 1] = "breakpoint set -n rust_panic"
+  if not vim.tbl_contains(cmds, panic_breakpoint) then
+    cmds[#cmds + 1] = panic_breakpoint
   end
   config.initCommands = cmds
   return config
