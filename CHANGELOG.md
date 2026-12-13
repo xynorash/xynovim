@@ -2,6 +2,11 @@
 
 All notable changes to this config are documented here.
 
+## Known gaps fixed
+
+- The entries of `docs/KNOWN_ISSUES.md` under "Fixed since the last version of this list" that start with Keys, Diagnostics and tests, Rust projects, and Editing and UI; each has a spec in `tests/known-issues_spec.lua`.
+- `:checkhealth xynovim` prints the command for every tool it finds missing, the tmux lines, unused plugin directories and how to retry a blink.cmp download.
+
 ## [Unreleased]
 
 - Lock moved to the merged plugin commits (branch `dev`, PR #8): `lazy-lock.json` pins the `main` HEADs of xyno-rust.nvim `56582e7`, xyno-imports.nvim `58edeb2`, xyno-crates.nvim `6c63193`, xyno-macros.nvim `e4a140d`, xyno-new.nvim `2297630`, xyno-guard.nvim `2b2b6cf`, xyno-history.nvim `74621bb` and xyno-clipboard.nvim `1583e7d`. xyno-sandbox.nvim stays at `c85b701` (its PR is not merged; the config works with the old and new sandbox plugin through its fallbacks). README legend, KNOWN-WARNINGS, DEV-PLUGINS and PROGRESS updated: the former **[dev]** features of those eight plugins are pinned-mode features, `:XynoSandboxPolicy` and the policy preview still need the sandbox `dev` branch. `lua/xynovim/trust_fallback.lua` is kept (used only when `xyno_rust.trust` is missing, e.g. an install older than the lock). The `startup-and-options` lockfile-drift spec fails on an install older than the lock until `nvim --headless '+Lazy! restore' +qa`.
