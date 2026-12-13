@@ -37,16 +37,24 @@ local C_WORDS = {
   { "double", "f64" },
 }
 
-local function words(t)
+-- Windows' C is LLP64: `long` is 32 bits there (CodeLLDB reads an MSVC build's i32 as `long`, its u64 as
+-- `unsigned long long`). MSVC builds carry no DWARF, so these words are all there is for them.
+local LLP64 = { ["unsigned long"] = "u32", ["long"] = "i32" }
+
+local function words(t, llp64)
   for _, w in ipairs(C_WORDS) do
-    t = t:gsub("%f[%w_]" .. w[1] .. "%f[^%w_]", w[2])
+    t = t:gsub("%f[%w_]" .. w[1] .. "%f[^%w_]", llp64 and LLP64[w[1]] or w[2])
   end
   return (t:gsub("\1", "char"))
 end
 
 --- A type as lldb's C view prints it -> Rust spelling. Names that are not C's are left as they are.
 ---@param t string?
-function M.from_c(t)
+---@param llp64 boolean? Windows' `long` (32 bits); default: whether this is Windows
+function M.from_c(t, llp64)
+  if llp64 == nil then
+    llp64 = vim.fn.has("win32") == 1
+  end
   if not t or t == "" then
     return t
   end
@@ -55,22 +63,22 @@ function M.from_c(t)
   if ret then
     local list = {}
     for _, a in ipairs(vim.split(args, ",%s*", { trimempty = true })) do
-      list[#list + 1] = M.from_c(a)
+      list[#list + 1] = M.from_c(a, llp64)
     end
-    local r = ret == "void" and "" or (" -> " .. M.from_c(ret))
+    local r = ret == "void" and "" or (" -> " .. M.from_c(ret, llp64))
     return ("fn(%s)%s"):format(table.concat(list, ", "), r)
   end
   -- array: `elem[n]`
   local elem, n = t:match("^(.-)%s*%[(%d+)%]$")
   if elem and elem ~= "" then
-    return ("[%s; %s]"):format(M.from_c(elem), n)
+    return ("[%s; %s]"):format(M.from_c(elem, llp64), n)
   end
   -- pointer: whether it was a reference or a box is not in C's type: a raw pointer says only the address
   local base, stars = t:match("^(.-) (%*+)$")
   if base then
-    return string.rep("*const ", #stars) .. M.from_c(base)
+    return string.rep("*const ", #stars) .. M.from_c(base, llp64)
   end
-  return words(t)
+  return words(t, llp64)
 end
 
 -- ------------------------------------------------------------------ expressions
