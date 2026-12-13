@@ -136,10 +136,17 @@ local function stop_all_clients()
   for _, c in ipairs(all()) do
     c:stop(true)
   end
-  vim.wait(30000, function() -- (a server killed while still initializing takes over 5 s to go on Windows)
+  -- One that is stopping is nobody's: neither Neovim nor the config attaches anything to it. (On Windows such a
+  -- client can stay listed for long: rustup's proxy is killed and the server behind it holds the pipes.)
+  local function live()
+    return vim.tbl_filter(function(c)
+      return not c:is_stopped()
+    end, all())
+  end
+  vim.wait(10000, function()
     return #all() == 0
   end, 20)
-  assert(#all() == 0, "a language server of the previous test is still there")
+  assert(#live() == 0, "a language server of the previous test is still running")
 end
 
 local function reset_world()
