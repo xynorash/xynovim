@@ -309,6 +309,21 @@ if vim.fn.has("nvim-0.13") == 1 then
   end, { expr = true, desc = "Escape, clear hlsearch and multicursors" })
 end
 
+-- memory and disassembly of the program being debugged (config/dap_memory.lua, config/dap_disasm.lua; also
+-- <leader>dm / <leader>dA).
+vim.api.nvim_create_user_command("Memory", function(opts)
+  require("lazy").load({ plugins = { "nvim-dap" } })
+  if opts.args == "" then
+    require("config.dap_memory").open_at_cursor()
+  else
+    require("config.dap_memory").open(opts.args)
+  end
+end, { nargs = "?", desc = "Memory view: an address or an expression of the current frame" })
+vim.api.nvim_create_user_command("Disassembly", function()
+  require("lazy").load({ plugins = { "nvim-dap" } })
+  require("config.dap_disasm").open()
+end, { desc = "Disassembly of the current frame" })
+
 -- every tokio task with its await chain, from the debugger (config/dap_async.lua; also <leader>dT).
 vim.api.nvim_create_user_command("AsyncTasks", function()
   require("config.dap_async").open()

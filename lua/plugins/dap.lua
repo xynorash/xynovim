@@ -393,6 +393,21 @@ return {
         desc = "Async tasks (tokio): await chains",
       },
       {
+        "<leader>dm",
+        function()
+          require("config.dap_memory").open_at_cursor()
+        end,
+        mode = { "n", "x" },
+        desc = "Memory of the value under cursor",
+      },
+      {
+        "<leader>dA",
+        function()
+          require("config.dap_disasm").open()
+        end,
+        desc = "Disassembly of the current frame",
+      },
+      {
         "<leader>dQ",
         function()
           require("dap").list_breakpoints()

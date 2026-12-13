@@ -182,6 +182,21 @@ local function lookup(session, ip, items, done)
   end)
 end
 
+--- Where the bytes of `expression` (in the current frame) are, for the memory view: cb({ address, size, type }),
+--- or cb(nil) when the debug info cannot say.
+function M.address(session, expression, cb)
+  local item = M.parse_expression(expression)
+  local frame = session.current_frame
+  if not item or not frame or item.ref > 0 then
+    return cb(nil)
+  end
+  item.address = true
+  lookup(session, frame.instructionPointerReference, { item }, function(names)
+    local where = names and names[1]
+    cb(type(where) == "table" and where or nil)
+  end)
+end
+
 --- What to ask about a reply, and how to note where its children come from.
 ---@return { ip: string?, items: table[] }|nil
 local function plan(session, decoded)

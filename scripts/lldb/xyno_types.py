@@ -10,6 +10,10 @@ there: the local's declaration, then the member / element / pointee types along 
 FILE in: {"ip": "0x..", "items": [{"path": ["p", "f"], "deref": 0, "ref": 0}, ...]}; `path` is the local's
 name followed by the child names CodeLLDB shows ("a", "[0]", "*x", "0"). FILE out: a list with the Rust name
 of each item, or null where the debug info does not say (a computed expression, a PDB build).
+
+An item with "address": true answers where the value's bytes are instead (lua/config/dap_memory.lua):
+{"address": "0x..", "size": n, "type": name}: what a reference, box or raw pointer points at, the buffer of
+a Vec, String or slice, else the local itself.
 """
 
 import json
@@ -198,9 +202,19 @@ class Frame:
         data = t.member("data_ptr")  # a slice
         if data is not None:
             pointer = self.types.get(data.type)
-            return None if pointer.kind != "pointer" else Node(pointer.target)
+            if pointer.kind != "pointer":
+                return None
+            base = None if node.address is None else self._uint(node.address + data.offset, 8)
+            et = Node(pointer.target)
+            return Node(pointer.target, None if not base else base + i * self.size_of(et))
         element = t.templates.get("T")
-        return None if element is None else Node(element)
+        if element is None:
+            return None
+        address = None
+        if name.startswith("Vec<"):
+            where = self.bytes_of(node)
+            address = None if where is None else where[0] + i * self.size_of(Node(element))
+        return Node(element, address)
 
     # ------------------------------------------------------------ names
 
@@ -218,7 +232,75 @@ class Frame:
             return None if inner is None else "*const " + inner
         return None if t.name in (None, "", "?") else t.name
 
+    # ------------------------------------------------------------ addresses
+
+    def size_of(self, node):
+        if node.offset is None:
+            return 1 if node.name == "u8" else 0
+        t = self.types.get(node.offset)
+        if t.kind == "array":
+            return t.count * self.size_of(Node(t.target))
+        return t.size or 0
+
+    def _first_pointer(self, node, depth=0):
+        """The buffer pointer inside a Vec or String (`buf.inner.ptr.pointer.pointer`, whatever std calls it)."""
+        t = self.types.get(node.offset)
+        if t.kind == "pointer":
+            return self._uint(node.address, t.size or 8)
+        if t.kind == "struct" and depth < 8:
+            for member in t.members:
+                if member.name == "len":
+                    continue
+                found = self._first_pointer(self._at(node, member), depth + 1)
+                if found:
+                    return found
+        return None
+
+    def bytes_of(self, node):
+        """(address, size) of the bytes a memory view of this value shows."""
+        if node is None or node.offset is None or node.address is None:
+            return None
+        t = self.types.get(node.offset)
+        name = t.name or ""
+        if t.kind == "pointer":
+            target = self.deref(node)
+            if target is None or target.address is None:
+                return None
+            return self.bytes_of(target) or (target.address, self.size_of(target))
+        data, length = t.member("data_ptr"), t.member("length")
+        if data is not None and length is not None:  # &[T], &str, Box<[T]>
+            pointer = self.types.get(data.type)
+            address = self._uint(node.address + data.offset, 8)
+            n = self._uint(node.address + length.offset, 8)
+            unit = self.size_of(Node(pointer.target)) if pointer.kind == "pointer" else 1
+            return None if not address or n is None else (address, n * unit)
+        if name == "String" or name.startswith("Vec<"):
+            vec = self.field(node, t, "vec") if name == "String" else node
+            vt = None if vec is None else self.types.get(vec.offset)
+            buf = None if vt is None else vt.member("buf")
+            length = None if vt is None else vt.member("len")
+            if buf is None or length is None:
+                return None
+            address = self._first_pointer(self._at(vec, buf))
+            n = self._uint(vec.address + length.offset, 8)
+            element = vt.templates.get("T")
+            unit = self.size_of(Node(element)) if element is not None else 1
+            return None if not address or n is None else (address, n * unit)
+        return node.address, self.size_of(node)
+
     def resolve(self, item):
+        node = self.walk(item)
+        if item.get("address"):
+            where = self.bytes_of(node)
+            if where is None:
+                return None
+            return {"address": "0x%x" % where[0], "size": where[1], "type": self.name(node)}
+        name = self.name(node)
+        if name is None:
+            return None
+        return "&" * item.get("ref", 0) + name
+
+    def walk(self, item):
         path = item.get("path") or []
         if not path:
             return None
@@ -240,10 +322,7 @@ class Frame:
             node = self.child(node, part)
         for _ in range(item.get("deref", 0)):
             node = None if node is None else self.deref(node)
-        name = self.name(node)
-        if name is None:
-            return None
-        return "&" * item.get("ref", 0) + name
+        return node
 
 
 def _frame_at(target, ip):
