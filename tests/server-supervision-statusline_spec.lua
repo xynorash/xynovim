@@ -290,9 +290,15 @@ describe("live servers", function()
   it("deleting a crate under a live bacon-ls client removes the client after FocusGained", function()
     local dir2 = H.fixture("basic", { git = true })
     local b2 = H.open(dir2 .. "/src/lib.rs")
+    -- Windows spells one directory more than one way (the drive letter's case, the separators)
+    local function same(a, b)
+      a, b = vim.fs.normalize(vim.uv.fs_realpath(a) or a), vim.fs.normalize(vim.uv.fs_realpath(b) or b)
+      return a == b or (H.is_win and a:lower() == b:lower())
+    end
+    local want = vim.fs.normalize(vim.uv.fs_realpath(dir2))
     H.wait_for(function()
       for _, c in ipairs(H.clients(b2, "bacon_ls")) do
-        if c.config.root_dir == dir2 then
+        if same(c.config.root_dir, dir2) then
           return c
         end
       end
@@ -301,7 +307,9 @@ describe("live servers", function()
     focus()
     H.wait_for(function()
       for _, c in ipairs(H.clients(nil, "bacon_ls")) do
-        if c.config.root_dir == dir2 then
+        -- (the directory is gone now: compare with the spelling it had)
+        local root = vim.fs.normalize(c.config.root_dir)
+        if root == want or (H.is_win and root:lower() == want:lower()) then
           return false
         end
       end
