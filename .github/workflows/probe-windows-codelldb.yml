@@ -33,7 +33,9 @@ jobs:
       - name: Config junction
         run: cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
       - name: Rust
-        run: rustup component add rust-analyzer rust-src clippy
+        run: |
+          rustup component add rust-analyzer rust-src clippy
+          rustup target add x86_64-pc-windows-gnu
       - name: Bootstrap
         run: scripts\bootstrap.ps1
       - name: Probes
@@ -44,13 +46,17 @@ jobs:
           $env:PROBE_DIR = "$ws/probe"
           $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
-          foreach ($p in 'crash_base','crash_wipe','crash_internal','crash_noui','eval') {
+          $runs = @('eval:', 'gnu:', 'variants:base', 'variants:keepui', 'variants:closelater', 'variants:stopjob', 'variants:nowin')
+          foreach ($r in $runs) {
+            $p, $v = $r -split ':'
             $env:XYNO_SPEC = "$ws/probe/$p.lua"
-            Write-Host "=== $p"
-            $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "$p.out" -RedirectStandardError "$p.err"
-            if (-not $proc.WaitForExit(420000)) { $proc.Kill(); Write-Host "TIMEOUT $p" }
-            Write-Host ("EXIT {0} 0x{1:X8}" -f $p, $proc.ExitCode)
-            Get-Content "$p.out","$p.err" | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL|Error|error|access|^ok' } | Select-Object -Last 80
+            $env:PROBE_VARIANT = $v
+            $name = "$p$v"
+            Write-Host "=== $name"
+            $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err"
+            if (-not $proc.WaitForExit(600000)) { $proc.Kill(); Write-Host "TIMEOUT $name" }
+            Write-Host ("EXIT {0} 0x{1:X8}" -f $name, $proc.ExitCode)
+            Get-Content "$name.out","$name.err" | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL|^ok|access' } | Select-Object -Last 100
           }
           Write-Host "=== crash dumps"
           Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message -split "`n" | Select-Object -First 8 }
