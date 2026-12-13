@@ -1309,7 +1309,6 @@ describe("real debug session (codelldb + cargo)", function()
     if not H.mason_bin("codelldb") then
       H.skip_file("Mason's codelldb is not installed")
     end
-    H.known_issue_live_debug()
     -- Hermetic: the spec brings its own CARGO_HOME with the profile it needs (locals need full debuginfo), so
     -- neither the user's ~/.cargo/config.toml nor $CARGO_HOME/config.toml decides whether this runs. The fixture
     -- crate has no dependencies, so an empty registry is fine; RUSTUP_HOME is untouched (the toolchain stays).

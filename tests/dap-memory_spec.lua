@@ -35,7 +35,6 @@ local function need()
   if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
-  H.known_issue_live_debug()
 end
 
 local MAIN = table.concat({
@@ -151,9 +150,15 @@ describe("memory view (real codelldb)", function()
     text = show("r")
     H.match(text, "aa 11 22 33", true)
     -- a step that writes the bytes: they are marked as changed
-    require("dap").continue()
     require("dap.breakpoints").set({}, vim.fn.bufnr(S.main), 13)
-    require("dap").session():set_breakpoints(require("dap.breakpoints").get())
+    local set
+    require("dap").session():set_breakpoints(require("dap.breakpoints").get(), function()
+      set = true
+    end)
+    H.wait_for(function()
+      return set
+    end, 10000, "the breakpoint on line 13")
+    require("dap").continue()
     stopped_at(13)
     H.wait_for(function()
       return table.concat(memory_lines(), "\n"):find("aa bb 22 33", 1, true)

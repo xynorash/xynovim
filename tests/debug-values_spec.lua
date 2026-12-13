@@ -28,7 +28,6 @@ local function need()
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then
     H.skip_file("Mason's codelldb package is missing")
   end
-  H.known_issue_live_debug()
 end
 
 local function session_setup()
@@ -39,7 +38,9 @@ local function session_setup()
     return S
   end
   local dir = vim.uv.fs_realpath(H.tmpdir())
-  vim.fn.system({ "cp", "-r", H.fixtures .. "/debug-values/.", dir })
+  vim.fn.mkdir(dir .. "/src", "p")
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/Cargo.toml", dir .. "/Cargo.toml"))
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/src/main.rs", dir .. "/src/main.rs"))
   vim.cmd.cd(vim.fn.fnameescape(dir))
   vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/main.rs"))
   H.very_lazy()
@@ -53,7 +54,8 @@ local function session_setup()
       end
     end
   end
-  S = { dir = dir, bin = dir .. "/target/debug/debug-values", buf = vim.api.nvim_get_current_buf(), lines = lines }
+  local bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or "")
+  S = { dir = dir, bin = bin, buf = vim.api.nvim_get_current_buf(), lines = lines }
   return S
 end
 
@@ -569,7 +571,10 @@ describe("variable types (real codelldb)", function()
     end
     launch()
     s = stopped()
-    H.eq("alloc::vec::Vec<int, alloc::alloc::Global>", locals(s).v.type)
+    -- the adapter's own name: lldb's C words from DWARF, rustc's from a PDB
+    local full = H.is_win and "alloc::vec::Vec<i32,alloc::alloc::Global>"
+      or "alloc::vec::Vec<int, alloc::alloc::Global>"
+    H.eq(full, locals(s).v.type)
     wait_gone()
   end)
 end)

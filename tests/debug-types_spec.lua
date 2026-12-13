@@ -44,7 +44,6 @@ local function need()
   if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
-  H.known_issue_live_debug()
 end
 
 local function session_setup()
