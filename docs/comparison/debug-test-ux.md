@@ -71,3 +71,20 @@ Not done: per-test timing for plain `cargo test`; test output of a *passing* tes
 ## Screenshots
 
 Real pixels: Ghostty 1.4.0 as an X11 window (`GDK_BACKEND=x11`, fullscreen 1920x1080, JetBrainsMono Nerd Font 13) with this checkout as the config (`XDG_CONFIG_HOME` symlink, state and cache in a scratch dir), driven with `nvim --listen` and `--remote-expr`, captured with ImageMagick `import -window`. The crates are copies of `tests/fixtures/debug-values` and `failing-tests`. Not pixel-compared with any other tool.
+
+## Test runner UI, compared again (2026-12-13, after cargo-nextest was run for real)
+
+From the vendors' documentation only ([IntelliJ test runner tab](https://www.jetbrains.com/help/idea/test-runner-tab.html), which RustRover shares; [VS Code testing](https://code.visualstudio.com/docs/debugtest/testing)); neither IDE's test UI was run.
+
+| What they show | xynovim |
+| --- | --- |
+| tree with status per test, filled while running | neotest summary `<leader>ts` and gutter signs, marked live; the panel groups by test binary when the run ends |
+| run / debug one test from the tree and the gutter | `<leader>tr` / `<leader>td`, codelens, `t` / `d` in the panel, neotest's summary keys |
+| rerun failed, run again, stop | `r` / `<leader>tf`, `R`, `<leader>tS` |
+| show passed, sort by duration, durations, suite totals | `p`, `s`, per test and per binary |
+| diff of an equality assert | inline in the panel |
+| next failure, open source at the failure | `]f` / `[f`, `<CR>`, inline diagnostics |
+| history of runs | `H` (last ten, this session only) |
+| coverage with the run's results | `<leader>tc` |
+
+Not there: exporting or importing results (only the raw log, `o`), sorting by name or declaration order, a separate "show ignored" switch, filtering by status other than passed (use `/` in the panel), rerunning the not-yet-started tests of a stopped run with "rerun failed", a progress view in the panel itself while a run is going. neotest's watch (`<leader>tw`) was not re-tested.
