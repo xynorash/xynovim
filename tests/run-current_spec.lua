@@ -93,3 +93,57 @@ describe("run current (<leader>r.)", function()
     vim.cmd("silent! %bwipeout!")
   end)
 end)
+
+-- In an embedded child, where terminal mode really starts and ends: the program finishes while the terminal is
+-- in terminal mode, where the next key would have wiped the buffer with its output.
+describe("a finished run terminal", function()
+  it("is in normal mode: keys do not throw the output away, e lists the errors", function()
+    H.need_rust()
+    local dir = crate()
+    vim.fn.writefile(
+      { "fn main() {", "    std::thread::sleep(std::time::Duration::from_secs(1));", '    panic!("late");', "}" },
+      dir .. "/src/main.rs"
+    )
+    local chan = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless" }, { rpc = true, cwd = dir })
+    local function lua(code)
+      return vim.rpcrequest(chan, "nvim_exec_lua", code, {})
+    end
+    local function mode()
+      return vim.rpcrequest(chan, "nvim_get_mode").mode
+    end
+    local ok, err = pcall(function()
+      lua([[
+        vim.o.swapfile = false
+        require("xyno_rust.trust").require = function(_, _, cb) cb(true) end
+        vim.api.nvim_exec_autocmds("User", { pattern = "VeryLazy", modeline = false })
+        vim.wait(3000, function() return package.loaded["which-key"] ~= nil end, 20)
+        vim.cmd.edit("src/main.rs")
+      ]])
+      vim.rpcrequest(chan, "nvim_input", " r.")
+      H.wait_for(function()
+        return mode() == "t"
+      end, 20000, "terminal mode while it runs")
+      H.wait_for(function()
+        return lua("return vim.fn.jobwait({ vim.b.terminal_job_id }, 0)[1] ~= -1")
+      end, 120000, "the program finished")
+      H.wait_for(function()
+        return mode() == "nt"
+      end, 5000, "normal mode after the exit")
+      vim.rpcrequest(chan, "nvim_input", "e")
+      H.wait_for(function()
+        return lua("return #vim.fn.getqflist()") == 1
+      end, 5000, "the panic in the quickfix list")
+      H.eq(3, lua("return vim.fn.getqflist()[1].lnum"))
+      -- the terminal is still there with its output, and entering it again does not go back to terminal mode
+      lua([[vim.cmd("cclose")
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+          if vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "terminal" then vim.api.nvim_set_current_win(w) end
+        end]])
+      vim.wait(500)
+      H.eq("nt", mode())
+      H.eq("terminal", lua("return vim.bo.buftype"))
+    end)
+    vim.fn.jobstop(chan)
+    assert(ok, err)
+  end)
+end)
