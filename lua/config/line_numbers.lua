@@ -341,22 +341,15 @@ local function hl(group, text)
   return "%#" .. group .. "#" .. text
 end
 
-local stopped_icon
-
 --- Is this the debugger's stopped line? Its sign (nvim-dap's DapStopped) is in the column snacks rendered.
+--- The sign's text is read each time: it is redefined after nvim-dap loads, so a cached one went stale.
 local function stopped(base)
-  if not stopped_icon then
-    if not package.loaded["dap"] then
-      return false
-    end
-    local def = vim.fn.sign_getdefined("DapStopped")[1]
-    local text = def and def.text and vim.trim(def.text)
-    if not text or text == "" then
-      return false
-    end
-    stopped_icon = text
+  if not package.loaded["dap"] then
+    return false
   end
-  return base:find(stopped_icon, 1, true) ~= nil
+  local def = vim.fn.sign_getdefined("DapStopped")[1]
+  local text = def and def.text and vim.trim(def.text)
+  return text ~= nil and text ~= "" and base:find(text, 1, true) ~= nil
 end
 
 --- The number segment of one buffer line (no trailing space): statusline syntax.

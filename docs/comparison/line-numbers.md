@@ -6,6 +6,12 @@ Sources read on 2026-12-13. "Documented" means what the linked page or source fi
 
 Six modes (`both` default, `hybrid`, `relative`, `absolute`, `interval`, `off`), switching to absolute in insert mode and unfocused windows for `hybrid` / `relative` (and optionally on the `:` command line), a fixed six-digit number column, a saved choice, code windows only. Asserted on the screen grid in `tests/line-numbers_spec.lua`; captures from a real Ghostty 1.4.0 window in [screenshots/line-numbers](screenshots/line-numbers/).
 
+## Measured
+
+- Contrast (WCAG, from the loaded highlight groups, asserted in the spec): Island Dark absolute 3.46:1, relative 5.21:1, cursor line 10.49:1; Island Light 4.55, 6.49, 15.83; high contrast at least 7:1 in both.
+- Redraw, 40 000-line Rust file, 49 rows, headless with the full config, medians of 300, three rounds on a busy machine (load 4 to 10): a full redraw 1.7 to 3.1 ms before (LazyVim's column) and 2.2 to 3.5 ms with `both`; a cursor move with relative numbers 0.68 to 0.79 ms before (LazyVim's hybrid) and 1.0 to 1.5 ms after.
+- Startup (`scripts/bench`, `--only startup`, 10 runs, two rounds): no difference above the run-to-run noise (empty start 49.3 / 44.3 ms before, 50.9 / 45.5 ms after; with a `.rs` file 195.5 / 198.6 before, 205.4 / 181.7 after). Loading the module takes 0.1 to 0.5 ms.
+
 ## Others
 
 | Editor / plugin | Documented | Source |

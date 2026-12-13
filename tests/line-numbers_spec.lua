@@ -336,6 +336,12 @@ describe("what shares the gutter keeps working", function()
     c:file(20, 1)
     c:lua([[
       require("lazy").load({ plugins = { "nvim-dap" } })
+      -- the sign is redefined after nvim-dap loads (LazyVim): a redraw in between must not stick
+      local def = vim.fn.sign_getdefined("DapStopped")[1]
+      vim.fn.sign_define("DapStopped", { text = "->", texthl = def.texthl, linehl = def.linehl, numhl = def.numhl })
+      vim.cmd("redraw!")
+      vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = 7 })
+      vim.fn.sign_define("DapStopped", def)
       vim.fn.sign_place(0, "dap_pos", "DapStopped", vim.api.nvim_get_current_buf(), { lnum = 7, priority = 22 })
     ]])
     local r = c:lua([[
