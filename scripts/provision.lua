@@ -8,6 +8,16 @@ local function say(msg)
   io.stdout:write("provision: " .. msg .. "\n")
 end
 
+-- before Mason is loaded (its own installs start with it): locks of installs that were cut off by the
+-- quits of the earlier bootstrap steps (scripts/mason_locks.lua)
+do
+  local here = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
+  local removed = dofile(here .. "/mason_locks.lua").clear(vim.fn.stdpath("data") .. "/mason/staging")
+  if #removed > 0 then
+    say("removed stale Mason lock(s): " .. table.concat(removed, ", "))
+  end
+end
+
 require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspconfig", "mason-lspconfig.nvim" } })
 
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
