@@ -618,7 +618,14 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
       end, 5000, "the completion menu for " .. keys)
       if explicit then
         lua([[require("blink.cmp.completion.list").select(1)]])
-        vim.wait(300)
+        -- the menu is redrawn around the inserted preview (slower on the macOS runner): Enter goes to the
+        -- menu only while it is open with the chosen item
+        vim.wait(600)
+        H.wait_for(function()
+          return lua([[return require("blink.cmp").is_menu_visible()
+            and require("blink.cmp.completion.list").is_explicitly_selected
+            and require("blink.cmp").get_selected_item() ~= nil]])
+        end, 5000, "the open menu with the chosen item")
       end
       vim.rpcrequest(job, "nvim_input", "<CR>")
       vim.wait(600)
