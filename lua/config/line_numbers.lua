@@ -523,6 +523,46 @@ local function numbered(base, f)
   return out
 end
 
+--- The sign drawn beside a mark: the one of highest priority on the line that is not a git sign (those have
+--- the right-hand cell) and whose glyph is one cell wide, so that both fit the two cells.
+local function sign_beside_mark(buf, lnum)
+  local best
+  local marks = api.nvim_buf_get_extmarks(buf, -1, { lnum - 1, 0 }, { lnum - 1, -1 }, {
+    type = "sign",
+    details = true,
+  })
+  for _, mark in ipairs(marks) do
+    local d = mark[4]
+    local text = d.sign_text and vim.trim(d.sign_text) or ""
+    local name = d.sign_hl_group or d.sign_name or ""
+    if
+      text ~= ""
+      and api.nvim_strwidth(text) == 1
+      and not name:find("GitSign")
+      and not name:find("MiniDiffSign")
+      and (not best or (d.priority or 0) > (best.priority or 0))
+    then
+      best = { text = text, hl = d.sign_hl_group, priority = d.priority }
+    end
+  end
+  return best
+end
+
+--- snacks draws one thing in the two left cells, and a mark wins over a sign: it hid the breakpoint, the
+--- DapStopped arrow and the diagnostic sign of a marked line. Where it drew a mark and the line has a sign,
+--- both are drawn.
+local function sign_and_mark(base, buf, lnum)
+  local out = base:gsub("%%#SnacksStatusColumnMark#([^ %%]) %%%*", function(letter)
+    local sign = sign_beside_mark(buf, lnum)
+    if not sign then
+      return nil
+    end
+    local glyph = sign.hl and ("%#" .. sign.hl .. "#" .. sign.text .. "%*") or sign.text
+    return glyph .. "%#SnacksStatusColumnMark#" .. letter .. "%*"
+  end, 1)
+  return out
+end
+
 --- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows, and the
 --- run / debug icons in Rust ones.
 function M.statuscolumn()
@@ -534,6 +574,9 @@ function M.statuscolumn()
   local f = facts(vim.g.statusline_winid)
   local first = vim.v.virtnum == 0
   local out = first and numbered(base, f) or base
+  if first and f.buf and base:find("SnacksStatusColumnMark#", 1, true) then
+    out = sign_and_mark(out, f.buf, vim.v.lnum)
+  end
   if f.icons then
     out = require("config.gutter_run").decorate(out, first and f.icons[vim.v.lnum] or nil)
   end

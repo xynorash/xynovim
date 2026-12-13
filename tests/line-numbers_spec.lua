@@ -366,7 +366,7 @@ describe("what shares the gutter keeps working", function()
     H.ok(ratio >= 4.5, ("on the stopped band: %.2f:1"):format(ratio))
   end)
 
-  it("a mark on the stopped line (drawn instead of the DapStopped sign): the numbers stay bright", function()
+  it("a mark on the stopped line keeps the DapStopped arrow beside it, and the numbers stay bright", function()
     local c = start()
     c:file(20, 1)
     local r = c:lua([[
@@ -381,7 +381,8 @@ describe("what shares the gutter keeps working", function()
       end
       return { stopped = eval(7), plain = eval(8) }
     ]])
-    H.match(r.stopped.str, "^a ", false)
+    local arrow = c:lua([[return vim.fn.strcharpart(vim.fn.sign_getdefined("DapStopped")[1].text, 0, 1)]])
+    H.eq(arrow .. "a", vim.fn.strcharpart(r.stopped.str, 0, 2), "the arrow and the mark")
     H.has(r.stopped.groups, "XynoLineNrStopped")
     H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrAbs"), "absolute number not dim")
     H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrBelow"), "distance not dim")
@@ -395,6 +396,36 @@ describe("what shares the gutter keeps working", function()
       return vim.tbl_map(function(h) return h.group end, e.highlights)
     ]])
     H.not_ok(vim.tbl_contains(after, "XynoLineNrStopped"))
+  end)
+
+  it("a mark does not hide the breakpoint or a diagnostic on its line: both are drawn", function()
+    local c = start()
+    c:file(20, 1)
+    c:lua([[
+      require("lazy").load({ plugins = { "nvim-dap" } })
+      vim.api.nvim_win_set_cursor(0, { 4, 0 })
+      require("dap").toggle_breakpoint()
+      vim.api.nvim_buf_set_mark(0, "b", 4, 0, {})
+      local ns = vim.api.nvim_create_namespace("signs_spec")
+      vim.diagnostic.set(ns, 0, { { lnum = 8, col = 0, message = "boom", severity = vim.diagnostic.severity.ERROR } })
+      vim.api.nvim_buf_set_mark(0, "c", 9, 0, {})
+      vim.api.nvim_buf_set_mark(0, "d", 12, 0, {})
+      vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    ]])
+    local dot = c:lua([[return vim.fn.strcharpart(vim.fn.sign_getdefined("DapBreakpoint")[1].text, 0, 1)]])
+    local g
+    H.wait_for(function()
+      g = c:gutter(14)
+      return g[4]:find("b", 1, true) and g[9]:find("c", 1, true) and g[12]:find("d", 1, true)
+    end, 8000, "marks drawn")
+    H.eq(dot .. "b", vim.fn.strcharpart(g[4], 0, 2), "breakpoint and mark")
+    local err = c:lua(
+      [[return vim.fn.strcharpart(
+      vim.api.nvim_buf_get_extmarks(0, -1, { 8, 0 }, { 8, -1 }, { type = "sign", details = true })[1][4].sign_text, 0, 1)]]
+    )
+    H.eq(err .. "c", vim.fn.strcharpart(g[9], 0, 2), "diagnostic and mark")
+    H.eq("d ", vim.fn.strcharpart(g[12], 0, 2), "a mark alone is as before")
+    H.eq(both(9, 8):sub(3, -3), vim.fn.strcharpart(g[9], 2, 10), "the numbers did not move")
   end)
 
   it("coverage signs", function()
