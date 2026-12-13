@@ -136,7 +136,7 @@ local function stop_all_clients()
   for _, c in ipairs(all()) do
     c:stop(true)
   end
-  vim.wait(5000, function()
+  vim.wait(30000, function() -- (a server killed while still initializing takes over 5 s to go on Windows)
     return #all() == 0
   end, 20)
   assert(#all() == 0, "a language server of the previous test is still there")

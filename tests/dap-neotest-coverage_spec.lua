@@ -1229,6 +1229,16 @@ describe("coverage honours :RustContext", function()
     stub(Snacks, "picker", function(o)
       items = o.items
     end)
+    if vim.env.XYNO_DIAG_DIR then -- temporary
+      io.stdout:write(
+        "DIAG tools buf " .. vim.api.nvim_buf_get_name(0) .. " ft " .. vim.bo.filetype .. " @" .. vim.uv.now() .. "\n"
+      )
+      local n = vim.notify
+      vim.notify = function(m, ...)
+        io.stdout:write("DIAG notify @" .. vim.uv.now() .. " " .. tostring(m):sub(1, 200) .. "\n")
+        return n(m, ...)
+      end
+    end
     require("xyno_rust.rust_tasks").tools()
     -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous
     H.wait_for(function()
