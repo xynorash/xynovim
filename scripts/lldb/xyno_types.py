@@ -13,7 +13,8 @@ of each item, or null where the debug info does not say (a computed expression, 
 
 An item with "address": true answers where the value's bytes are instead (lua/config/dap_memory.lua):
 {"address": "0x..", "size": n, "type": name}: what a reference, box or raw pointer points at, the buffer of
-a Vec, String or slice, else the local itself.
+a Vec, String or slice, else the local itself. Without DWARF (an MSVC build) the answer comes from lldb's own
+view of the value and "c" is true: the name is in C's words.
 """
 
 import json
@@ -325,6 +326,91 @@ class Frame:
         return node
 
 
+# ---------------------------------------------------------------- bytes without DWARF (an MSVC build)
+# PDB has no Rust names, but lldb knows the layout: addresses and sizes come from its own view of the value.
+
+
+def _sb_child(value, name):
+    if name == "[raw]":
+        return value
+    if name.startswith("*"):
+        return value.Dereference()
+    index = _INDEX.match(name)
+    if index:
+        return value.GetChildAtIndex(int(index.group(1)))
+    for n in (name, "__" + name) if name.isdigit() else (name,):
+        child = value.GetChildMemberWithName(n)
+        if child.IsValid():
+            return child
+    return value.GetNonSyntheticValue().GetChildMemberWithName(name)
+
+
+def _sb_pointer(value, depth=0):
+    """The buffer pointer inside a Vec or String, as the DWARF walk's _first_pointer."""
+    if value.GetType().GetCanonicalType().IsPointerType():
+        return value.GetValueAsUnsigned()
+    if depth < 8:
+        for i in range(value.GetNumChildren()):
+            child = value.GetChildAtIndex(i)
+            if child.GetName() != "len":
+                found = _sb_pointer(child, depth + 1)
+                if found:
+                    return found
+    return None
+
+
+def _sb_bytes(value, depth=0):
+    """(address, size) of the bytes a memory view of this SBValue shows."""
+    if value is None or not value.IsValid() or depth > 4:
+        return None
+    raw = value.GetNonSyntheticValue()
+    kind = raw.GetType().GetCanonicalType()
+    if kind.IsPointerType() or kind.IsReferenceType():
+        target = raw.Dereference()
+        address = raw.GetValueAsUnsigned()
+        if not target.IsValid() or not address:
+            return None
+        return _sb_bytes(target, depth + 1) or (address, target.GetByteSize())
+    data, length = raw.GetChildMemberWithName("data_ptr"), raw.GetChildMemberWithName("length")
+    if data.IsValid() and length.IsValid():  # &[T], &str, Box<[T]>
+        address = data.GetValueAsUnsigned()
+        unit = data.GetType().GetPointeeType().GetByteSize()
+        return (address, length.GetValueAsUnsigned() * unit) if address else None
+    name = raw.GetTypeName() or ""
+    name = name.split("<", 1)[0].rsplit("::", 1)[-1]
+    if name in ("String", "Vec"):
+        vec = raw.GetChildMemberWithName("vec") if name == "String" else raw
+        buf, length = vec.GetChildMemberWithName("buf"), vec.GetChildMemberWithName("len")
+        if not buf.IsValid() or not length.IsValid():
+            return None
+        address, n, unit = _sb_pointer(buf), length.GetValueAsUnsigned(), 1
+        if name == "Vec" and n:
+            # the pointer in a RawVec is to bytes: the element's size is the formatter's first child's
+            unit = value.GetChildAtIndex(0).GetByteSize()
+        return (address, n * unit) if address and unit else None
+    address = raw.GetLoadAddress()
+    if address == lldb.LLDB_INVALID_ADDRESS:
+        return None
+    return address, raw.GetByteSize()
+
+
+def _sb_address(frame, item):
+    path = item.get("path") or []
+    if not path:
+        return None
+    value = frame.FindVariable(path[0])
+    for part in path[1:]:
+        if not value.IsValid():
+            return None
+        value = _sb_child(value, part)
+    for _ in range(item.get("deref", 0)):
+        value = value.Dereference()
+    where = _sb_bytes(value)
+    if where is None:
+        return None
+    return {"address": "0x%x" % where[0], "size": where[1], "type": value.GetTypeName(), "c": True}
+
+
 def _frame_at(target, ip):
     process = target.GetProcess()
     selected = process.GetSelectedThread().GetSelectedFrame()
@@ -350,13 +436,19 @@ def command(debugger, args, result, internal_dict):
         target = debugger.GetSelectedTarget()
         frame = _frame_at(target, None if ip is None else int(ip, 16))
         if frame is not None and frame.IsValid():
-            context = Frame(target, frame)
+            try:
+                context = Frame(target, frame)
+            except LookupError:  # no DWARF: addresses still have an answer, names do not
+                context = None
             for i, item in enumerate(items):
                 try:
-                    names[i] = context.resolve(item)
+                    if context is not None:
+                        names[i] = context.resolve(item)
+                    elif item.get("address"):
+                        names[i] = _sb_address(frame, item)
                 except (D.DwarfError, IndexError, KeyError, AttributeError, TypeError):
                     names[i] = None
-    except LookupError:
+    except ValueError:  # an instruction pointer that is not a number
         pass
     with open(out, "w", encoding="utf-8") as f:
         json.dump(names, f)
