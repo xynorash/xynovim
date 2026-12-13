@@ -146,7 +146,7 @@
 
 <h2 id="limits">Limits</h2>
 <ul>
-<li>Developed and tested on Linux. On Windows and macOS codelldb does not install through Mason, so debugging is not demonstrated there.</li>
+<li>Developed on Linux. The debugger specs also run in CI on macOS. On Windows debugging is not reliable yet: Neovim can crash when a session ends, and some values cannot be evaluated.</li>
 <li>The interactive prompts were stubbed in the tests, and multi-binary workspaces and very narrow terminals were not verified.</li>
 <li><code>&lt;leader&gt;dR</code> uses rustaceanvim internals that an update could break.</li>
 </ul>

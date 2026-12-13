@@ -3,40 +3,6 @@
 -- inline virtual text, frame marking, breakpoint kinds (conditional, hit count, logpoint, exception filters),
 -- stepping, formatter health. The fixture is tests/fixtures/debug-values.
 local H = require("xynotest.helpers")
-if vim.env.XYNO_DIAG then -- TEMPORARY
-  local wait_for = H.wait_for
-  H.wait_for = function(fn, ms, what)
-    local t = vim.uv.hrtime()
-    io.stdout:write("DIAG wait " .. tostring(what) .. "\n")
-    io.stdout:flush()
-    local r = wait_for(fn, (ms or 10000) * 6, what)
-    io.stdout:write(("DIAG got %s after %.1fs\n"):format(tostring(what), (vim.uv.hrtime() - t) / 1e9))
-    io.stdout:flush()
-    return r
-  end
-  local from = 0
-  before_each(function()
-    local ok, dap = pcall(require, "dap")
-    if ok then
-      dap.set_log_level("TRACE")
-    end
-    io.stdout:write("DIAG test start\n")
-    io.stdout:flush()
-  end)
-  after_each(function()
-    local f = io.open(vim.fn.stdpath("cache") .. "/dap.log", "r")
-    if f then
-      f:seek("set", from)
-      for l in f:lines() do
-        io.stdout:write("LOG " .. l:sub(1, 260) .. "\n")
-      end
-      from = f:seek()
-      f:close()
-    end
-    io.stdout:write("DIAG test end\n")
-    io.stdout:flush()
-  end)
-end
 local DV = require("config.dap_values")
 
 local undo = {}
@@ -65,6 +31,7 @@ local function need()
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then
     H.skip_file("Mason's codelldb package is missing")
   end
+  H.known_issue_live_debug()
 end
 
 local function session_setup()

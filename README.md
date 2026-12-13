@@ -224,7 +224,7 @@ The shell scripts (`scripts/bootstrap.sh`, `scripts/test.sh`) are bash convenien
 
 Linux-only by design, so nothing of it works on Windows or macOS: the **99 agent sandbox** (bubblewrap; without a backend 99 refuses to start, see [The AI agent, sandboxed](#the-ai-agent-sandboxed)), the remote clipboard, the **tmux-based** and bash-stub test tooling (`scripts/test.sh`, `--coverage`; use `scripts/test.lua` or `scripts/test.ps1` elsewhere) and the **mold** linker setup (a Linux speed-up; `mold` and `clang` are optional anyway).
 
-Not demonstrated on Windows or macOS (specs skipped there or failing there; the full list is in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)): Local History (the headline safety net has no Windows evidence at all), startup options, new Rust and egui project creation, the bacon-ls attach on Windows, live rust-analyzer flows on Windows, and debugging through codelldb (it does not install through Mason on either). Treat Windows and macOS as "the config starts and the portable parts pass", not as "every feature works".
+Not demonstrated on Windows or macOS (specs skipped there; the reasons are in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)): the remote clipboard on either; on Windows also debugging through codelldb (not reliable yet, Neovim can crash when a session ends), the neotest results and doc-test panels, the workspace-trust fingerprint, and whatever needs a real terminal (no tmux). Treat Windows and macOS as "what the specs that ran cover works there", not as "every feature works".
 
 Prerequisites (`scripts/bootstrap.sh` checks the ones it needs itself (see the script) and prints what is missing; `:checkhealth xynovim` checks the rest later, with what each one is for):
 

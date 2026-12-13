@@ -350,6 +350,16 @@ function H.known_issue(list, reason)
   end
 end
 
+--- A live codelldb session on Windows. Fixed and seen working there: the adapter's liblldb, the stop in
+--- rust_panic, the value previews. Still failing: see docs/KNOWN_ISSUES.md, "Debugging on Windows".
+function H.known_issue_live_debug()
+  H.known_issue(
+    { "windows" },
+    "a live codelldb session: nvim 0.12.5 can die with an access violation while a session ends, and "
+      .. "codelldb does not answer `evaluate` for some names (docs/KNOWN_ISSUES.md)"
+  )
+end
+
 --- Skip on Windows (shell scripts, chmod bits, signals, symlinks without privileges).
 function H.need_posix(reason)
   H.need_os({ "linux", "macos" }, reason)
