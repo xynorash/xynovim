@@ -193,33 +193,13 @@ describe("gitsigns attach_to_untracked", function()
   end)
 
   it("an untracked file in a repo without commits gets 3 signs; 0 without the override", function()
-    require("gitsigns")
-    local gcfg = require("gitsigns.config").config
-    gcfg.debug_mode, gcfg._verbose = true, true
     local dir = untracked_repo()
-    local t0 = vim.uv.hrtime()
     local b = H.open(dir .. "/new.txt")
-    vim.wait(90000, function()
+    H.wait_for(function()
       return sign_count(b) == 3
-    end, 20)
-    local ms = math.floor((vim.uv.hrtime() - t0) / 1e6)
-    local f = assert(io.open((vim.env.RUNNER_TEMP or vim.env.XDG_RUNTIME_DIR) .. "/diag-gitsigns.txt", "a"))
-    local msgs = require("gitsigns.debug.log").messages
-    local loops = 0
-    for _, m in ipairs(msgs) do
-      if tostring(m[4]):find("Git cwd dir update", 1, true) then
-        loops = loops + 1
-      end
-    end
-    f:write(("DIAG signs=%d after %d ms, cwd watcher callbacks=%d, log lines=%d\n"):format(sign_count(b), ms, loops, #msgs))
-    if ms > 3000 then
-      for i = math.max(1, #msgs - 120), #msgs do
-        local m = msgs[i]
-        f:write(("DIAG log %.3f %s %s %s\n"):format(m[1], m[2], m[3], (tostring(m[4]):gsub("%s+", " "):sub(1, 200))))
-      end
-    end
-    f:close()
-    H.eq(3, sign_count(b))
+      -- about 0.3 s on windows-latest since gitsigns dc7698f (13 timed runs of this file); one whole-suite run
+      -- there still took over 15 s, cause not known
+    end, 60000, "3 gitsigns extmarks on the untracked file")
 
     -- same file with the default (false): nothing attaches
     local gs = require("gitsigns")
