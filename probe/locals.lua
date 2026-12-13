@@ -10,6 +10,10 @@ it("locals of the unmodified fixture on MSVC", function()
   vim.cmd.cd(vim.fn.fnameescape(dir))
   vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/main.rs"))
   local dap = M.dap(false)
+  local out = {}
+  dap.listeners.after.event_output.probe = function(_, b)
+    out[#out + 1] = b.output
+  end
   local s = M.run(dap, dir)
   local frame = s.current_frame.id
   for _, sc in ipairs(M.req(s, "scopes", { frameId = frame }).scopes) do
@@ -23,11 +27,15 @@ it("locals of the unmodified fixture on MSVC", function()
   for _, c in ipairs({
     "frame variable --show-declaration --no-summary-depth 0 long",
     "image lookup -v -a $pc",
+    "image dump line-table debug-values\\src/main.rs",
+    "frame variable",
     "script print('pc', hex(lldb.frame.pc), 'names', [v.name for v in lldb.frame.GetVariables(True, True, False, True)])",
     "disassemble --pc --count 3",
   }) do
-    local body = M.req(s, "evaluate", { expression = "`" .. c, context = "repl", frameId = frame }, 30000)
-    for _, l in ipairs(vim.split(body and body.result or "", "\n")) do
+    out = {}
+    M.req(s, "evaluate", { expression = "`" .. c, context = "repl", frameId = frame }, 30000)
+    vim.wait(1500)
+    for _, l in ipairs(vim.split(table.concat(out), "\n")) do
       M.OUT("cmd", l)
     end
   end

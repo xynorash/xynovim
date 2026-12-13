@@ -55,13 +55,17 @@ jobs:
           $bin = Split-Path $nvim
           $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
           $sym = "$bin;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols"
-          foreach ($n in 1..2) {
-            & $cdb -y $sym -c "g; .lastevent; kn 60; ~*kn 14; lm; q" $nvim --headless -S "$ws/tests/runner.lua" 2>&1 | Out-File "cdb$n.log"
+          $env:_NO_DEBUG_HEAP = '1'
+          foreach ($n in 1..4) {
+            & $cdb -hd -g -G -y $sym -c "g; .lastevent; kn 60; ~*kn 14; lm; q" $nvim --headless -S "$ws/tests/runner.lua" 2>&1 | Out-File "cdb$n.log"
             $all = Get-Content "cdb$n.log"
             $at = ($all | Select-String -Pattern 'Last event' | Select-Object -Last 1).LineNumber
             Write-Host "--- run $n, cycles $(($all | Select-String 'PROBE terminated true').Count)"
             if ($at) { $all | Select-Object -Skip ([Math]::Max(0, $at - 12)) -First 400 } else { $all | Select-Object -Last 60 }
           }
+      - name: Debugger specs
+        if: always()
+        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-memory
       - name: PDB types of usize against u64
         if: always()
         run: |
@@ -72,7 +76,7 @@ jobs:
           $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe'
           $pdb = (Get-ChildItem -Recurse -Filter debug_types.pdb target | Select-Object -First 1).FullName
           $syms = & $pdbutil dump -symbols $pdb
-          $start = ($syms | Select-String 'S_GPROC32.*`debug_types::run`' | Select-Object -First 1).LineNumber
+          $start = ($syms | Select-String 'S_[GL]PROC32.*debug_types::run' | Select-Object -First 1).LineNumber
           Write-Host "run at $start"
           $syms | Select-Object -Skip ($start - 1) -First 140 | Select-String 'S_GPROC32|S_LOCAL|type =' | ForEach-Object { $_.Line }
           Pop-Location
