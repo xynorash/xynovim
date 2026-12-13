@@ -464,6 +464,12 @@ local function facts(win)
   end
   f = { show = false }
   if M.kind(win) == "code" then
+    -- run / debug icons (config/gutter_run.lua), whatever the number mode
+    local gutter = package.loaded["config.gutter_run"]
+    local buf = api.nvim_win_get_buf(win)
+    if gutter and gutter.reserved(buf) then
+      f.icons = gutter.rows(buf)
+    end
     local number, rnu = get(win, "number"), get(win, "relativenumber")
     if number or rnu then
       f.show = true
@@ -487,14 +493,8 @@ local function facts(win)
   return f
 end
 
---- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows.
-function M.statuscolumn()
-  local lazyvim = _G.LazyVim
-  local base = lazyvim and lazyvim.statuscolumn() or ""
-  if base == "" or vim.v.virtnum ~= 0 then
-    return base
-  end
-  local f = facts(vim.g.statusline_winid)
+--- LazyVim's column `base` with our number segment.
+local function numbered(base, f)
   if not f.show then
     return base
   end
@@ -520,6 +520,23 @@ function M.statuscolumn()
   local out = base:gsub("%%=%d+ ", function()
     return segment
   end, 1)
+  return out
+end
+
+--- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows, and the
+--- run / debug icons in Rust ones.
+function M.statuscolumn()
+  local lazyvim = _G.LazyVim
+  local base = lazyvim and lazyvim.statuscolumn() or ""
+  if base == "" then
+    return base
+  end
+  local f = facts(vim.g.statusline_winid)
+  local first = vim.v.virtnum == 0
+  local out = first and numbered(base, f) or base
+  if f.icons then
+    out = require("config.gutter_run").decorate(out, first and f.icons[vim.v.lnum] or nil)
+  end
   return out
 end
 

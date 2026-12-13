@@ -12,6 +12,8 @@ return {
   "neovim/nvim-lspconfig",
   opts = function(_, opts)
     opts.codelens = vim.tbl_deep_extend("force", opts.codelens or {}, { enabled = true })
+    -- the run / debug lenses become clickable gutter icons (before any server attaches)
+    require("config.gutter_run").install()
     local lens = vim.lsp.codelens
     if lens and type(lens.enable) == "function" and not vim.g.xynovim_codelens_shimmed then
       vim.g.xynovim_codelens_shimmed = true
