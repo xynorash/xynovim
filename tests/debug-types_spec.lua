@@ -288,3 +288,18 @@ describe("Rust type names (real codelldb)", function()
     H.eq("-1", second.value.value)
   end)
 end)
+
+describe("types without debug names to read (an MSVC build)", function()
+  it("`&x` stays a reference, other C pointers stay raw", function()
+    T.setup()
+    local before = require("dap").listeners.before
+    local session = { config = { type = "codelldb", sourceLanguages = { "rust" } } }
+    session.xyno_types = { refs = {}, ips = {}, own = {}, names = {}, queue = {}, wanted_refs = { [7] = true } }
+    local body = { type = "alloc::string::String *" }
+    before.evaluate.xynovim_types(session, nil, body, {}, 7)
+    H.eq("&String", body.type)
+    local raw = { type = "unsigned short *" }
+    before.evaluate.xynovim_types(session, nil, raw, {}, 8)
+    H.eq("*const u16", raw.type)
+  end)
+end)
