@@ -233,7 +233,13 @@ describe("Rust type names (real codelldb)", function()
       end
       for _, item in ipairs(list) do
         local t = item[2].type or ""
-        if t:find("unsigned") or t:find("__int") or t:find("%*$") or t:find("char32_t") or t:find("%f[%w]long%f[%W]") then
+        if
+          t:find("unsigned")
+          or t:find("__int")
+          or t:find("%*$")
+          or t:find("char32_t")
+          or t:find("%f[%w]long%f[%W]")
+        then
           c[#c + 1] = item[1] .. ": " .. t
         end
       end

@@ -23,7 +23,7 @@ describe("memory and disassembly (pure)", function()
     end
     H.eq(10, groups.XynoMemoryValue)
     H.eq(2, groups.XynoMemoryChanged)
-    H.eq("0x55aa", Mem.address_in("0x55aa \"text\""))
+    H.eq("0x55aa", Mem.address_in('0x55aa "text"'))
     H.is_nil(Mem.address_in("42"))
   end)
 end)

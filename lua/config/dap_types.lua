@@ -233,8 +233,7 @@ local function plan(session, decoded)
           path[#path + 1] = v.name
         end
         if (v.variablesReference or 0) > 0 then
-          s.refs[v.variablesReference] =
-            { ip = from.ip, path = path, ref = from.ref, deref = from.deref }
+          s.refs[v.variablesReference] = { ip = from.ip, path = path, ref = from.ref, deref = from.deref }
         end
       end
       items[i] = { path = path, ref = from and from.ref, deref = from and from.deref }
