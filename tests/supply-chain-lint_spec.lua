@@ -378,6 +378,23 @@ describe("scripts/mason_repair.lua (codelldb missing after the bootstrap)", func
     end
   end)
 
+  it("removes the links below a directory entry too (codelldb's opt/lldb)", function()
+    H.need_posix("symlinks need privileges on Windows")
+    local root = H.tmpdir()
+    vim.fn.mkdir(root .. "/opt/lldb/lib/python", "p")
+    assert(vim.uv.fs_symlink(root .. "/nowhere/a.py", root .. "/opt/lldb/lib/python/a.py"))
+    vim.fn.mkdir(root .. "/share/keep", "p")
+    assert(vim.uv.fs_symlink(root .. "/nowhere/b", root .. "/share/keep/b"))
+    vim.fn.writefile({ "mine" }, root .. "/share/keep/mine")
+    local pkg = package(false, false)
+    pkg.spec = { opt = { ["lldb/"] = "extension/lldb/" }, share = { ["keep/"] = "x/" } }
+    local removed = repair.links(pkg, root)
+    table.sort(removed)
+    H.eq({ "opt/lldb/lib/python/a.py", "share/keep/b" }, removed)
+    H.is_nil(vim.uv.fs_lstat(root .. "/opt/lldb"), "the emptied directories are gone")
+    H.ok(vim.uv.fs_stat(root .. "/share/keep/mine"), "a real file stays")
+  end)
+
   it("provision.lua clears locks before Mason is loaded and links before a retry", function()
     local text = read("scripts/provision.lua")
     local locks = H.ok(text:find("mason_repair.locks(", 1, true))

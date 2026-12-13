@@ -1380,6 +1380,13 @@ describe("after/ftplugin/rust.lua", function()
       if vim.fn.spellbadword("misspeled")[1] == "" then
         H.skip_file("no English spell dictionary available")
       end
+      -- the spell regions come with the tree-sitter highlighter, which parses in the background: without
+      -- them ]s finds nothing and the cursor stays on line 1
+      H.wait_for(function()
+        vim.api.nvim_win_set_cursor(0, { 1, 0 })
+        vim.cmd("silent! normal! ]s")
+        return vim.api.nvim_win_get_cursor(0)[1] > 1
+      end, 20000, "]s to find a misspelled word")
       vim.api.nvim_win_set_cursor(0, { 1, 0 })
       local found = {}
       for _ = 1, 8 do

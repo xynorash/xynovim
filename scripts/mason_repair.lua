@@ -53,9 +53,21 @@ function M.links(pkg, root)
     drop("bin/" .. name)
     drop("bin/" .. name .. ".cmd")
   end
+  -- a directory entry ("lldb/") is linked file by file: every link below it, then the emptied directories
+  local function sweep(rel)
+    local st = vim.uv.fs_lstat(root .. "/" .. rel)
+    if st and st.type == "directory" then
+      for name in vim.fs.dir(root .. "/" .. rel) do
+        sweep(rel .. "/" .. name)
+      end
+      vim.uv.fs_rmdir(root .. "/" .. rel) -- only if nothing of somebody's own is left
+    else
+      drop(rel)
+    end
+  end
   for _, kind in ipairs({ "share", "opt" }) do
     for name in pairs(pkg.spec[kind] or {}) do
-      drop(kind .. "/" .. (name:gsub("/$", "")))
+      sweep(kind .. "/" .. (name:gsub("/$", "")))
     end
   end
   return removed
