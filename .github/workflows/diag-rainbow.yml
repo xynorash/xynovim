@@ -8,7 +8,7 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -54,10 +54,10 @@ jobs:
           open(p, "w").write(s)
           PY
           run() {
-            for i in 1 2 3 4; do
-              echo "=== $1 run $i"
-              (cd "$2" && scripts/test.sh --timeout 300 -v rainbow 2>&1 | grep -aE '^(PASS|FAIL|total)|DIAG|    . FAIL|timed out' | head -30) || true
-            done
+            echo "=== $1 full suite"
+            ls ~/.local/share/nvim/site/parser | tr '\n' ' '; echo
+            (cd "$2" && scripts/test.sh -v 2>&1 | grep -aE '^(PASS|FAIL|TIMEOUT|total) .*(rainbow|passed)|DIAG|timed out waiting for tree|ENOTEMPTY|nvim-treesitter' | grep -vaE '^PASS' | head -80) || true
+            ls ~/.local/share/nvim/site/parser | tr '\n' ' '; echo
           }
           python3 /tmp/diag.py "$GITHUB_WORKSPACE"
           run branch "$GITHUB_WORKSPACE"
