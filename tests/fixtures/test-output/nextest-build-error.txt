@@ -1,10 +1,10 @@
    Compiling alpha v0.1.0 (/ws/alpha)
 error[E0308]: mismatched types
-   --> alpha/src/lib.rs:106:5
+   --> alpha/src/lib.rs:109:5
     |
-105 | pub fn broken() -> u32 {
+108 | pub fn broken() -> u32 {
     |                    --- expected `u32` because of return type
-106 |     "no"
+109 |     "no"
     |     ^^^^ expected `u32`, found `&str`
 
 For more information about this error, try `rustc --explain E0308`.

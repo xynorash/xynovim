@@ -47,6 +47,9 @@ mod tests {
     #[test]
     fn vec_mismatch() {
         println!("probing before the check");
+        // cargo and nextest run a test in its package's directory: a debugger has to as well
+        let here = std::path::Path::new("src/extra.rs").exists() && std::env::var_os("CARGO_MANIFEST_DIR").is_some();
+        assert!(here, "not run as cargo runs it");
         assert_eq!(vec![1, 2, 3], vec![1, 2, 4], "ports differ");
     }
 

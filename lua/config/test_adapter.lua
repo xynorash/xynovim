@@ -552,12 +552,38 @@ function M.results(spec, strategy_result)
   return results
 end
 
+--- A debugged test runs as `cargo test` runs it. rustaceanvim launches the test binary in the WORKSPACE root and
+--- without cargo's runtime variables: in a workspace member every path relative to the crate was wrong under the
+--- debugger only. Wraps rustaceanvim.dap.start (neotest, :RustLsp debuggables and the Debug codelens all pass
+--- through it); the runnable's `cwd` is the package directory.
+function M.wrap_dap()
+  local ok, rdap = pcall(require, "rustaceanvim.dap")
+  if not ok or rdap._xyno then
+    return
+  end
+  rdap._xyno = true
+  local start = rdap.start
+  rdap.start = function(args, verbose, callback, on_error)
+    local cargo_args = args and args.cargoArgs or {}
+    if args and args.cwd and cargo_args[1] == "test" then
+      local run = type(callback) == "function" and callback or nil
+      callback = function(config)
+        config.cwd = args.cwd
+        config.env = vim.tbl_extend("keep", config.env or {}, { CARGO_MANIFEST_DIR = args.cwd })
+        return (run or require("dap").run)(config)
+      end
+    end
+    return start(args, verbose, callback, on_error)
+  end
+end
+
 --- Put the above in front of rustaceanvim's adapter (once; the module table neotest holds).
 function M.wrap(adapter)
   if adapter._xyno then
     return adapter
   end
   adapter._xyno = true
+  M.wrap_dap()
   local stock_build, stock_results = adapter.build_spec, adapter.results
 
   adapter.build_spec = function(run_args)
@@ -572,6 +598,13 @@ function M.wrap(adapter)
       if spec and spec.context and info then
         spec.context.xyno = { infos = { info }, positions = { data }, root = info.root, dap = true }
         if type(spec.strategy) == "table" then
+          if M.use_nextest() then
+            -- what nextest tells the tests it runs; one test, one process, as here
+            spec.strategy.env = vim.tbl_extend("keep", spec.strategy.env or {}, {
+              NEXTEST = "1",
+              NEXTEST_EXECUTION_MODE = "process-per-test",
+            })
+          end
           -- the adapter's default is a terminal buffer that neotest never sees, so a failing test came back with
           -- no output at all: the program writes to the debug console (REPL) and neotest records it
           if spec.strategy.type == "lldb" then
