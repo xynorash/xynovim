@@ -185,7 +185,7 @@ local function snapshot_running(dap, session, cb)
   session:request("threads", nil, function(err, resp)
     local thread = not err and resp and resp.threads and resp.threads[1]
     if not thread then
-      return done(failure("no thread to pause"))
+      return done(failure("no thread to pause DIAG " .. vim.inspect({ err = err, resp = resp, cached = vim.tbl_keys(session.threads or {}), state = session.stopped_thread_id }):gsub("%s+", " ")))
     end
     session:request("pause", { threadId = thread.id }, function(perr)
       if perr then
