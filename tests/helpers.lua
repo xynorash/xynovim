@@ -379,6 +379,43 @@ function H.need_posix(reason)
   H.need_os({ "linux", "macos" }, reason)
 end
 
+--- A path as the platform spells it. neotest's position ids on Windows use backslashes, and a path with forward
+--- slashes (or both) is not found.
+function H.native(path)
+  return H.is_win and (path:gsub("/", "\\")) or path
+end
+
+--- Windows, headless: a job with a terminal (neotest's runs, :terminal) writes into this process's redirected
+--- stdout instead of its pseudo console, so neotest read an empty output and no result ever came back. A real
+--- session does not have this: Neovim's server replaces its standard handles with CONIN$ / CONOUT$ for exactly
+--- that reason ("ConPTY doesn't work if stdin and stdout are pipes", channel.c, embedded mode). Do the same for
+--- the children of this headless run; what the spec prints (io.write) still goes where it went.
+local console_done = false
+function H.console_for_ptys()
+  if not H.is_win or console_done then
+    return
+  end
+  console_done = true
+  local ffi = require("ffi")
+  pcall(
+    ffi.cdef,
+    [[
+    void *CreateFileA(const char *, unsigned long, unsigned long, void *, unsigned long, unsigned long, void *);
+    int SetStdHandle(unsigned long, void *);
+  ]]
+  )
+  local function open(name)
+    -- GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+    local h = ffi.C.CreateFileA(name, 0xC0000000, 3, nil, 3, 0, nil)
+    assert(ffi.cast("intptr_t", h) ~= -1, "no console: cannot open " .. name)
+    return h
+  end
+  local out = open("CONOUT$")
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -10), open("CONIN$")) -- STD_INPUT_HANDLE
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -11), out) -- STD_OUTPUT_HANDLE
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -12), out) -- STD_ERROR_HANDLE
+end
+
 function H.skip_file(reason)
   harness.skip(reason)
 end
