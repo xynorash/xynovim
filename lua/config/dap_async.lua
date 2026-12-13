@@ -47,8 +47,10 @@ end
 --- Run one lldb command in the adapter: cb(output) or cb(nil, error message).
 local function lldb(session, command, cb)
   -- CodeLLDB's console takes commands as they are, or behind a backtick when the launch configuration
-  -- turns it into an expression console
-  local prefix = session.config.consoleMode == "evaluate" and "`" or ""
+  -- turns it into an expression console. plugins/dap.lua sets that in `_adapterSettings` (where codelldb
+  -- reads it); a launch.json may still say it at the top level.
+  local settings = session.config._adapterSettings or {}
+  local prefix = (settings.consoleMode or session.config.consoleMode) == "evaluate" and "`" or ""
   session:request("evaluate", { expression = prefix .. command, context = "repl" }, function(err, resp)
     if err then
       return cb(nil, err.message or vim.inspect(err))
