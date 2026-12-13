@@ -99,6 +99,25 @@ return {
           end
         end
       end
+
+      -- Without a UI, Neovim sets its hit-return flag on any message that reaches
+      -- the end of the screen line and never clears it. Once noice turns
+      -- ext_messages on, the next message then waits for a key that nobody can
+      -- press: a headless nvim hung in print(). :redraw clears the flag. It has
+      -- to run right before the attach, which noice does from a scheduled
+      -- callback, after other messages may have arrived. With a UI the prompt
+      -- clears the flag itself, so nothing is done there.
+      local Ui = require("noice.ui")
+      if not Ui.xynovim_hit_return then
+        Ui.xynovim_hit_return = true
+        local enable = Ui.enable
+        Ui.enable = function(...)
+          if #vim.api.nvim_list_uis() == 0 then
+            vim.cmd("redraw")
+          end
+          return enable(...)
+        end
+      end
     end,
   },
 

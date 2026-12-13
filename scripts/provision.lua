@@ -13,10 +13,16 @@ require("lazy").load({ plugins = { "nvim-treesitter", "mason.nvim", "nvim-lspcon
 -- 1. treesitter parsers (opts.ensure_installed of LazyVim, its extras and ours)
 local TS = require("nvim-treesitter")
 local want = LazyVim.opts("nvim-treesitter").ensure_installed or {}
+local ts_half = dofile(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)) .. "/ts_half.lua")
+local ts_config = require("nvim-treesitter.config")
+local query_source = require("nvim-treesitter.install").get_package_path("runtime", "queries")
+-- Missing, or half there: a parser without its queries (see ts_half.lua).
 local function absent()
   LazyVim.treesitter.get_installed(true)
+  local half =
+    ts_half.find(want, ts_config.get_install_dir("parser"), ts_config.get_install_dir("queries"), query_source)
   return vim.tbl_filter(function(lang)
-    return not LazyVim.treesitter.have(lang)
+    return not LazyVim.treesitter.have(lang) or vim.tbl_contains(half, lang)
   end, want)
 end
 -- Loading nvim-treesitter makes LazyVim start the same installs itself, in the
@@ -51,7 +57,8 @@ for round = 1, 3 do
     say(("removed %d stale tree-sitter lock file(s)"):format(cleared))
   end
   say(("installing %d treesitter parsers (round %d): %s"):format(#missing, round, table.concat(missing, ", ")))
-  TS.install(missing, { summary = true }):wait(900000)
+  -- force: without it nvim-treesitter skips a language that has only its parser
+  TS.install(missing, { force = true, summary = true }):wait(900000)
   settle(300000)
 end
 local still = absent()
