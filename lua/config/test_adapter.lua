@@ -15,6 +15,8 @@ local function ui()
   return require("config.test_ui")
 end
 
+local live_stream -- defined below, next to the reading of the output
+
 --- Whether tests run through cargo-nextest (rustaceanvim's own rule).
 function M.use_nextest()
   local ok, config = pcall(require, "rustaceanvim.config.internal")
@@ -279,6 +281,7 @@ function M.plan(run_args)
     command = command,
     cwd = root,
     env = env,
+    stream = live_stream(infos),
     context = {
       pos_id = pos.id,
       type = pos.type,
@@ -407,6 +410,64 @@ local function output_file(tests)
   f:write(table.concat(lines, "\n"))
   f:close()
   return path
+end
+
+--- The positions that finished among `lines` of a running test command: id -> { status }.
+---@param ids table<string, string|false> by binary and name, and by name alone (false: two binaries have it)
+function M.live_results(lines, ids)
+  local T = ui()
+  local out = {}
+  for _, raw in ipairs(lines) do
+    local line = T.clean_line(raw)
+    local st = T.nextest_status(line)
+    local id, status
+    if st then
+      if not st.marker and st.status ~= "ignored" then
+        id, status = ids[T.key(st.binary, st.name)], st.status
+      end
+    else
+      local name, word = line:match("^test (.-) %.%.%. (%a+)")
+      if name then
+        id = ids[(name:gsub(" %- should panic$", ""))]
+        status = (word == "ok" and "passed") or (word == "FAILED" and "failed") or nil
+      end
+    end
+    if id and status then
+      out[id] = { status = status }
+    end
+  end
+  return out
+end
+
+--- Ticks and crosses while the run is going, as in an IDE's test tree: each test is marked when the runner
+--- reports it, not when the whole run ends. The final results replace these.
+function live_stream(infos)
+  return function(output_stream)
+    local T = ui()
+    local ids = {}
+    for _, i in ipairs(infos) do
+      if not i.doc and i.name then
+        ids[T.key(i.binary, i.name)] = i.id
+        if ids[i.name] == nil then
+          ids[i.name] = i.id
+        else
+          ids[i.name] = false
+        end
+      end
+    end
+    return function()
+      while true do
+        local lines = output_stream()
+        if not lines then
+          return nil
+        end
+        local found = M.live_results(lines, ids)
+        if next(found) then
+          return found
+        end
+      end
+    end
+  end
 end
 
 --- neotest results of a run planned by `M.plan`, from the run's output.

@@ -29,6 +29,11 @@ local function lines_of(text)
   return out
 end
 
+--- One line of a terminal's output without its escape sequences and carriage returns.
+function M.clean_line(line)
+  return lines_of(line)[1] or ""
+end
+
 -- ------------------------------------------------------------------ parsing
 
 -- Status words of nextest's status lines (cargo-nextest 0.9.152, `reporter/displayer`): the long form of a

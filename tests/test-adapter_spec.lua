@@ -108,6 +108,36 @@ describe("commands", function()
   end)
 end)
 
+describe("live marks while a run is going", function()
+  local T = require("config.test_ui")
+  local ids = {
+    [T.key("alpha", "tests::passes")] = "A",
+    [T.key("beta", "tests::flaky")] = "F",
+    ["tests::passes"] = false,
+    ["tests::plain"] = "P",
+  }
+
+  it("a status line marks its test, colours or not; progress, skips and test output mark nothing", function()
+    H.eq(
+      { A = { status = "passed" }, F = { status = "failed" } },
+      A.live_results({
+        "\27[32;1m        PASS\27[0m [   0.004s] \27[35;1malpha\27[0m tests::passes\r",
+        "        SLOW [>  1.000s] beta tests::flaky",
+        "  TRY 1 FAIL [   0.018s] beta tests::flaky",
+        "            PASS [   0.004s] beta tests::flaky",
+        "        SKIP [         ] alpha tests::passes",
+      }, ids)
+    )
+  end)
+
+  it("cargo test: by name, never for a name two binaries share", function()
+    H.eq(
+      { P = { status = "failed" } },
+      A.live_results({ "test tests::plain ... FAILED", "test tests::passes ... ok" }, ids)
+    )
+  end)
+end)
+
 describe("results from a nextest run's output", function()
   it("Err and abort fail, ignored is skipped, every failure has a message, a line and its own output", function()
     local infos = alpha_infos()

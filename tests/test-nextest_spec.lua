@@ -130,6 +130,32 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     H.match(H.wait_for(panel_text, 30000, "the panel"), "nextest profile ci", true)
   end)
 
+  it("tests are marked while the run is still going", function()
+    T.close()
+    local nio = require("nio")
+    local live = {}
+    local results_of = require("config.test_adapter").live_results
+    require("config.test_adapter").live_results = function(lines, ids)
+      local found = results_of(lines, ids)
+      for id, r in pairs(found) do
+        live[#live + 1] = { id = id, status = r.status, done = T.state.run ~= nil }
+      end
+      return found
+    end
+    T.state.run = nil
+    nio.run(function()
+      require("neotest").run.run(dir .. "/beta/src/lib.rs")
+    end)
+    H.wait_for(function()
+      return T.state.run ~= nil
+    end, 60000, "the run to finish")
+    require("config.test_adapter").live_results = results_of
+    H.ok(#live >= 5, "marks arrived: " .. #live)
+    for _, m in ipairs(live) do
+      H.eq(false, m.done, "before the run ended: " .. m.id)
+    end
+  end)
+
   it("one test runs alone, also when it is ignored", function()
     T.close()
     local run = run_position(dir .. "/alpha/src/lib.rs::tests::ignored_one", function(p)
