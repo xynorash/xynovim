@@ -3,6 +3,40 @@
 -- inline virtual text, frame marking, breakpoint kinds (conditional, hit count, logpoint, exception filters),
 -- stepping, formatter health. The fixture is tests/fixtures/debug-values.
 local H = require("xynotest.helpers")
+if vim.env.XYNO_DIAG then -- TEMPORARY
+  local wait_for = H.wait_for
+  H.wait_for = function(fn, ms, what)
+    local t = vim.uv.hrtime()
+    io.stdout:write("DIAG wait " .. tostring(what) .. "\n")
+    io.stdout:flush()
+    local r = wait_for(fn, (ms or 10000) * 6, what)
+    io.stdout:write(("DIAG got %s after %.1fs\n"):format(tostring(what), (vim.uv.hrtime() - t) / 1e9))
+    io.stdout:flush()
+    return r
+  end
+  local from = 0
+  before_each(function()
+    local ok, dap = pcall(require, "dap")
+    if ok then
+      dap.set_log_level("TRACE")
+    end
+    io.stdout:write("DIAG test start\n")
+    io.stdout:flush()
+  end)
+  after_each(function()
+    local f = io.open(vim.fn.stdpath("cache") .. "/dap.log", "r")
+    if f then
+      f:seek("set", from)
+      for l in f:lines() do
+        io.stdout:write("LOG " .. l:sub(1, 260) .. "\n")
+      end
+      from = f:seek()
+      f:close()
+    end
+    io.stdout:write("DIAG test end\n")
+    io.stdout:flush()
+  end)
+end
 local DV = require("config.dap_values")
 
 local undo = {}
@@ -20,6 +54,8 @@ after_each(function()
 end)
 
 local S -- { dir, bin, buf, lines = { STOP, LOOP, IN_TEST } }
+-- how lldb names `i32`: from DWARF "int", from the MSVC debug information of Windows "i32"
+local INT = H.is_win and "i32" or "int"
 
 local function need()
   H.need_rust()
@@ -267,7 +303,7 @@ describe("value float, hover, inline text (real codelldb)", function()
     vim.api.nvim_win_close(w, true)
     DV.show_value("m")
     lines = H.wait_for(float_lines, 10000, "the map float")
-    H.eq("m : HashMap<String, int>", lines[1])
+    H.eq("m : HashMap<String, " .. INT .. ">", lines[1])
     H.match(table.concat(lines, "\n"), "size=1", true)
     H.match(table.concat(lines, "\n"), '"a"', true)
     _, w = float_lines()
@@ -365,6 +401,14 @@ describe("value float, hover, inline text (real codelldb)", function()
       "HashMap<String, int>",
       DV.type_short(
         "std::collections::hash::map::HashMap<alloc::string::String, int, std::hash::random::RandomState, alloc::alloc::Global>"
+      )
+    )
+    -- the MSVC spelling (Windows): no space after the commas
+    H.eq("Vec<i32>", DV.type_short("alloc::vec::Vec<i32,alloc::alloc::Global>"))
+    H.eq(
+      "HashMap<String, i32>",
+      DV.type_short(
+        "std::collections::hash::map::HashMap<alloc::string::String,i32,std::hash::random::RandomState,alloc::alloc::Global>"
       )
     )
   end)
@@ -465,7 +509,7 @@ describe("breakpoints and stepping (real codelldb)", function()
       local f = s.current_frame
       return f and f.name:find("debug_values::main", 1, true) and f
     end, 20000, "main() to be selected")
-    H.match(cur.source.path, "src/main.rs", true)
+    H.match(vim.fs.normalize(cur.source.path), "src/main.rs", true)
     wait_gone()
     _ = s0
   end)
@@ -550,8 +594,8 @@ describe("variable types (real codelldb)", function()
     launch()
     local s = stopped()
     local v = locals(s)
-    H.eq("Vec<int>", v.v.type)
-    H.eq("HashMap<String, int>", v.m.type)
+    H.eq("Vec<" .. INT .. ">", v.v.type)
+    H.eq("HashMap<String, " .. INT .. ">", v.m.type)
     H.eq("Rc<String>", v.rc.type)
     H.eq("Option<i32>", v.some.type)
     wait_gone()

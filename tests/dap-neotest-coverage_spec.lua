@@ -10,6 +10,40 @@
 -- time; the interactive prompts (vim.fn.input, vim.ui.select) are stubbed.
 -- One real codelldb session runs at the end (skipped without codelldb).
 local H = require("xynotest.helpers")
+if vim.env.XYNO_DIAG then -- TEMPORARY
+  local wait_for = H.wait_for
+  H.wait_for = function(fn, ms, what)
+    local t = vim.uv.hrtime()
+    io.stdout:write("DIAG wait " .. tostring(what) .. "\n")
+    io.stdout:flush()
+    local r = wait_for(fn, (ms or 10000) * 6, what)
+    io.stdout:write(("DIAG got %s after %.1fs\n"):format(tostring(what), (vim.uv.hrtime() - t) / 1e9))
+    io.stdout:flush()
+    return r
+  end
+  local from = 0
+  before_each(function()
+    local ok, dap = pcall(require, "dap")
+    if ok then
+      dap.set_log_level("TRACE")
+    end
+    io.stdout:write("DIAG test start\n")
+    io.stdout:flush()
+  end)
+  after_each(function()
+    local f = io.open(vim.fn.stdpath("cache") .. "/dap.log", "r")
+    if f then
+      f:seek("set", from)
+      for l in f:lines() do
+        io.stdout:write("LOG " .. l:sub(1, 260) .. "\n")
+      end
+      from = f:seek()
+      f:close()
+    end
+    io.stdout:write("DIAG test end\n")
+    io.stdout:flush()
+  end)
+end
 local EXE = vim.fn.has("win32") == 1 and ".exe" or ""
 
 local undo = {}
@@ -1440,7 +1474,7 @@ describe("real debug session (codelldb + cargo)", function()
       local f = s.current_frame
       return f and f.name and f.name:find("check", 1, true) and f
     end, 20000, "the session to select check() (the first non-runtime frame)")
-    H.match(frame.source.path, "src/main.rs", true, "the selected frame is in the project's source")
+    H.match(vim.fs.normalize(frame.source.path), "src/main.rs", true, "the selected frame is in the project's source")
     -- the full stack is still there: the runtime frame stays frame 1
     local _, frames = locals_of(s, "check")
     H.match(frames[1].name, "rust_panic", true, "top frame of the stack")

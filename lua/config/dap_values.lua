@@ -28,8 +28,9 @@ function M.type_short(t)
   if not t then
     return t
   end
-  t = t:gsub(", alloc::alloc::Global", ""):gsub(", std::hash::random::RandomState", "")
-  t = t:gsub("[%a_][%w_]*::", "")
+  -- (MSVC debug information, Windows, writes the list without spaces: `Vec<i32,alloc::alloc::Global>`)
+  t = t:gsub(",%s*alloc::alloc::Global", ""):gsub(",%s*std::hash::random::RandomState", "")
+  t = t:gsub("[%a_][%w_]*::", ""):gsub(",(%S)", ", %1")
   return t
 end
 
