@@ -30,6 +30,9 @@ for _, name in ipairs({ "helpers", "harness" }) do
 end
 
 local function finish(n)
+  if vim.env.XYNO_DIAG_DIR then -- temporary
+    pcall(vim.uv.fs_copyfile, vim.lsp.log.get_filename(), vim.env.XYNO_DIAG_DIR .. "/" .. vim.fs.basename(spec) .. ".lsp.log")
+  end
   -- The result goes out first: a cleanup that hangs (a language server that does
   -- not die) must not turn a finished spec into a timeout; test.sh gives the
   -- process a grace period after the result line, then kills it.
@@ -83,6 +86,9 @@ local function os_skip_reason()
 end
 
 local function main()
+  if vim.env.XYNO_DIAG_DIR then -- temporary
+    vim.lsp.log.set_level("debug")
+  end
   local harness = require("xynotest.harness")
   harness.install()
   local why = os_skip_reason()
