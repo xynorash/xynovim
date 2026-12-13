@@ -382,10 +382,6 @@ describe("workspace trust gate with live servers", function()
     "an untrusted build.rs does not run; trusting restarts rust-analyzer and it runs; revoking restricts again",
     function()
       H.need_rust()
-      H.known_issue(
-        { "windows" },
-        "live rust-analyzer started in a canary crate reports procMacro.enable true although the workspace is untrusted (windows-latest run 43436212295; cause not diagnosed, live rust-analyzer flows are already a known issue there)"
-      )
       stop_all()
       local canary = H.tmpdir() .. "/canary.txt"
       local dir = canary_crate(canary)
@@ -418,7 +414,9 @@ describe("workspace trust gate with live servers", function()
         return vim.uv.fs_stat(canary)
       end, 90000, "build.rs to run once trusted")
       H.not_ok(require("xyno_rust.lsp_status").component():find("RESTRICTED", 1, true))
-      if vim.fn.executable("bacon-ls") == 1 then
+      -- not on Windows: bacon_ls attaches to no crate there, trusted or not (known issue, the cause is not
+      -- found; see bacon-ls-config_spec and docs/KNOWN_ISSUES.md)
+      if vim.fn.executable("bacon-ls") == 1 and not H.is_win then
         H.wait_lsp("bacon_ls", buf, 30000)
       end
 

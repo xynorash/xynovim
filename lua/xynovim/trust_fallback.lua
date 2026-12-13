@@ -4,8 +4,9 @@
 -- restricted for ever (no build scripts, no proc macros) and refuse every run command. Same API and the same
 -- file (stdpath("state")/xyno-rust-trust.json, same entry format and fingerprint), so the entries carry over
 -- when the plugin is updated, and a plugin with the module always wins. This is a COPY of
--- xyno-rust.nvim/lua/xyno_rust/trust.lua (api 1.3) with the plugin-internal requires removed; tests/
--- trust-fallback_spec.lua keeps the two behaving alike. Delete this file once the pin has the module.
+-- xyno-rust.nvim/lua/xyno_rust/trust.lua (api 1.3) with the plugin-internal requires removed (and its pathid.lua
+-- copied as lua/xynovim/pathid.lua); tests/trust-fallback_spec.lua keeps the two behaving alike. Delete this file
+-- once the pin has the module.
 --
 -- Workspace trust for the Rust tooling, in the manner of VS Code's Workspace
 -- Trust: running a target, a test, a cargo tool or `act` executes code that
@@ -185,25 +186,23 @@ end)()
 
 local M = {}
 
+local pathid = require("xynovim.pathid")
+
 local function file()
   return vim.fn.stdpath("state") .. "/xyno-rust-trust.json"
 end
 M.file = file
 
 --- One spelling per directory: symlinks resolved (a link into a trusted tree is
---- that tree), Windows drive letters / slashes unified, no trailing slash.
+--- that tree), Windows drive letters / slashes / case unified, no trailing slash.
 function M.normalize(root)
   if type(root) ~= "string" or root == "" then
     return nil
   end
-  local real = vim.uv.fs_realpath(root) or root
-  local okc, rc = pcall(require, "xyno_rust.rust_context")
-  if okc and type(rc.canon) == "function" then
-    real = rc.canon(real)
-  elseif vim.fn.has("win32") == 1 then
-    real = real:gsub("\\", "/"):gsub("^(%a):", string.lower)
-  end
-  real = real:gsub("[/\\]+$", "")
+  local real = pathid.spell(vim.uv.fs_realpath(root) or root)
+  -- only "/" is stripped: `spell` has already turned Windows backslashes into it, and elsewhere a
+  -- trailing backslash is part of the name (another directory)
+  real = real:gsub("/+$", "")
   return real ~= "" and real or "/"
 end
 
@@ -225,8 +224,6 @@ end
 -- 32 MiB, its last MiB and its size. At most MAX_FILES (400) files are watched: more sets `truncated`.
 
 local SKIP_DIR = { target = true, [".git"] = true, [".hg"] = true, [".svn"] = true, node_modules = true }
-local WATCHED =
-  { ["Cargo.toml"] = true, ["build.rs"] = true, ["rust-toolchain"] = true, ["rust-toolchain.toml"] = true }
 local MAX_FILES, MAX_DEPTH = 400, 6
 local CHUNK, MAX_BYTES = 1024 * 1024, 32 * 1024 * 1024
 local MAX_DIRS = 2500 -- directories scanned per fingerprint: a huge tree is cut off (`truncated`), never walked for ever
@@ -304,11 +301,22 @@ local function is_dir(p)
   return st and st.type == "directory"
 end
 
-local function join(dir, rel)
-  if rel:sub(1, 1) == "/" then
-    return vim.fs.normalize(rel)
+local join = pathid.join
+
+--- The string value of `key = "..."` / `key = '...'` after a newline of `text`.
+local function toml_string(text, key)
+  return text:match("\n" .. key .. '%s*=%s*"([^"]+)"') or text:match("\n" .. key .. "%s*=%s*'([^']+)'")
+end
+
+--- Every quoted value that `prefix` introduces (both TOML string forms).
+local function toml_strings(text, prefix)
+  local out = {}
+  for _, q in ipairs({ '"', "'" }) do
+    for v in text:gmatch(prefix .. q .. "([^" .. q .. "]+)" .. q) do
+      out[#out + 1] = v
+    end
   end
-  return vim.fs.normalize(dir .. "/" .. rel)
+  return out
 end
 
 --- The text of the `[section]` table of a manifest (up to the next table header), or "".
@@ -339,10 +347,12 @@ local function rs_files(dir, limit)
       if not name then
         break
       end
-      if kind == "file" and name:sub(-3) == ".rs" then
-        out[#out + 1] = d .. "/" .. name
-      elseif kind == "directory" and depth < 4 and not SKIP_DIR[name] then
-        subs[#subs + 1] = d .. "/" .. name
+      local full = d .. "/" .. name
+      local rs = name:sub(-3):lower() == ".rs"
+      if kind == "file" and rs or kind == "link" and rs and is_file(full) then
+        out[#out + 1] = full
+      elseif depth < 4 and not SKIP_DIR[name] and (kind == "directory" or kind == "link" and is_dir(full)) then
+        subs[#subs + 1] = full
       end
     end
     table.sort(subs)
@@ -390,6 +400,7 @@ end
 local function scan_manifests(seed, add, stamps)
   local queue, seen, n = {}, {}, 0
   for _, m in ipairs(seed) do
+    m = pathid.spell(m)
     if not seen[m] then
       seen[m] = true
       queue[#queue + 1] = m
@@ -413,7 +424,7 @@ local function scan_manifests(seed, add, stamps)
     if text then
       -- a build script: `build = "x/gen.rs"` (a custom path), `build = false` (none), else build.rs
       local pkg = section(text, "package")
-      local custom = pkg:match('\nbuild%s*=%s*"([^"]+)"')
+      local custom = toml_string(pkg, "build")
       local script
       if custom then
         script = join(dir, custom)
@@ -431,7 +442,7 @@ local function scan_manifests(seed, add, stamps)
       -- a proc-macro crate: every .rs file of it runs inside the compiler
       local lib = section(text, "lib")
       if lib:find("proc[-_]macro%s*=%s*true") then
-        local lp = lib:match('\npath%s*=%s*"([^"]+)"') or "src/lib.rs"
+        local lp = toml_string(lib, "path") or "src/lib.rs"
         local src = vim.fs.dirname(join(dir, lp))
         stamps[src] = stamp(src)
         for _, f in ipairs(rs_files(src, MAX_PM_FILES)) do
@@ -439,14 +450,14 @@ local function scan_manifests(seed, add, stamps)
         end
       end
       -- path dependencies, patches, workspace members outside the tree
-      for p in text:gmatch('path%s*=%s*"([^"]+)"') do
+      for _, p in ipairs(toml_strings(text, "path%s*=%s*")) do
         local target = join(dir, p)
         if is_dir(target) then
           push(target .. "/Cargo.toml")
         end
       end
       for list in text:gmatch("members%s*=%s*(%b[])") do
-        for p in list:gmatch('"([^"]+)"') do
+        for _, p in ipairs(toml_strings(list, "")) do
           if p:sub(-2) == "/*" then
             local base = join(dir, p:sub(1, -3))
             local h = vim.uv.fs_scandir(base)
@@ -455,7 +466,7 @@ local function scan_manifests(seed, add, stamps)
               if not name then
                 break
               end
-              if kind == "directory" then
+              if kind == "directory" or kind == "link" and is_dir(base .. "/" .. name) then
                 push(base .. "/" .. name .. "/Cargo.toml")
               end
             end
@@ -559,6 +570,26 @@ function M.primed(root)
   return m ~= nil and memo_valid({ stamps = m.stamps })
 end
 
+-- the names cargo and rustup look for, by lower-case spelling: on a case-insensitive file system `BUILD.RS`
+-- answers to `build.rs`, so the file system is asked whenever a name differs from the expected one
+local BY_NAME = {
+  ["cargo.toml"] = "Cargo.toml",
+  ["build.rs"] = "build.rs",
+  ["rust-toolchain"] = "rust-toolchain",
+  ["rust-toolchain.toml"] = "rust-toolchain.toml",
+}
+local BY_DIR = { [".cargo"] = { "config", "config.toml" }, [".xynovim"] = { "run.toml" } }
+
+local function combined(files)
+  local names = vim.tbl_keys(files)
+  table.sort(names)
+  local parts = {}
+  for _, name in ipairs(names) do
+    parts[#parts + 1] = name .. "\0" .. files[name]
+  end
+  return vim.fn.sha256(table.concat(parts, "\n"))
+end
+
 --- What cargo executes or obeys under `root`: { hash = combined, files = { [name] = first 12 hex digits } }.
 --- Names are relative to root, or absolute for files outside it (parent directories, path dependencies).
 --- opts.fresh: ignore the memo. opts.assume: a `files` table of a stored entry; its names are watched too (so
@@ -573,8 +604,8 @@ function M.fingerprint(root, opts)
   local files, n, truncated, ndirs = {}, 0, false, 0
   local stamps = {}
   local function name_of(full)
-    if path and full:sub(1, #path + 1) == path .. "/" then
-      return full:sub(#path + 2)
+    if path then
+      return pathid.name(path, full)
     end
     return full
   end
@@ -592,9 +623,28 @@ function M.fingerprint(root, opts)
       n = n + 1
       files[name] = d:sub(1, 12)
       stamps[full] = stamp(full)
+      -- reached through a link: where it points is content too (retargeting it changes what runs)
+      local real, spelled = pathid.real(full), pathid.spell(full)
+      local same = real == spelled or (pathid.win and real:lower() == spelled:lower())
+      local own = vim.uv.fs_lstat(full)
+      if not same or (own and own.type == "link") then
+        files[name .. pathid.LINK] = vim.fn.sha256(real):sub(1, 12)
+      end
     end
   end
   local manifests = {}
+  -- `dir/want` under the name `relname`, if the file system says it is there
+  local function probe(dir, want, relname)
+    local full = dir .. "/" .. want
+    if not is_file(full) then
+      stamps[full] = stamp(full) -- a dangling link: creating its target changes nothing in `dir`
+      return
+    end
+    add(full, relname)
+    if want == "Cargo.toml" then
+      manifests[#manifests + 1] = full
+    end
+  end
   local function walk(dir, rel, depth)
     if ndirs >= MAX_DIRS then
       truncated = true
@@ -613,18 +663,20 @@ function M.fingerprint(root, opts)
         break
       end
       local relname = rel == "" and name or (rel .. "/" .. name)
-      if kind == "file" then
-        if
-          WATCHED[name]
-          or ((name == "config" or name == "config.toml") and vim.fs.basename(dir) == ".cargo")
-          or (name == "run.toml" and vim.fs.basename(dir) == ".xynovim")
-        then
-          add(dir .. "/" .. name, relname)
-          if name == "Cargo.toml" then
-            manifests[#manifests + 1] = dir .. "/" .. name
-          end
+      local lower = name:lower()
+      local want = BY_NAME[lower]
+      if want and kind ~= "directory" then
+        probe(dir, want, rel == "" and want or (rel .. "/" .. want))
+      end
+      -- .cargo / .xynovim: looked at by name, so a link to a directory counts as the directory it is
+      if BY_DIR[lower] and kind ~= "file" and depth < MAX_DEPTH then
+        stamps[dir .. "/" .. lower] = stamp(dir .. "/" .. lower)
+        for _, cfg in ipairs(BY_DIR[lower]) do
+          local under = lower .. "/" .. cfg
+          probe(dir, under, rel == "" and under or (rel .. "/" .. under))
         end
-      elseif kind == "directory" and not SKIP_DIR[name] and depth < MAX_DEPTH then
+      end
+      if kind == "directory" and not SKIP_DIR[name] and depth < MAX_DEPTH then
         sub[#sub + 1] = { dir .. "/" .. name, relname }
       end
     end
@@ -655,11 +707,11 @@ function M.fingerprint(root, opts)
       local names = vim.tbl_keys(opts.assume)
       table.sort(names)
       for _, name in ipairs(names) do
-        add(name:sub(1, 1) == "/" and name or (path .. "/" .. name), name)
+        add(pathid.full(path, name), name)
       end
     end
     -- cargo reads .cargo/config(.toml) and rustup rust-toolchain(.toml) of every parent directory
-    local dir = vim.fs.dirname(path)
+    local dir = pathid.parent(path)
     local guard = 0
     while dir and dir ~= "" and guard < 64 do
       guard = guard + 1
@@ -667,23 +719,14 @@ function M.fingerprint(root, opts)
       if vim.uv.fs_stat(dir .. "/.cargo") then
         stamps[dir .. "/.cargo"] = stamp(dir .. "/.cargo")
       end
+      local top = dir:gsub("/$", "")
       for _, name in ipairs({ ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml" }) do
-        add((dir == "/" and "" or dir) .. "/" .. name, dir == "/" and ("/" .. name) or (dir .. "/" .. name))
+        add(top .. "/" .. name, top .. "/" .. name)
       end
-      local up = vim.fs.dirname(dir)
-      if up == dir then
-        break
-      end
-      dir = up
+      dir = pathid.parent(dir)
     end
   end
-  local names = vim.tbl_keys(files)
-  table.sort(names)
-  local parts = {}
-  for _, name in ipairs(names) do
-    parts[#parts + 1] = name .. "\0" .. files[name]
-  end
-  local fp = { hash = vim.fn.sha256(table.concat(parts, "\n")), files = files, truncated = truncated or nil }
+  local fp = { hash = combined(files), files = files, truncated = truncated or nil }
   if path then
     memo[path] = { fp = fp, stamps = stamps, key = opts and opts.assume and (opts.key or false) or nil }
   end
@@ -731,12 +774,15 @@ local function entries()
   local out = {}
   for root, e in pairs(statefile.read(file())) do
     if type(root) == "string" and type(e) == "table" then
-      out[root] = {
-        recursive = e.recursive == true,
-        at = tonumber(e.at) or 0,
-        hash = type(e.hash) == "string" and e.hash or nil,
-        files = type(e.files) == "table" and e.files or nil,
-      }
+      local hash = type(e.hash) == "string" and e.hash or nil
+      local files = type(e.files) == "table" and e.files or nil
+      if files then
+        local canon, changed = pathid.canon_files(root, files)
+        if changed then
+          files, hash = canon, hash and combined(canon)
+        end
+      end
+      out[root] = { recursive = e.recursive == true, at = tonumber(e.at) or 0, hash = hash, files = files }
     end
   end
   return out
@@ -815,17 +861,8 @@ function M.rehash(root, saved)
     return false
   end
   local f = M.fingerprint(path, { fresh = true, assume = e.files })
-  if saved and e.files then
-    local only = {}
-    for _, one in ipairs(type(saved) == "table" and saved or { saved }) do
-      only[vim.fs.normalize(vim.uv.fs_realpath(one) or one)] = true
-    end
-    for _, name in ipairs(changed_files(e.files, f.files)) do
-      local full = name:sub(1, 1) == "/" and name or (path .. "/" .. name)
-      if not only[vim.fs.normalize(vim.uv.fs_realpath(full) or full)] then
-        return false
-      end
-    end
+  if saved and e.files and not pathid.only_saved(path, changed_files(e.files, f.files), saved) then
+    return false
   end
   local had = false
   statefile.update(file(), function(all)
