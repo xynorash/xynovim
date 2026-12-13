@@ -277,10 +277,18 @@ function M.plan(run_args)
     end
   end
 
+  -- Windows: the pseudo console repaints (test_ui.conpty_text reads it back), which needs its height; without
+  -- one neotest starts the job in the size of the current window, and long lines are cut at its width
+  local strategy
+  if vim.fn.has("win32") == 1 then
+    strategy = { width = 1000, height = 40 }
+  end
+
   return {
     command = command,
     cwd = root,
     env = env,
+    strategy = strategy,
     stream = live_stream(infos),
     context = {
       pos_id = pos.id,
@@ -480,7 +488,28 @@ function M.results(spec, strategy_result)
   local T = ui()
   local x = spec.context.xyno
   local log = strategy_result.output
-  local parsed = T.parse(read(log))
+  -- Windows: the pseudo console repainted the output; make the log the text its screen showed (neotest's own
+  -- output window and the panel's log show it too)
+  local raw = read(log)
+  if T.is_conpty(raw) then
+    local rows = type(spec.strategy) == "table" and spec.strategy.height or nil
+    raw = T.conpty_text(raw, rows or 40) -- neotest has put the size the job got into spec.strategy
+    local f = io.open(log, "wb")
+    if f then
+      f:write(raw)
+      f:close()
+    end
+  end
+  -- a debugged program whose output went to a file (see build_spec): it belongs to the run's log
+  if x.stdio and vim.uv.fs_stat(x.stdio) then
+    raw = raw .. "\n" .. read(x.stdio):gsub("\r\n", "\n")
+    local f = io.open(log, "wb")
+    if f then
+      f:write(raw)
+      f:close()
+    end
+  end
+  local parsed = T.parse(raw)
   -- the doc-tests after the others, unless those did not finish (stopped, or the build failed: the same error)
   local skipped_docs = false
   if x.doc_command then
@@ -568,7 +597,7 @@ function M.results(spec, strategy_result)
         local fence = info.doc and tonumber(t.name:match("%(line (%d+)%)"))
         if fence then
           line = fence - 1
-        elseif panic and vim.endswith(realpath(info.path) or "", "/" .. panic.file) then
+        elseif panic and vim.endswith(realpath(info.path) or "", "/" .. (panic.file:gsub("\\", "/"))) then
           line = panic.line - 1
         end
         result.short = t.name .. ": " .. why
@@ -735,6 +764,12 @@ function M.wrap(adapter)
           -- no output at all: the program writes to the debug console (REPL) and neotest records it
           if spec.strategy.type == "lldb" then
             spec.strategy.console = "internalConsole"
+            -- Windows: LLDB cannot feed the program's output back to the debug console there; it can redirect
+            -- the two streams to a file, which `results` reads
+            if vim.fn.has("win32") == 1 then
+              spec.context.xyno.stdio = vim.fn.tempname()
+              spec.strategy.stdio = { vim.NIL, spec.context.xyno.stdio, spec.context.xyno.stdio }
+            end
           else
             spec.strategy.terminal = "console"
           end

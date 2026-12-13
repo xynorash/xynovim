@@ -34,6 +34,151 @@ function M.clean_line(line)
   return lines_of(line)[1] or ""
 end
 
+-- ------------------------------------------------------------------ Windows pseudo console
+
+--- Whether `text` came through a Windows pseudo console (ConPTY announces its input mode first).
+function M.is_conpty(text)
+  return text:find("^\27%[%?9001h") ~= nil
+end
+
+--- The text a ConPTY stream of a screen `height` rows tall puts on that screen and its scroll-back. ConPTY does
+--- not pass a program's bytes on: it repaints, so a blank line is a cursor move, a wrapped line is written in two
+--- places and lines of one failure message are positioned by row and column. Reading such a stream line by line
+--- lost the failure locations and messages, and even statuses.
+---@param text string
+---@param height integer rows of the pseudo console (the neotest strategy's)
+---@return string
+function M.conpty_text(text, height)
+  local rows, last = {}, 1
+  local top, row, col = 1, 1, 1 -- `row` counts from the first line ever, `top` is the screen's first row
+
+  local function cells(n)
+    local c = rows[n]
+    if not c then
+      c = {}
+      rows[n] = c
+    end
+    last = math.max(last, n)
+    return c
+  end
+
+  local function put(run)
+    local c = cells(row)
+    for i = #c + 1, col - 1 do
+      c[i] = " "
+    end
+    if not run:find("[\128-\255]") then
+      for i = 1, #run do
+        c[col] = run:sub(i, i)
+        col = col + 1
+      end
+      return
+    end
+    for ch in run:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+      c[col] = ch
+      col = col + 1
+      for _ = 2, vim.api.nvim_strwidth(ch) do -- a wide character takes two cells
+        c[col] = ""
+        col = col + 1
+      end
+    end
+  end
+
+  local function cut(n, from)
+    local c = rows[n]
+    for i = c and #c or 0, from, -1 do
+      c[i] = nil
+    end
+  end
+
+  local function csi(params, final)
+    if params:sub(1, 1) == "?" then
+      return -- private modes
+    end
+    local a, b = params:match("^(%d*);?(%d*)")
+    local n, m = tonumber(a), tonumber(b)
+    if final == "H" or final == "f" then
+      row, col = top + (n or 1) - 1, m or 1
+    elseif final == "d" then
+      row = top + (n or 1) - 1
+    elseif final == "G" then
+      col = n or 1
+    elseif final == "A" then
+      row = math.max(top, row - (n or 1))
+    elseif final == "B" then
+      row = math.min(top + height - 1, row + (n or 1))
+    elseif final == "C" then
+      col = col + (n or 1)
+    elseif final == "D" then
+      col = math.max(1, col - (n or 1))
+    elseif final == "K" then
+      if not n or n == 0 then
+        cut(row, col)
+      elseif n == 2 then
+        cut(row, 1)
+      end
+    elseif final == "X" then
+      local c = rows[row]
+      for i = col, col + (n or 1) - 1 do
+        if c and c[i] then
+          c[i] = " "
+        end
+      end
+    elseif final == "J" then
+      if n == 2 or n == 3 then
+        for r = top, last do
+          cut(r, 1)
+        end
+      else
+        cut(row, col)
+        for r = row + 1, last do
+          cut(r, 1)
+        end
+      end
+    end
+  end
+
+  local i, size = 1, #text
+  while i <= size do
+    local b = text:byte(i)
+    if b == 27 then
+      local params, final, stop = text:match("^%[([%d;?]*)([@-~])()", i + 1)
+      if final then
+        csi(params, final)
+        i = stop
+      elseif text:byte(i + 1) == 93 then -- OSC: the window title, up to BEL or ST
+        local e = text:find("[\7\27]", i + 2)
+        i = e and (text:byte(e) == 7 and e + 1 or e + 2) or size + 1
+      else
+        i = i + 2
+      end
+    elseif b == 13 then
+      col, i = 1, i + 1
+    elseif b == 10 then
+      row = row + 1
+      top = math.max(top, row - height + 1)
+      last = math.max(last, row)
+      i = i + 1
+    elseif b == 8 then
+      col, i = math.max(1, col - 1), i + 1
+    elseif b == 9 then
+      col, i = col + 8 - (col - 1) % 8, i + 1
+    elseif b == 7 then
+      i = i + 1
+    else
+      local stop = text:find("[\7\8\9\10\13\27]", i) or size + 1
+      put(text:sub(i, stop - 1))
+      i = stop
+    end
+  end
+
+  local out = {}
+  for r = 1, last do
+    out[r] = (table.concat(rows[r] or {}):gsub("%s+$", ""))
+  end
+  return table.concat(out, "\n")
+end
+
 -- ------------------------------------------------------------------ parsing
 
 -- Status words of nextest's status lines (cargo-nextest 0.9.152, `reporter/displayer`): the long form of a

@@ -397,10 +397,13 @@ function H.console_for_ptys()
   end
   console_done = true
   local ffi = require("ffi")
-  pcall(ffi.cdef, [[
+  pcall(
+    ffi.cdef,
+    [[
     void *CreateFileA(const char *, unsigned long, unsigned long, void *, unsigned long, unsigned long, void *);
     int SetStdHandle(unsigned long, void *);
-  ]])
+  ]]
+  )
   local function open(name)
     -- GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
     local h = ffi.C.CreateFileA(name, 0xC0000000, 3, nil, 3, 0, nil)

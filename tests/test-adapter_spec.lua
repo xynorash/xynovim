@@ -252,3 +252,27 @@ describe("results from a nextest run's output", function()
     H.eq("failed", r.double.status)
   end)
 end)
+
+describe("results of a run in a Windows pseudo console", function()
+  it("are read from what the screen showed, and the log is rewritten as text", function()
+    local f = assert(io.open(H.fixtures .. "/test-output/conpty-nextest.txt", "rb"))
+    local stream = f:read("*a")
+    f:close()
+    local log = vim.fn.tempname()
+    local out = assert(io.open(log, "wb"))
+    out:write(stream)
+    out:close()
+    local i = info("failing-tests", "tests::vec_mismatch")
+    local spec = {
+      strategy = { height = 20 }, -- the rows of the run that wrote the stream
+      context = { pos_id = "file", xyno = { infos = { i }, positions = { { id = i.id } }, root = root } },
+    }
+    local r = A.results(spec, { code = 100, output = log })
+    H.eq("failed", r[i.id].status)
+    H.eq(29, r[i.id].errors[1].line)
+    H.match(r[i.id].errors[1].message, "ports differ", true)
+    local text = table.concat(vim.fn.readfile(log), "\n")
+    H.no_match(text, "\27", true)
+    H.match(text, "finished in 0.00s", true)
+  end)
+end)
