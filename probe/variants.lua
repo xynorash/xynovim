@@ -5,12 +5,7 @@ it("sessions " .. variant, function()
   local dap = M.dap(true)
   local dapui = require("dapui")
   if variant == "keepui" then
-    -- terminate without closing the UI first
-    package.loaded["config.dap_values"].close_ui_on_terminate = function() end
-    local orig = dap.terminate
-    dap.terminate = function(...)
-      return require("dap").__orig_terminate and require("dap").__orig_terminate(...) or orig(...)
-    end
+    dapui.close = function() end -- the UI stays open through the end of the session
   end
   if variant == "nowin" then
     dapui.setup({ layouts = { { elements = { "scopes", "stacks" }, position = "bottom", size = 10 } }, controls = { enabled = false } })
@@ -19,11 +14,6 @@ it("sessions " .. variant, function()
     M.OUT("cycle", i)
     local s = M.run(dap, dir)
     local term = s and s.term_buf
-    if variant == "keepui" then
-      for _, key in ipairs({ "xynovim_controls", "xynovim_panel" }) do
-        dap.listeners.after.event_terminated[key] = nil
-      end
-    end
     if variant == "stopjob" and term then
       local job = vim.b[term].terminal_job_id
       vim.fn.jobstop(job)
