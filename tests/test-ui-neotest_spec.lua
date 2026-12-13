@@ -70,7 +70,23 @@ describe("neotest run -> results panel", function()
     local text = H.wait_for(panel_text, 180000, "the panel to open after the run")
     -- "run file" runs what the file holds: its unit tests and its two doc-tests
     H.match(text, "4 failed  2 passed", true)
-    H.match(text, "(wall ", true)
+    local header = vim.split(text, "\n")[1]
+    H.match(header, "took %d")
+    H.eq(1, select(2, header:gsub("%d+%.%d+s", "")), "two durations in " .. header)
+    -- one status mark per test: the gutter sign, nothing at the end of the line
+    local buf = vim.fn.bufnr(dir .. "/src/lib.rs")
+    local marked = 0
+    H.wait_for(function()
+      marked = #vim.fn.sign_getplaced(buf, { group = "neotest-status" })[1].signs
+      return marked > 0
+    end, 30000, "no neotest signs")
+    -- (signs are extmarks too: the ones that would repeat them carry virtual text)
+    local texts = vim.tbl_filter(function(m)
+      return m[4].virt_text ~= nil
+    end, vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true, type = "virt_text" }))
+    for _, m in ipairs(texts) do
+      H.not_ok(m[4].ns_id == vim.api.nvim_get_namespaces()["neotest-status"], "status printed twice: " .. vim.inspect(m[4].virt_text))
+    end
     H.match(text, "FAIL tests::vec_mismatch  src/lib.rs:", true)
     H.match(text, "assert_eq!: ports differ", true)
     H.match(text, "-   3", true)
