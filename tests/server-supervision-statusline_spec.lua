@@ -3,7 +3,6 @@
 -- repository has the fake-client specs and the rust-analyzer-only ones. These run both servers on scratch
 -- crates and kill them (skipped without the Rust tools).
 -- The live half takes a few minutes: run it with `scripts/test.sh --timeout 600`.
--- xyno-os: linux,macos (SIGSTOP / SIGTERM sent to the language server processes)
 local H = require("xynotest.helpers")
 
 local function fresh_restart()
@@ -68,7 +67,10 @@ describe("live servers", function()
     end
   end
   local function sh(cmd)
-    local r = vim.system({ "bash", "-c", cmd }, { cwd = crate, text = true }):wait(30000)
+    -- (on Windows the bash of Git for Windows: System32's bash.exe is WSL's)
+    local bash = H.is_win and vim.fs.normalize(vim.fn.exepath("git")):gsub("/[^/]+/git%.[eE][xX][eE]$", "/bin/bash.exe")
+      or "bash"
+    local r = vim.system({ bash, "-c", cmd }, { cwd = crate, text = true }):wait(30000)
     H.eq(0, r.code, r.stderr)
   end
   local function focus()
@@ -92,14 +94,12 @@ describe("live servers", function()
       return nil
     end
     local comm = c.name == "bacon_ls" and "bacon-ls" or c.name
-    -- POSIX ps (BSD ps has no --ppid, and its comm is the whole path); Linux cuts comm at 15 characters,
-    -- which both names fit
-    local out = vim.fn.systemlist({ "ps", "-A", "-o", "pid=,ppid=,comm=" })
+    -- what xyno_rust.rust_restart looks at, on every platform
     local me, found = vim.uv.os_getpid(), nil
-    for _, l in ipairs(out) do
-      local p, ppid, name = l:match("^%s*(%d+)%s+(%d+)%s+(.+)$")
-      if tonumber(ppid) == me and vim.fs.basename(name) == comm and (found == nil or tonumber(p) > found) then
-        found = tonumber(p) -- the newest one wins
+    for _, p in ipairs(vim.api.nvim_get_proc_children(me)) do
+      local info = vim.api.nvim_get_proc(p)
+      if info and info.name:gsub("%.exe$", "") == comm and (found == nil or p > found) then
+        found = p -- the newest one wins
       end
     end
     return found
@@ -314,6 +314,7 @@ describe("live servers", function()
   )
 
   it(":RustRestart revives SIGSTOPped (hung) rust-analyzer and bacon-ls: new pids, ok again", function()
+    H.need_posix("there is no SIGSTOP on Windows: a process cannot be hung this way (uv.kill has no such signal)")
     vim.cmd.buffer(buf)
     fresh_restart()
     wait_ready()
@@ -339,6 +340,7 @@ describe("live servers", function()
   end)
 
   it("a SIGTERM exit counts as abnormal and restarts the server", function()
+    H.need_posix("Windows has no signals: TerminateProcess ends with an exit code (the kill -9 case covers it)")
     vim.cmd.buffer(buf)
     fresh_restart()
     local cap = H.capture_notify()
