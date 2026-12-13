@@ -1227,7 +1227,7 @@ describe("coverage honours :RustContext", function()
     require("xyno_rust.rust_context").apply(dir, { all = false, no_default = false, features = { "a", "b" } })
     local items
     stub(Snacks, "picker", function(o)
-      io.stdout:write("DIAG picker called " .. tostring(#o.items) .. "\n")
+      io.stdout:write("DIAG picker called " .. tostring(#o.items) .. " @" .. vim.uv.hrtime() / 1e6 .. "\n")
       items = o.items
     end)
     if vim.env.XYNO_DIAG_DIR then -- temporary
@@ -1259,7 +1259,27 @@ describe("coverage honours :RustContext", function()
         return n(m, ...)
       end
     end
+    io.stdout:write("DIAG before tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
     require("xyno_rust.rust_tasks").tools()
+    io.stdout:write("DIAG after tools @" .. vim.uv.hrtime() / 1e6 .. "\n")
+    local polls = 0
+    local ok, code = vim.wait(10000, function()
+      polls = polls + 1
+      return items ~= nil
+    end, 20)
+    io.stdout:write(
+      "DIAG wait "
+        .. tostring(ok)
+        .. " "
+        .. tostring(code)
+        .. " polls "
+        .. polls
+        .. " items "
+        .. tostring(items and #items)
+        .. " @"
+        .. vim.uv.hrtime() / 1e6
+        .. "\n"
+    )
     -- the root is resolved asynchronously in xyno-rust.nvim's cargo layer; the pinned version is synchronous
     H.wait_for(function()
       return items
