@@ -29,6 +29,21 @@ return {
       vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim or {}, {
         dap = { autoload_configurations = false },
       })
+      -- On Windows LazyVim's adapter names a liblldb that does not exist (config/codelldb.lua). Its value
+      -- gives way to one set here.
+      local lldb_exe, lldb_dll = require("config.codelldb").windows()
+      if lldb_exe then
+        vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim, {
+          dap = {
+            adapter = {
+              type = "server",
+              host = "127.0.0.1",
+              port = "${port}",
+              executable = { command = lldb_exe, args = { "--liblldb", lldb_dll, "--port", "${port}" } },
+            },
+          },
+        })
+      end
       -- rustaceanvim's toast for an unhealthy server says "Failed to load workspaces" and nothing else (and
       -- "Failed to discover workspace" for every lone .rs file). xyno_rust.lsp_status.explain asks cargo
       -- what is wrong (a TOML parse error with its line, a bad feature) and says that instead; the toast is

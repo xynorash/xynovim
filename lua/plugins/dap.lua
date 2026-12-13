@@ -409,6 +409,12 @@ return {
           -- definition" and then "Couldn't connect to 127.0.0.1:${port}": a message for the author of the
           -- config, and a second one with an unexpanded placeholder. One message with the way out instead.
           local adapter = require("dap").adapters.codelldb
+          -- Windows: the adapter itself, not Mason's .cmd wrapper (config/codelldb.lua)
+          local exe = require("config.codelldb").windows()
+          if exe and type(adapter) == "table" and adapter.executable then
+            adapter = vim.tbl_deep_extend("force", adapter, { executable = { command = exe } })
+            require("dap").adapters.codelldb = adapter
+          end
           if type(adapter) == "table" and adapter.executable and adapter.executable.command then
             require("dap").adapters.codelldb = function(on_adapter)
               local cmd = adapter.executable.command
