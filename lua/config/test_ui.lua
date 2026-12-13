@@ -708,7 +708,7 @@ end
 local LABEL = { passed = "ok  ", failed = "FAIL", ignored = "skip" }
 local ORDER = { failed = 1, passed = 2, ignored = 3 }
 local HELP = "<CR> jump   t run   d debug   r rerun failed   R run again   p passed on/off   s slowest first"
-  .. "   ]f [f failures   za fold   o log   q close"
+  .. "   H history   ]f [f failures   za fold   o log   q close"
 
 --- "4.015s", slow / flaky / leaky / timed out / signal: what a row says after the name.
 local function row_marks(t)
@@ -910,12 +910,17 @@ function M.render(run)
   end
   for _, g in ipairs(groups) do
     if #groups > 1 then
+      local spent = 0
+      for _, t in ipairs(g.tests) do
+        spent = spent + (t.time or 0)
+      end
       add(
-        ("%s  %d failed  %d passed  %d skipped"):format(
+        ("%s  %d failed  %d passed  %d skipped%s"):format(
           g.binary ~= "" and g.binary or "(other)",
           g.count.failed,
           g.count.passed,
-          g.count.ignored
+          g.count.ignored,
+          spent > 0 and ("  " .. secs(spent)) or ""
         ),
         "Directory"
       )
@@ -979,7 +984,50 @@ end
 
 -- ------------------------------------------------------------------ the panel
 
-M.state = { run = nil, log = nil, failed_ids = {}, coverage = nil, win = nil, buf = nil }
+M.state = { run = nil, log = nil, failed_ids = {}, coverage = nil, win = nil, buf = nil, history = {} }
+
+--- How many runs `H` in the panel offers (the test history of an IDE).
+M.history_size = 10
+
+--- Keep a finished run with what the panel needs to work on it again.
+function M.remember(run)
+  local h = M.state.history
+  table.insert(h, 1, {
+    run = run,
+    at = os.date("%H:%M:%S"),
+    log = M.state.log,
+    failed_ids = M.state.failed_ids,
+    positions = M.state.positions,
+  })
+  h[M.history_size + 1] = nil
+end
+
+--- `H`: an earlier run of this session back into the panel.
+function M.pick_run()
+  local h = M.state.history
+  if #h == 0 then
+    return vim.notify("no earlier run", vim.log.levels.INFO, { title = "tests" })
+  end
+  vim.ui.select(h, {
+    prompt = "Test history",
+    format_item = function(e)
+      local s = e.run.parsed.summary
+      return ("%s  %d failed  %d passed  %d skipped  %s"):format(
+        e.at,
+        s.failed or 0,
+        s.passed or 0,
+        s.ignored or 0,
+        e.run.title or "Tests"
+      )
+    end,
+  }, function(e)
+    if not e then
+      return
+    end
+    M.state.log, M.state.failed_ids, M.state.positions = e.log, e.failed_ids, e.positions
+    M.show(e.run, { enter = true })
+  end)
+end
 
 function M.foldtext()
   local first = vim.fn.getline(vim.v.foldstart)
@@ -1023,6 +1071,9 @@ local function panel_buf()
   map("p", function()
     M.toggle_passed()
   end, "Show / hide passed tests")
+  map("H", function()
+    M.pick_run()
+  end, "Test history")
   map("s", function()
     M.toggle_sort()
   end, "Slowest tests first / failures first")
@@ -1398,6 +1449,9 @@ function M.consumer(client)
         root = root,
       }
       local s = parsed.summary
+      if #parsed.tests > 0 or #parsed.errors > 0 then
+        M.remember(run)
+      end
       if (s.failed or 0) > 0 or #parsed.errors > 0 or (M.state.win and vim.api.nvim_win_is_valid(M.state.win)) then
         M.show(run, {})
       elseif #parsed.tests == 0 then
@@ -1484,6 +1538,7 @@ function M.coverage_results(text, root, coverage)
   M.state.log = log
   M.state.failed_ids = {}
   local run = { parsed = parsed, title = "Tests (coverage run)", coverage = M.state.coverage, ids = {}, root = root }
+  M.remember(run)
   if (parsed.summary.failed or 0) > 0 or #parsed.errors > 0 or open then
     M.show(run, {})
   else
@@ -1522,14 +1577,16 @@ function M.run_doctests()
       end
       M.state.failed_ids = {}
       M.state.log = tmp
-      M.show({
+      local run = {
         parsed = parsed,
         wall = (vim.uv.hrtime() - t0) / 1e9,
         title = "Doc-tests",
         coverage = nil,
         ids = {},
         root = root,
-      }, { enter = false })
+      }
+      M.remember(run)
+      M.show(run, { enter = false })
     end)
   end, "doc-tests (" .. table.concat(cmd, " ") .. ")")
 end

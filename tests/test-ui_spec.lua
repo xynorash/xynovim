@@ -255,7 +255,7 @@ describe("render: a workspace", function()
     H.match(r.lines[1], "nextest profile ci", true)
     local groups = {}
     for _, l in ipairs(r.lines) do
-      local g = l:match("^(%S+)  %d+ failed  %d+ passed  %d+ skipped$")
+      local g = l:match("^(%S+)  %d+ failed  %d+ passed  %d+ skipped  [%d.]+s$")
       if g then
         groups[#groups + 1] = g
       end
@@ -390,6 +390,36 @@ describe("render", function()
       groups[h[4]] = true
     end
     H.ok(groups.DiffDelete and groups.DiffAdd and groups.DiffText)
+  end)
+end)
+
+describe("test history", function()
+  after_each(function()
+    T.close()
+    T.state.history = {}
+  end)
+
+  it("an earlier run can be brought back into the panel; only the last ten are kept", function()
+    local first = { parsed = T.parse(read("cargo-test.txt")) }
+    local second = { parsed = T.parse(read("nextest.txt")) }
+    T.state.history = {}
+    for _ = 1, 9 do
+      T.remember(second)
+    end
+    T.remember(first)
+    T.remember(second)
+    H.eq(10, #T.state.history)
+    local select = vim.ui.select
+    local offered
+    vim.ui.select = function(items, opts, choose)
+      offered = vim.tbl_map(opts.format_item, items)
+      choose(items[2])
+    end
+    T.pick_run()
+    vim.ui.select = select
+    H.match(offered[2], "4 failed  6 passed", true)
+    H.eq(first, T.state.run)
+    H.match(table.concat(vim.api.nvim_buf_get_lines(T.state.buf, 0, -1, false), "\n"), "more::vec_mismatch", true)
   end)
 end)
 
