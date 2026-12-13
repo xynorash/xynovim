@@ -142,8 +142,11 @@ function M.before_write(path)
   local dir = uv.fs_realpath(vim.fs.dirname(path))
   local real = dir and (dir .. "/" .. vim.fs.basename(path)) or path
   local list
-  for _, rec in ipairs(M.list()) do
-    if in_place(rec) and M.status(rec) ~= "elsewhere" and vim.startswith(real, rec.dir .. "/") then
+  for _, stored in ipairs(store.list()) do
+    local rec = running[stored.id] and running[stored.id].rec or stored
+    -- a session that has ended takes it in when it is next looked at (M.absorb): nothing to do now
+    local now = running[rec.id] or not rec.final
+    if now and in_place(rec) and M.status(rec) ~= "elsewhere" and vim.startswith(real, rec.dir .. "/") then
       local rel = real:sub(#rec.dir + 2)
       local state = git.work_state(rec.dir, rel)
       if state ~= nil then
@@ -171,7 +174,8 @@ function M.after_write(path)
   end
 end
 
---- What changed in your tree since the agent of `rec` ended is not its work.
+--- What changed in your tree since the agent of `rec` ended is not its work. Returns the tree of the
+--- files as they are when it had to read them.
 function M.absorb(rec)
   if not (in_place(rec) and rec.final) or running[rec.id] or launching[rec.id] or M.status(rec) == "elsewhere" then
     return
@@ -180,7 +184,7 @@ function M.absorb(rec)
   local tree = uv.fs_stat(rec.dir) and git.snapshot(rec.dir)
   local files = tree and git.changes(rec.dir, rec.final, tree)
   if not files or #files == 0 then
-    return
+    return tree
   end
   local was = rec.final
   rec.final = git.commit(rec.dir, tree, rec.initial, "xynovim: since the session ended")
@@ -192,6 +196,7 @@ function M.absorb(rec)
   end
   rec.last_idle = rec.final -- the next turn starts from your tree as it is now
   store.save(rec)
+  return tree
 end
 
 --- The agent is gone: the tree as it left it. Only a sandbox guarantees that nothing of it still runs.
@@ -492,7 +497,6 @@ function M.launch(rec, opts)
   end
   local boxed = st.mode == "bwrap"
 
-  M.absorb(rec)
   local tmp_dir = vim.fn.stdpath("cache") .. "/agent-sessions/" .. rec.id
   vim.fn.mkdir(tmp_dir, "p")
   local status_file = tmp_dir .. "/status"
@@ -520,6 +524,7 @@ function M.launch(rec, opts)
       return done(false)
     end
     launching[rec.id] = nil
+    M.absorb(rec) -- the last moment before the agent can write (and before the sandbox's placeholders)
     local wrapped, handle = argv, nil
     if boxed then
       local err
@@ -898,8 +903,7 @@ end
 
 --- The pending changes of a session, without the sandbox's placeholders.
 function M.pending(rec, mode)
-  M.absorb(rec)
-  local files, err = changes.pending(rec, mode)
+  local files, err = changes.pending(rec, mode, M.absorb(rec))
   if not files then
     return nil, err
   end

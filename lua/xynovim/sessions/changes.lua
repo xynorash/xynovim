@@ -47,8 +47,8 @@ function M.settle(rec)
   end
 end
 
---- The files changed since `left` in the session's work tree (and the tree they were read from).
-function M.pending(rec, mode)
+--- The files changed since `left` in the session's work tree (`tree`: a snapshot of it just taken).
+function M.pending(rec, mode, tree)
   M.settle(rec)
   if not rec.base then
     return nil, "not a git repository: there is nothing to compare with"
@@ -56,7 +56,10 @@ function M.pending(rec, mode)
   if not vim.uv.fs_stat(rec.dir) then
     return nil, "the session's directory is gone: " .. rec.dir
   end
-  local tree, err = git.snapshot(rec.dir)
+  local err
+  if not tree then
+    tree, err = git.snapshot(rec.dir)
+  end
   if not tree then
     return nil, err
   end
@@ -278,12 +281,6 @@ function M.yours(rec, rel, before, after)
   if git.same(before, after) then
     return true
   end
-  local function moved(state)
-    local new = carry(state, before, after)
-    if new ~= nil and not git.same(new, state) then
-      return new
-    end
-  end
   local base = git.tree_state(rec.dir, rec.base, rel)
   if base == nil then
     return false
@@ -292,21 +289,39 @@ function M.yours(rec, rel, before, after)
   if base == false and git.ignored(rec.dir, rel) then
     return true
   end
+  -- the three are mostly one commit: each is read and written once (git runs on every save)
+  local made = {} -- commit -> the one with your change
+  local read = rec.base
   for _, field in ipairs({ "base", "turn", "last_idle" }) do
-    local state = rec[field] and git.tree_state(rec.dir, rec[field], rel)
-    local new
-    if state ~= nil then
-      new = moved(state)
-    end
-    if new ~= nil then
-      if field == "last_idle" then
-        rec.last_idle = git.with_file(rec.dir, rec.last_idle, rec.initial, rel, new) or rec.last_idle
+    local old = rec[field]
+    if old and not made[old] then
+      made[old] = old
+      local state
+      if old == read then
+        state = base
       else
-        local ok, err = set_tree(rec, field, field, rel, new)
+        state = git.tree_state(rec.dir, old, rel)
+      end
+      local new
+      if state ~= nil then
+        new = carry(state, before, after)
+      end
+      if new ~= nil and not git.same(new, state) then
+        local commit, err = git.with_file(rec.dir, old, rec.initial, rel, new)
+        if not commit then
+          return false, err
+        end
+        made[old] = commit
+      end
+    end
+    if old and made[old] ~= old then
+      if field ~= "last_idle" then
+        local ok, err = git.set_ref(rec.dir, M.ref(rec, field), made[old])
         if not ok then
           return false, err
         end
       end
+      rec[field] = made[old]
     end
   end
   rec.rev = (rec.rev or 0) + 1
