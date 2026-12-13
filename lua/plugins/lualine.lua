@@ -29,14 +29,8 @@ return {
         return status.component() ~= ""
       end,
     })
-    -- Inlay-hint kinds, sandbox state of the 99 agent (on / checking / OFF / refused), auto-save
-    -- guard and local-history failures. Each shows only when it has something to say and the
-    -- window is wide enough; none loads its plugin (config/ui.lua).
-    for _, c in ipairs(ui.lualine_x_components()) do
-      table.insert(opts.sections.lualine_x, c)
-    end
-    -- an agent session of this Neovim that works or waits for your answer (xynovim/sessions); a click
-    -- opens the panel. Nothing is loaded for it.
+    -- an agent session of this Neovim that works or waits for your answer (<leader>aS: the panel).
+    -- Nothing is loaded for it, and no on_click: lualine's click registry calls a deprecated function.
     local function agent()
       local sessions = package.loaded["xynovim.sessions"]
       return sessions and sessions.statusline() or ""
@@ -49,10 +43,13 @@ return {
       color = function()
         return agent():find("need") and "XynoStatusWarn" or nil
       end,
-      on_click = function()
-        vim.cmd("AgentSessions")
-      end,
     })
+    -- Inlay-hint kinds, sandbox state of the 99 agent (on / checking / OFF / refused), auto-save
+    -- guard and local-history failures. Each shows only when it has something to say and the
+    -- window is wide enough; none loads its plugin (config/ui.lua).
+    for _, c in ipairs(ui.lualine_x_components()) do
+      table.insert(opts.sections.lualine_x, c)
+    end
     -- the stored Cargo features / target, only while they differ from the defaults
     local context = require("config.rust_context_guard")
     table.insert(opts.sections.lualine_x, {

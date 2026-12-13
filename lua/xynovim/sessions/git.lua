@@ -46,8 +46,8 @@ function M.run(dir, args, opts)
     "submodule.recurse=false",
   }
   vim.list_extend(cmd, args)
-  -- trust: read-only git plumbing with hooks and fsmonitor off; no program of the project runs
   local ok, res = pcall(function()
+    -- trust: read-only git plumbing with hooks and fsmonitor off; no program of the project runs
     return vim.system(cmd, { env = env, clear_env = true, stdin = opts.stdin }):wait(120000)
   end)
   if not ok then
