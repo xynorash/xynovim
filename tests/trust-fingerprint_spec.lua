@@ -637,14 +637,16 @@ do
       end)
 
       it("an 8.3 short name is the same directory", function()
-        local _, ws = layout()
-        local long = ws .. "-with-a-long-directory-name"
+        -- on the system drive, where Windows keeps 8.3 names (a second data drive often has none)
+        local base = assert(vim.uv.fs_mkdtemp(vim.env.USERPROFILE .. "\\xyno83-XXXXXX"))
+        H._dirs[#H._dirs + 1] = base
+        local long = trust.normalize(base) .. "/a-long-directory-name"
         write(long .. "/Cargo.toml", manifest("long"))
         local r = vim
           .system({ "cmd", "/d", "/c", "for %I in (" .. backslashes(long) .. ") do @echo %~sI" }, { text = true })
           :wait(20000)
         local short = vim.trim(r.stdout or "")
-        H.match(short, "~", true, "8.3 names are on for the temp drive")
+        H.match(short, "~", true, "8.3 names are on for the system drive")
         H.ok(trust.normalize(short) == trust.normalize(long), short .. " -> " .. tostring(trust.normalize(short)))
       end)
 

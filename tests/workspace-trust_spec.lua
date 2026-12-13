@@ -399,7 +399,9 @@ describe("workspace trust gate with live servers", function()
         return vim.uv.fs_stat(canary)
       end, 90000, "build.rs to run once trusted")
       H.not_ok(require("xyno_rust.lsp_status").component():find("RESTRICTED", 1, true))
-      if vim.fn.executable("bacon-ls") == 1 then
+      -- not on Windows: bacon_ls attaches to no crate there, trusted or not (known issue, the cause is not
+      -- found; see bacon-ls-config_spec and docs/KNOWN_ISSUES.md)
+      if vim.fn.executable("bacon-ls") == 1 and not H.is_win then
         H.wait_lsp("bacon_ls", buf, 30000)
       end
 
