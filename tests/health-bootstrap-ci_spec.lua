@@ -344,6 +344,18 @@ describe("health: xyno plugins", function()
   end)
 end)
 
+describe("health: bacon-ls on Windows", function()
+  it("a version that hangs there is an error; 0.32.0 and every version elsewhere are fine", function()
+    local hangs = require("xynovim.health").bacon_ls_hangs
+    H.eq(true, hangs("0.31.0", true))
+    H.eq(true, hangs("bacon-ls 0.29.0", true))
+    H.eq(false, hangs("0.32.0", true))
+    H.eq(false, hangs("0.40.1", true))
+    H.eq(false, hangs("0.31.0", false))
+    H.eq(false, hangs(nil, true))
+  end)
+end)
+
 describe("health: rust toolchain", function()
   local function toolchain(rustup)
     local rec = run_check(stubdir(all_stubs({ rustup = rustup })))

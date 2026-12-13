@@ -359,6 +359,55 @@ function H.need_tmux()
   need(H.tmux_available)
 end
 
+-- ---------------------------------------------------------------- processes
+
+--- Every process of the machine as { pid, ppid, cmd }: POSIX ps (Linux and macOS alike; /proc exists only on
+--- Linux), CIM on Windows. Errors when the list does not hold this nvim, so "no such child" cannot pass on a
+--- machine where nothing was looked at.
+function H.processes()
+  local cmd = H.is_win
+      and {
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }',
+      }
+    or { "ps", "-A", "-ww", "-o", "pid=,ppid=,args=" }
+  local r = vim.system(cmd, { text = true }):wait(60000)
+  assert(r.code == 0, "listing processes: " .. (r.stderr or ""))
+  local out, me = {}, false
+  for line in (r.stdout or ""):gmatch("[^\r\n]+") do
+    local pid, ppid, args = line:match("^%s*(%d+)%s+(%d+)%s*(.*)$")
+    if pid then
+      out[#out + 1] = { pid = tonumber(pid), ppid = tonumber(ppid), cmd = args }
+      me = me or tonumber(pid) == vim.uv.os_getpid()
+    end
+  end
+  assert(me, "the process list does not hold this nvim")
+  return out
+end
+
+--- The processes below this nvim in the process tree.
+function H.descendants()
+  local by_pid, out = {}, {}
+  local all = H.processes()
+  for _, p in ipairs(all) do
+    by_pid[p.pid] = p
+  end
+  local me = vim.uv.os_getpid()
+  for _, p in ipairs(all) do
+    local up, depth = p.ppid, 0
+    while up and depth < 20 do
+      if up == me then
+        out[#out + 1] = p
+        break
+      end
+      up, depth = by_pid[up] and by_pid[up].ppid, depth + 1
+    end
+  end
+  return out
+end
+
 -- -------------------------------------------------------------- temp + cleanup
 
 H._dirs, H._jobs, H._restore, H._tmux = {}, {}, {}, {}

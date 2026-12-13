@@ -3,7 +3,6 @@
 -- diagnostic tiers, codelens/inlay hints, taplo, wgsl-analyzer, kulala.
 -- Needs rust-analyzer and cargo (run with TEST_TIMEOUT=600); tests that need Mason's taplo / wgsl-analyzer,
 -- the network, curl or python3 skip with a message when those are missing.
--- xyno-os: linux (scans /proc and runs python3 http.server)
 local H = require("xynotest.helpers")
 local harness = require("xynotest.harness")
 
@@ -171,7 +170,7 @@ describe("rustaceanvim spec", function()
     local function with_ctx(c)
       local orig_get = ctx.get
       ctx.get = function(r)
-        return r == real_root and c or orig_get(r)
+        return ctx.canon(r) == ctx.canon(real_root) and c or orig_get(r) -- (one spelling per directory on Windows)
       end
     end
     local orig_get = ctx.get
@@ -321,37 +320,14 @@ describe("rust-analyzer effective settings", function()
   it("3. no `cargo test --no-run --all-targets` child after attach (dap autoload off)", function()
     basic()
     vim.wait(4000) -- rustaceanvim would start it right after the attach
-    local pid = tostring(vim.uv.os_getpid())
-    local children = {}
-    local function ppid(p)
-      local f = io.open("/proc/" .. p .. "/stat")
-      if not f then
-        return
-      end
-      local s = f:read("*a")
-      f:close()
-      return s:match("^%d+ %b() %S (%d+)")
-    end
-    for _, name in ipairs(vim.fn.readdir("/proc")) do
-      if name:match("^%d+$") then
-        local f = io.open("/proc/" .. name .. "/cmdline")
-        local cmd = f and f:read("*a") or ""
-        if f then
-          f:close()
-        end
-        if cmd:find("--no-run", 1, true) then
-          -- belongs to this nvim when it is in its process tree
-          local p, depth = name, 0
-          while p and p ~= "1" and depth < 10 do
-            if p == pid then
-              children[#children + 1] = cmd:gsub("%z", " ")
-              break
-            end
-            p, depth = ppid(p), depth + 1
-          end
-        end
+    local children, seen = {}, false
+    for _, p in ipairs(H.descendants()) do
+      seen = seen or p.cmd:find("rust-analyzer", 1, true) ~= nil
+      if p.cmd:find("--no-run", 1, true) then
+        children[#children + 1] = p.cmd
       end
     end
+    H.ok(seen, "precondition: rust-analyzer is one of this nvim's processes")
     H.eq({}, children)
   end)
 
@@ -799,9 +775,17 @@ describe("editing-ui and domain specs", function()
     end
   end)
 
-  it("17b. kulala sends a GET to a local http.server and shows Status 200 (needs curl, python3)", function()
-    if vim.fn.executable("curl") ~= 1 or vim.fn.executable("python3") ~= 1 then
-      harness.skip("curl or python3 missing")
+  it("17b. kulala sends a GET to a local http.server and shows Status 200 (needs curl, python)", function()
+    -- (on Windows `python3` is often only the Store's placeholder: one that runs http.server is wanted)
+    local python
+    for _, exe in ipairs({ "python3", "python", "py" }) do
+      if vim.fn.executable(exe) == 1 and vim.system({ exe, "-c", "import http.server" }):wait(20000).code == 0 then
+        python = exe
+        break
+      end
+    end
+    if vim.fn.executable("curl") ~= 1 or not python then
+      harness.skip("curl or python missing")
     end
     local dir = H.tmpdir()
     vim.fn.writefile({ "hello" }, dir .. "/index.html")
@@ -810,10 +794,18 @@ describe("editing-ui and domain specs", function()
     srv:bind("127.0.0.1", 0)
     local port = srv:getsockname().port
     srv:close()
-    H.spawn({ "python3", "-m", "http.server", tostring(port), "--bind", "127.0.0.1", "--directory", dir })
+    H.spawn({ python, "-m", "http.server", tostring(port), "--bind", "127.0.0.1", "--directory", dir })
     H.wait_for(function()
       return vim
-        .system({ "curl", "-s", "-m", "2", "-o", "/dev/null", ("http://127.0.0.1:%d/index.html"):format(port) })
+        .system({
+          "curl",
+          "-s",
+          "-m",
+          "2",
+          "-o",
+          H.is_win and "NUL" or "/dev/null",
+          ("http://127.0.0.1:%d/index.html"):format(port),
+        })
         :wait(5000).code == 0
     end, 10000, "the http.server")
     vim.fn.writefile({ ("GET http://127.0.0.1:%d/index.html HTTP/1.1"):format(port) }, dir .. "/req.http")

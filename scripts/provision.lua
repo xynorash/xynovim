@@ -86,7 +86,13 @@ local TOOLS = {
 }
 for _, name in ipairs(TOOLS) do
   local ok, pkg = pcall(reg.get_package, name)
-  if ok and not pkg:is_installed() and not pkg:is_installing() then
+  -- an earlier install of the bacon-ls that hangs on Windows (lua/xynovim/mason_registry) is replaced
+  local stale = ok
+    and name == "bacon-ls"
+    and vim.fn.has("win32") == 1
+    and pkg:is_installed()
+    and pkg:get_installed_version() ~= pkg:get_latest_version()
+  if ok and (stale or not pkg:is_installed()) and not pkg:is_installing() then
     say("installing Mason package " .. name)
     pkg:install()
   end

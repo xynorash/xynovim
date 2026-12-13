@@ -458,10 +458,6 @@ describe("bacon-ls config", function()
 
   -- 15
   it("has the Mason tools the README names", function()
-    H.known_issue(
-      { "macos" },
-      "codelldb does not install through Mason on macos-latest (run 39647013043: install aborted, retries return at once)"
-    )
     for _, t in ipairs({
       "bacon-ls",
       "codelldb",

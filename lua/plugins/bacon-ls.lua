@@ -51,7 +51,7 @@ return {
   opts = {
     servers = {
       bacon_ls = {
-        -- Uses Mason's bacon-ls (>= 0.31.0). The run-abort / stale-diagnostics
+        -- Uses Mason's bacon-ls (>= 0.31.0; on Windows 0.32.0, lua/plugins/mason-pin.lua). The run-abort / stale-diagnostics
         -- fixes we needed were merged upstream as crisidev/bacon-ls#139 and
         -- shipped in 0.31.0, so the old local patched-build `cmd` override
         -- (~/.cargo/bin/bacon-ls) is gone.
