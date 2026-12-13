@@ -292,7 +292,7 @@ local SECTIONS = {
         values = { "smart", "all" },
         default = "smart",
         label = "Parameter hint filter",
-        help = "smart hides hints an argument already says (user.id, \"name\").",
+        help = 'smart hides hints an argument already says (user.id, "name").',
         apply = apply_hints,
       }),
       choice({
