@@ -170,6 +170,16 @@ describe("run / test / debug icons in the gutter", function()
     H.eq(2, #lua("return _G.offered"))
   end)
 
+  it("ascii mode draws plain-text icons", function()
+    H.need_rust()
+    local lua = start([[vim.g.xynovim_icons = "ascii"]])
+    H.wait_for(function()
+      local main = row_of(screen(lua), "fn main")
+      return main and main.gutter:find(">d", 1, true) ~= nil
+    end, 120000, "> and d beside fn main")
+    H.not_ok(row_of(screen(lua), "fn main").gutter:find(RUN, 1, true))
+  end)
+
   it("the icons follow edits above them", function()
     H.need_rust()
     local lua = start()

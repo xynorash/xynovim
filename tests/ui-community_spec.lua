@@ -1711,8 +1711,11 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
       "the lens above `fn main` shows ▶︎ Run | ⚙︎ Debug in nerd mode and > Run | * Debug in ascii, on the grid",
       function()
         H.need_rust()
+        -- the full-line Run | Debug lenses are optional (gutter icons are the default, config/gutter_run.lua)
+        vim.g.xynovim_code_lens = "full"
         local _, buf = H.open_fixture("basic", "src/main.rs", { git = true })
         H.wait_lsp("rust-analyzer", buf)
+        vim.cmd("XynoCodeLens full")
         vim.o.laststatus = 0
         size(120, 20)
         eventually(function()
@@ -1733,6 +1736,7 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
         eventually(function()
           return find("▶")
         end, 30000, "nerd lens back")
+        vim.g.xynovim_code_lens = nil
       end
     )
   end)

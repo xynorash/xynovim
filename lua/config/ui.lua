@@ -1170,30 +1170,30 @@ function M.lualine(opts)
       -- (3 parent folders, then 2, then none: pretty_path's own length=1 drops the name)
       pretty = pretty or {}
       local keep = vim.deepcopy(c)
-      local function path(self)
-        local w = M.width()
-        -- config/statusline_fit.lua: less of the path when the line would not fit
-        local form = require("config.statusline_fit").path_form()
-        if w < 80 or form then
-          local name = vim.fn.expand("%:t")
-          if name == "" then
-            return ""
-          end
-          local dir = ""
-          if form == "short" and w >= 80 and vim.fn.expand("%:.:h") ~= "." then
-            dir = "…/"
-          end
-          return dir
-            .. LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
-            .. (vim.bo.readonly and " RO" or "")
+      local function name_only(self)
+        local name = vim.fn.expand("%:t")
+        if name == "" then
+          return ""
         end
-        local len = w >= 100 and 3 or 2
-        pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
-        return pretty[len](self)
+        return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
+          .. (vim.bo.readonly and " RO" or "")
       end
       keep[1] = function(self)
-        local s = path(self)
-        return s ~= "" and s .. "%<" or s -- if anything has to be cut, it is what follows the name
+        local w = M.width()
+        local bare = name_only(self)
+        if bare == "" then
+          return ""
+        end
+        local forms = { full = bare, short = bare, none = bare }
+        if w >= 80 then
+          local len = w >= 100 and 3 or 2
+          pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
+          forms.full = pretty[len](self)
+          forms.short = vim.fn.expand("%:.:h") ~= "." and ("…/" .. bare) or bare
+        end
+        -- config/statusline_fit.lua puts a shorter form in when the line does not fit; and if anything has to be
+        -- cut after that, it is what follows the name
+        return require("config.statusline_fit").path(forms) .. "%<"
       end
       return keep
     elseif type(c) == "table" and c[1] == "navic" then

@@ -126,8 +126,24 @@ describe("the statusline keeps the file name", function()
     end, "the long file name")
   end)
 
+  -- a component with a stray `%` ("Indexing 19%") is not valid statusline syntax and cannot be measured: the
+  -- estimate must not take the highlight codes for text, which dropped everything from the line
+  it("an unmeasurable piece does not make the line look longer than it is", function()
+    local fit = require("config.statusline_fit")
+    local hl = "%#StatusLine#%#StatusLineNC#%#Normal#%#Comment#%#String#%#Function#"
+    local line = hl .. " abc %<" .. hl .. "%=" .. hl .. "Indexing 19% done "
+    H.ok(fit.width(line) <= 24, "measured " .. fit.width(line))
+    local builds = 0
+    local out = fit.fit(function()
+      builds = builds + 1
+      return line
+    end, 40)
+    H.eq(1, builds, "it fits: nothing is left out")
+    H.has(out, "Indexing")
+  end)
+
   it("a wide window shows the whole breadcrumb and the directories", function()
-    local lua = start(220, REL, CHAIN)
+    local lua = start(260, REL, CHAIN)
     local s = wait_row(lua, function(s)
       return s:find(NAME, 1, true) ~= nil and s:find("attempt", 1, true) ~= nil
     end, "everything")
