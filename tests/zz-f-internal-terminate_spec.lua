@@ -35,28 +35,34 @@ local function setup()
   return dap, cfg, line, vim.api.nvim_get_current_buf()
 end
 
-describe("zz b-internal-exit", function()
-  it("b-internal-exit", function()
+describe("zz f-internal-terminate", function()
+  it("f-internal-terminate", function()
     local dap, cfg, line, buf = setup()
     cfg.console = "internalConsole"
     if false then
-      require("dap.breakpoints").set({}, buf, line)
+      for _, when in ipairs({ "before", "after" }) do
+        for ev, t in pairs(dap.listeners[when]) do
+          for k in pairs(t) do
+            if tostring(k) ~= "zz" then
+              t[k] = nil
+            end
+          end
+        end
+      end
+      say("listeners cleared")
     end
-    for i = 1, 4 do
+    require("dap.breakpoints").set({}, buf, line)
+    for i = 1, 3 do
       say("run " .. i)
       dap.run(vim.deepcopy(cfg))
-      if false then
-        local ok = vim.wait(60000, function()
-          local x = dap.session()
-          return x ~= nil and x.stopped_thread_id ~= nil
-        end, 50)
-        say("stopped " .. i .. " " .. tostring(ok))
-        vim.wait(1500)
-        say("terminate " .. i)
-        dap.terminate()
-      else
-        vim.wait(3000)
-      end
+      local ok = vim.wait(60000, function()
+        local x = dap.session()
+        return x ~= nil and x.stopped_thread_id ~= nil
+      end, 50)
+      say("stopped " .. i .. " " .. tostring(ok))
+      vim.wait(1500)
+      say("terminate " .. i)
+      dap.terminate()
       say("waiting for end " .. i)
       vim.wait(20000, function()
         return dap.session() == nil

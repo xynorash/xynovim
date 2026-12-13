@@ -35,6 +35,14 @@ jobs:
           Get-ChildItem "$m\bin" | Select-Object -ExpandProperty Name
           Get-ChildItem "$m\packages\codelldb\extension\adapter","$m\packages\codelldb\extension\lldb\bin" | Select-Object -ExpandProperty FullName
           if (Test-Path "$m\opt\lldb") { Get-ChildItem "$m\opt\lldb" | Select-Object -ExpandProperty Name } else { "no opt/lldb" }
+      - name: nvim --clean with nvim-dap alone
+        continue-on-error: true
+        run: |
+          foreach ($c in "integratedTerminal","internalConsole") {
+            $env:CONSOLE = $c
+            nvim --headless --clean -c "luafile .github/ci/diag-win-dap.lua"
+            Write-Host "`n$c exit $LASTEXITCODE"
+          }
       - name: Specs
         env:
           XYNO_DIAG: "1"

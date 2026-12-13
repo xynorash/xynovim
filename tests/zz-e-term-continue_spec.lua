@@ -35,32 +35,40 @@ local function setup()
   return dap, cfg, line, vim.api.nvim_get_current_buf()
 end
 
-describe("zz d-panic", function()
-  it("panic breakpoint without prologue skipping, raw type names", function()
+describe("zz e-term-continue", function()
+  it("e-term-continue", function()
     local dap, cfg, line, buf = setup()
-    cfg.console = "internalConsole"
-    require("dap.breakpoints").set({}, buf, line)
-    dap.run(cfg)
-    local s = H.wait_for(function()
-      local x = dap.session()
-      return x and x.stopped_thread_id and x.current_frame and x
-    end, 90000, "stop")
-    local function cmd(c)
-      local res
-      s:request("evaluate", { expression = c, context = "repl", frameId = s.current_frame.id }, function(e, r)
-        res = { e, r }
-      end)
-      H.wait_for(function()
-        return res
-      end, 60000, c)
-      vim.wait(1000)
-      say("> " .. c .. " => " .. tostring(res[2] and res[2].result or vim.inspect(res[1])))
+    cfg.console = "integratedTerminal"
+    if false then
+      for _, when in ipairs({ "before", "after" }) do
+        for ev, t in pairs(dap.listeners[when]) do
+          for k in pairs(t) do
+            if tostring(k) ~= "zz" then
+              t[k] = nil
+            end
+          end
+        end
+      end
+      say("listeners cleared")
     end
-    cmd("frame variable -R -T -D 1 slice")
-    cmd("frame variable -T -D 1 slice v borrowed")
-    cmd("type summary list slice")
-    cmd("breakpoint set --skip-prologue false -n rust_panic")
-    cmd("breakpoint list")
-    dap.terminate()
+    require("dap.breakpoints").set({}, buf, line)
+    for i = 1, 3 do
+      say("run " .. i)
+      dap.run(vim.deepcopy(cfg))
+      local ok = vim.wait(60000, function()
+        local x = dap.session()
+        return x ~= nil and x.stopped_thread_id ~= nil
+      end, 50)
+      say("stopped " .. i .. " " .. tostring(ok))
+      vim.wait(1500)
+      say("continue " .. i)
+      dap.continue()
+      say("waiting for end " .. i)
+      vim.wait(20000, function()
+        return dap.session() == nil
+      end, 50)
+      vim.wait(1000)
+      say("ended " .. i)
+    end
   end)
 end)
