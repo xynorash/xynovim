@@ -100,7 +100,16 @@ local function session_setup()
   return S
 end
 
+local function T(...)
+  local t = {}
+  for i = 1, select("#", ...) do
+    t[#t + 1] = tostring((select(i, ...)))
+  end
+  io.stdout:write("TRACE " .. table.concat(t, " ") .. "\n")
+  io.stdout:flush()
+end
 local function press(keys)
+  T("press", keys)
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "mx", false)
 end
 
@@ -122,6 +131,7 @@ local function bar_text(win)
 end
 
 after_each(function()
+  T("after_each")
   local ok, dap = pcall(require, "dap")
   if ok then
     pcall(function()
@@ -196,7 +206,9 @@ describe("debug keys and step bar (real codelldb)", function()
   end)
 
   it("F6 pauses a running program, S-F5 stops it and the bar goes", function()
+    T("F6 test")
     local dap = start()
+    T("started")
     press("<F5>") -- runs into the 30 s sleep
     H.wait_for(function()
       local s = dap.session()
@@ -212,7 +224,9 @@ describe("debug keys and step bar (real codelldb)", function()
       local s = dap.session()
       return s and s.stopped_thread_id
     end, 20000, "F6 to pause")
+    T("paused", dap.session().current_frame and dap.session().current_frame.name)
     press("<S-F5>")
+    T("S-F5 returned")
     H.wait_for(function()
       return dap.session() == nil
     end, 20000, "S-F5 to end the session")

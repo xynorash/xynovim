@@ -6,34 +6,6 @@ local H = require("xynotest.helpers")
 local DV = require("config.dap_values")
 
 local undo = {}
-
-local function T(...)
-  local t = {}
-  for i = 1, select("#", ...) do
-    t[#t + 1] = tostring((select(i, ...)))
-  end
-  local f = io.open(vim.env.PROBE_TRACE or (vim.fn.stdpath("cache") .. "/trace.log"), "a")
-  f:write(("%.3f "):format(vim.uv.hrtime() / 1e9) .. table.concat(t, " ") .. "\n")
-  f:close()
-end
-local traced
-local function trace_on()
-  if traced then
-    return
-  end
-  traced = true
-  vim.api.nvim_create_autocmd({ "TermOpen", "TermClose", "WinNew", "WinClosed", "WinResized", "VimLeavePre" }, {
-    callback = function(a)
-      T("au", a.event, a.match, #vim.api.nvim_list_wins())
-    end,
-  })
-  local dap = require("dap")
-  for _, ev in ipairs({ "event_initialized", "event_stopped", "event_continued", "event_terminated", "event_exited" }) do
-    dap.listeners.before[ev].zz_trace = function()
-      T("dap", ev)
-    end
-  end
-end
 after_each(function()
   for i = #undo, 1, -1 do
     pcall(undo[i])
@@ -99,12 +71,6 @@ end
 --- Launch the fixture binary under codelldb with the plugin spec's own listeners; returns the output collector.
 local function launch(env)
   local s = session_setup()
-  trace_on()
-  T(
-    "LAUNCH",
-    debug.traceback():match("debug%-values_spec%.lua:(%d+):[^\n]*$"),
-    debug.traceback():gsub("%s+", " "):sub(1, 200)
-  )
   require("lazy.core.config").plugins["mason-nvim-dap.nvim"].opts.handlers.codelldb(codelldb_cfg())
   local dap = require("dap")
   local outs = {}
@@ -335,11 +301,9 @@ describe("value float, hover, inline text (real codelldb)", function()
         end
       end
     end
-    local ok = pcall(H.wait_for, function()
+    H.wait_for(function()
       return found() ~= nil
     end, 10000, "the notice")
-    T("NOTICE", ok, vim.inspect(msgs))
-    H.ok(ok, "the notice; got " .. vim.inspect(msgs))
     H.match(found(), "cannot evaluate", true)
     wait_gone()
   end)
@@ -523,21 +487,11 @@ describe("breakpoints and stepping (real codelldb)", function()
     local s = stopped()
     local dap = require("dap")
     local line0 = s.current_frame.line
-    T("STEP from", line0, s.current_frame.name)
     dap.step_over()
-    local ok = pcall(H.wait_for, function()
+    H.wait_for(function()
       local x = dap.session()
       return x and x.stopped_thread_id and x.current_frame and x.current_frame.line ~= line0 and x
     end, 20000, "step over")
-    local x = dap.session()
-    T(
-      "STEP after",
-      ok,
-      x and x.stopped_thread_id,
-      x and x.current_frame and x.current_frame.line,
-      x and x.current_frame and x.current_frame.name
-    )
-    H.ok(ok, "step over")
     dap.clear_breakpoints() -- the loop breakpoint would stop the next iteration before the frame returns
     dap.step_out()
     local f = H.wait_for(function()
@@ -576,23 +530,6 @@ describe("debugging a test through neotest (strategy dap, real codelldb + rust-a
           s = got
           break
         end
-      end
-      if not s then
-        T(
-          "NEOTEST no stop; ran",
-          ran,
-          "session",
-          require("dap").session() and vim.inspect(require("dap").session().config)
-        )
-        T("MESSAGES", vim.api.nvim_exec2("messages", { output = true }).output:sub(-3000))
-        for _, f in ipairs({ "neotest.log", "dap.log" }) do
-          local path = vim.fn.stdpath("log") .. "/" .. f
-          if vim.uv.fs_stat(path) then
-            local l = vim.fn.readfile(path)
-            T(f, table.concat(vim.list_slice(l, math.max(1, #l - 40)), "\n"))
-          end
-        end
-        T("files", vim.inspect(require("neotest").state and require("neotest").state.adapter_ids()))
       end
       H.ok(s, "the neotest dap run never reached the breakpoint")
       H.eq("debug_values::add", s.current_frame.name)
