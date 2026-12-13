@@ -361,10 +361,22 @@ function M.calm_scopes(scopes)
   return #keep > 0 and keep or scopes
 end
 
+--- Windows, Neovim 0.12 and 0.13 (upstream): a window change that shows or resizes a terminal is applied to its
+--- ConPTY by a timer a few milliseconds later. When the process has exited by then, Neovim resizes a pseudo
+--- console it has already freed and dies with an access violation (os/pty_proc_win.c: pty_proc_close_console
+--- runs the event loop between freeing it and closing the terminal). Closing the debugger's windows resizes its
+--- terminal, so that resize has to happen while the debuggee is still running: wait it out before ending it.
+local RESIZE_SETTLE_MS = 50
+
+function M.settle_terminal(term_buf)
+  if vim.fn.has("win32") == 1 and term_buf and vim.api.nvim_buf_is_valid(term_buf) then
+    vim.wait(RESIZE_SETTLE_MS)
+  end
+end
+
 --- Close nvim-dap-ui when the user ends the session (dap.terminate / <leader>dt). A program that ends by
 --- itself keeps the UI open: its output lives in the Console pane. The UI closes while the session still
---- lives: closing it from the `terminated` event, with dap-ui's own listeners running on behind it, took
---- nvim 0.12.5 down on Windows (access violation, seen with the debuggee in a terminal buffer).
+--- lives, and its terminal takes its new size before the program is ended (`settle_terminal` above).
 function M.close_ui_on_terminate()
   local dap = require("dap")
   if dap._xynovim_terminate_wrapped then
@@ -373,10 +385,12 @@ function M.close_ui_on_terminate()
   dap._xynovim_terminate_wrapped = true
   local orig = dap.terminate
   dap.terminate = function(...)
-    if dap.session() then
+    local session = dap.session()
+    if session then
       local ok, ui = pcall(require, "dapui")
       if ok then
         pcall(ui.close)
+        M.settle_terminal(session.term_buf)
       end
     end
     return orig(...)

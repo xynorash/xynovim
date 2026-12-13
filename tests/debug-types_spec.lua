@@ -34,6 +34,11 @@ end)
 
 local S
 
+-- The Rust names are in DWARF. Windows' MSVC toolchain writes PDB files, which do not have them (they are
+-- covered at the end of this file); the GNU toolchain's target writes DWARF, so on Windows the fixture of the
+-- name tests is built for it.
+local GNU = "x86_64-pc-windows-gnu"
+
 local function need()
   H.need_rust()
   if not H.mason_bin("codelldb") then
@@ -43,6 +48,12 @@ end
 
 local function session_setup()
   need()
+  if H.is_win then
+    local o = vim.system({ "rustup", "target", "list", "--installed" }, { text = true }):wait(60000)
+    if o.code ~= 0 or not o.stdout:find(GNU, 1, true) then
+      H.skip_file("needs the " .. GNU .. " target (`rustup target add " .. GNU .. "`): MSVC writes PDB, not DWARF")
+    end
+  end
   if not S then
     local dir = vim.uv.fs_realpath(H.tmpdir())
     vim.fn.mkdir(dir .. "/src", "p")
@@ -52,7 +63,8 @@ local function session_setup()
     vim.cmd.cd(vim.fn.fnameescape(dir))
     vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/main.rs"))
     H.very_lazy()
-    local b = vim.system({ "cargo", "build" }, { cwd = dir, text = true }):wait(180000)
+    local build = H.is_win and { "cargo", "build", "--target", GNU } or { "cargo", "build" }
+    local b = vim.system(build, { cwd = dir, text = true }):wait(180000)
     H.eq(0, b.code, "building the fixture: " .. (b.stderr or ""))
     local lines = {}
     for i, l in ipairs(vim.fn.readfile(dir .. "/src/main.rs")) do
@@ -64,7 +76,11 @@ local function session_setup()
     end
     S = {
       dir = dir,
-      bin = dir .. "/target/debug/debug-types" .. (H.is_win and ".exe" or ""),
+      bin = dir
+        .. "/target/"
+        .. (H.is_win and (GNU .. "/") or "")
+        .. "debug/debug-types"
+        .. (H.is_win and ".exe" or ""),
       buf = vim.api.nvim_get_current_buf(),
       lines = lines,
     }
@@ -135,6 +151,26 @@ local function type_at(s, tree, path)
     end
   end
   return v
+end
+
+--- "name: type" of every type in the first two levels of `top` that is still spelled as C.
+local function c_spellings(s, top)
+  local c = {}
+  for name, v in pairs(top) do
+    local list = { { name, v } }
+    if v.variablesReference > 0 then
+      for cn, cv in pairs(vars(s, v.variablesReference)) do
+        list[#list + 1] = { name .. "." .. cn, cv }
+      end
+    end
+    for _, item in ipairs(list) do
+      local t = item[2].type or ""
+      if t:find("unsigned") or t:find("__int") or t:find("%*$") or t:find("char32_t") or t:find("%f[%w]long%f[%W]") then
+        c[#c + 1] = item[1] .. ": " .. t
+      end
+    end
+  end
+  return c
 end
 
 after_each(function()
@@ -221,29 +257,7 @@ describe("Rust type names (real codelldb)", function()
       end
     end
     H.eq({}, wrong)
-    -- no C spelling anywhere in the first two levels
-    local c = {}
-    for name, v in pairs(top) do
-      local list = { { name, v } }
-      if v.variablesReference > 0 then
-        for cn, cv in pairs(vars(s, v.variablesReference)) do
-          list[#list + 1] = { name .. "." .. cn, cv }
-        end
-      end
-      for _, item in ipairs(list) do
-        local t = item[2].type or ""
-        if
-          t:find("unsigned")
-          or t:find("__int")
-          or t:find("%*$")
-          or t:find("char32_t")
-          or t:find("%f[%w]long%f[%W]")
-        then
-          c[#c + 1] = item[1] .. ": " .. t
-        end
-      end
-    end
-    H.eq({}, c)
+    H.eq({}, c_spellings(s, top))
     -- values that lldb printed as C strings / code points
     H.eq("[1, 2, 3, 4]", type_at(s, top, { "w", "arr" }).value)
     H.eq("'é'", type_at(s, top, { "p", "p" }).value)
@@ -308,3 +322,29 @@ describe("types without debug names to read (an MSVC build)", function()
     H.eq("*const u16", raw.type)
   end)
 end)
+
+-- What a PDB build cannot say: `usize` is stored as the same type as `u64`, a reference as the same pointer as
+-- `*const T`. The names are still Rust's.
+if H.is_win then
+  describe("an MSVC build (real codelldb)", function()
+    it("names every local and child in Rust words, no C spelling", function()
+      local dwarf = session_setup()
+      local b = vim.system({ "cargo", "build" }, { cwd = dwarf.dir, text = true }):wait(180000)
+      H.eq(0, b.code, "building the fixture: " .. (b.stderr or ""))
+      vim.cmd.cd(vim.fn.fnameescape(dwarf.dir))
+      vim.cmd.edit(vim.fn.fnameescape(dwarf.dir .. "/src/main.rs"))
+      require("dap.breakpoints").set({}, vim.api.nvim_get_current_buf(), dwarf.lines.STOP)
+      local bin = dwarf.bin
+      dwarf.bin = dwarf.dir .. "/target/debug/debug-types.exe"
+      local ok, err = pcall(launch)
+      dwarf.bin = bin
+      assert(ok, err)
+      local s = stopped()
+      local top = locals(s)
+      H.ok(next(top), "no locals")
+      H.eq({}, c_spellings(s, top))
+      H.eq("u16", top.port.type)
+      H.eq("u64", top.n.type) -- `usize`
+    end)
+  end)
+end

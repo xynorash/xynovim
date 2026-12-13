@@ -90,6 +90,28 @@ describe("dap-ui layouts", function()
     end)
   end)
 
+  -- the wrapper is installed a tick after dap-ui's setup: a window resized in between must not leave the
+  -- layouts of the old width in place for good
+  it("a width change between dap-ui's setup and the follow wrapper is followed too", function()
+    local narrow = require("config.narrow")
+    H.very_lazy()
+    require("lazy").load({ plugins = { "nvim-dap-ui" } })
+    local loaded = package.loaded.dapui
+    package.loaded.dapui = nil -- a dap-ui nothing has wrapped yet, as right after its setup
+    local dapui = require("dapui")
+    local old = { vim.o.columns, vim.o.lines }
+    vim.o.columns, vim.o.lines = 93, 30
+    dapui.setup(narrow.dapui_opts())
+    vim.o.columns = 200
+    narrow.follow_dapui()
+    dapui.open({})
+    local layouts = #require("dapui.config").layouts
+    dapui.close({})
+    package.loaded.dapui = loaded
+    vim.o.columns, vim.o.lines = old[1], old[2]
+    H.eq(2, layouts, "the narrow layout stayed at 200 columns")
+  end)
+
   it("a width change before open re-reads the layouts", function()
     require("lazy").load({ plugins = { "nvim-dap-ui" } })
     local dapui = require("dapui")
