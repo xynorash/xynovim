@@ -15,7 +15,12 @@ local function read(path)
   if not io.open(path, "rb") then -- temporary
     io.stdout:write("DIAG missing " .. path .. " " .. vim.inspect(vim.fn.readdir(vim.fs.dirname(path))) .. "\n")
     for _, s in ipairs({ "typing", "undo" }) do
-      local r = vim.system({ "tmux", "-L", (vim.env.XYNO_TMUX_PREFIX or "") .. "-" .. s, "capture-pane", "-p", "-t", "t" }, { text = true }):wait(5000)
+      local r = vim
+        .system(
+          { "tmux", "-L", (vim.env.XYNO_TMUX_PREFIX or "") .. "-" .. s, "capture-pane", "-p", "-t", "t" },
+          { text = true }
+        )
+        :wait(5000)
       io.stdout:write("DIAG pane " .. s .. "\n" .. (r.stdout or "") .. "\n")
     end
   end
