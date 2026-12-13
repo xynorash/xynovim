@@ -138,30 +138,30 @@ local function padl(s, w)
 end
 
 --- gutter of "both": 2 sign cells, number (6), space, distance (2), space, git (2)
-local function both(abs, rel, sign, git)
-  return (sign or "  ") .. padl(abs, 6) .. " " .. padl(rel, 2) .. " " .. (git or "  ")
+local function both(abs, rel, sign, git, width)
+  return (sign or "  ") .. padl(abs, width or 6) .. " " .. padl(rel, 2) .. " " .. (git or "  ")
 end
 
---- gutter of the single-column modes
-local function one(n, sign, git)
-  return (sign or "  ") .. padl(n, 6) .. " " .. (git or "  ")
+--- gutter of the single-column modes; `width` = 4 in windows narrower than 70 columns
+local function one(n, sign, git, width)
+  return (sign or "  ") .. padl(n, width or 6) .. " " .. (git or "  ")
 end
 
 --- expected rows for lines 1..count with the cursor on `at`
-local function rows(mode, count, at)
+local function rows(mode, count, at, width)
   local out = {}
   for i = 1, count do
     local d = math.abs(i - at)
     if mode == "both" then
-      out[i] = both(i, d == 0 and "▸" or d)
+      out[i] = both(i, d == 0 and "▸" or d, nil, nil, width)
     elseif mode == "hybrid" then
-      out[i] = one(d == 0 and i or d)
+      out[i] = one(d == 0 and i or d, nil, nil, width)
     elseif mode == "relative" then
-      out[i] = one(d)
+      out[i] = one(d, nil, nil, width)
     elseif mode == "absolute" then
-      out[i] = one(i)
+      out[i] = one(i, nil, nil, width)
     elseif mode == "interval" then
-      out[i] = one((i % 10 == 0 or d == 0) and i or "")
+      out[i] = one((i % 10 == 0 or d == 0) and i or "", nil, nil, width)
     elseif mode == "off" then
       out[i] = "      "
     end
@@ -458,12 +458,19 @@ end)
 -- ------------------------------------------------------------------ narrow windows
 
 describe("narrow windows", function()
+  it("a narrow window keeps room for the code: at most four number cells", function()
+    local c = start({ cols = 60 })
+    c:file(200, 6)
+    H.eq(rows("both", 8, 6, 4), c:gutter(8))
+    H.eq(12, c:textoff())
+  end)
+
   it("'both' shows hybrid below min_width and comes back", function()
     local c = start()
     c:file(200, 6)
     c:cmd("vsplit")
     H.wait_for(function()
-      return vim.deep_equal(rows("hybrid", 8, 6), c:gutter(8))
+      return vim.deep_equal(rows("hybrid", 8, 6, 4), c:gutter(8))
     end, 3000, "hybrid in a 40-column window: " .. vim.inspect(c:gutter(8)))
     c:cmd("only")
     H.wait_for(function()
@@ -475,7 +482,7 @@ describe("narrow windows", function()
     local c = start({ cmd = { "let g:xynovim_line_numbers = { 'min_width': 0 }" } })
     c:file(200, 6)
     c:cmd("vsplit")
-    H.eq(rows("both", 8, 6), c:gutter(8))
+    H.eq(rows("both", 8, 6, 4), c:gutter(8))
   end)
 end)
 
@@ -515,7 +522,7 @@ describe("smart switching", function()
   end)
 
   it("unfocused windows and an unfocused terminal show absolute numbers", function()
-    local c = start({ cols = 140 })
+    local c = start({ cols = 150 }) -- two windows of 70+ columns
     c:file(200, 6)
     c:cmd("XynoLineNumbers hybrid")
     local first = c:lua("return vim.api.nvim_get_current_win()")
@@ -553,7 +560,7 @@ describe("smart switching", function()
 
   it("both switches are configurable", function()
     local c = start({
-      cols = 140,
+      cols = 150,
       cmd = { "let g:xynovim_line_numbers = { 'mode': 'hybrid', 'smart_insert': v:false, 'smart_unfocused': v:false }" },
     })
     c:file(200, 6)

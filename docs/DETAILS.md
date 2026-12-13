@@ -58,7 +58,7 @@ Hard-won configuration notes:
     smart_cmdline = false,              -- ... and while a ":" command is typed
     interval = 10,
     min_width = 50,                     -- narrower windows show "hybrid" instead of "both" (0 = never)
-    min_digits = 6,                     -- number column width; smaller is narrower, longer files widen it
+    min_digits = 6,                     -- number column width (at most 4 in windows under 70 columns)
     marker = "▸",                       -- the cursor line's sign in the relative column (">" in ASCII mode)
     exclude_filetypes = {},
   }

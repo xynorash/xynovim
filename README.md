@@ -281,7 +281,7 @@ Code windows show **both** numbers side by side: the position in the file (dim) 
 
 - `hybrid` and `relative` turn into plain absolute numbers in insert mode and in unfocused windows (`vim.g.xynovim_line_numbers`, also an optional switch for the `:` command line).
 - Only code windows change: the tree, terminals, dashboard, pickers, test and debug panels, quickfix, help and floats keep their gutter. Signs, breakpoints, git, coverage and folds sit where they did; wrapped and virtual lines get no number; the stopped line's numbers are brightened.
-- The text does not move when the cursor does, when the automatic switching kicks in, or between files of up to 999 999 lines: the number column is six digits wide (`min_digits`). Changing the mode by hand can move it (`both` is 3 columns wider than the others at normal heights).
+- The text does not move when the cursor does, when the automatic switching kicks in, or between files of up to 999 999 lines: the number column is six digits wide (`min_digits`; four in windows narrower than 70 columns, where only files over 9999 lines move it). Changing the mode by hand can move it (`both` is 3 columns wider than the others at normal heights).
 - In a window narrower than 50 columns `both` shows `hybrid`.
 
 | `both` (default) | `hybrid` | light |

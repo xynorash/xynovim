@@ -26,7 +26,8 @@
 --     smart_cmdline = false,  -- hybrid/relative: absolute while a ":" command is typed (for :10,20d ranges)
 --     interval = 10,          -- "interval": every n-th line, the current one and the last one
 --     min_width = 50,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
---     min_digits = 6,         -- width of the absolute column (files with more lines get a wider one)
+--     min_digits = 6,         -- width of the number column (files with more lines get a wider one); windows
+--                             -- narrower than 70 columns use at most 4, to leave room for the code
 --     marker = nil,           -- what marks the current line in the relative column of "both" (default ▸, > in ascii mode)
 --     exclude_filetypes = {}, -- more filetypes to leave alone
 --   }
@@ -319,11 +320,18 @@ local function pad(n, width)
   return string.rep(" ", width - #s) .. s
 end
 
+--- windows narrower than this pad the number column to NARROW_DIGITS at most
+local NARROW_WIDTH, NARROW_DIGITS = 70, 4
+
 --- width of the absolute / single number column, and of the relative column of "both"
 function M.widths(win)
   local buf = api.nvim_win_get_buf(win)
   local lines = api.nvim_buf_line_count(buf)
-  local abs = math.max(cfg.min_digits, #tostring(lines))
+  local min = cfg.min_digits
+  if api.nvim_win_get_width(win) < NARROW_WIDTH then
+    min = math.min(min, NARROW_DIGITS)
+  end
+  local abs = math.max(min, #tostring(lines))
   -- the largest distance the window can show: its height or the file, whichever is less
   local rel = math.max(2, #tostring(math.max(1, math.min(api.nvim_win_get_height(win), lines) - 1)))
   return abs, rel
