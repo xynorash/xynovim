@@ -133,6 +133,22 @@ function M.check()
     end
   end
 
+  vim.health.start("xynovim: line numbers")
+  local ln = require("config.line_numbers")
+  for _, line in ipairs(vim.split(ln.describe(), "\n")) do
+    if not line:find("^this window") then
+      vim.health.info(line)
+    end
+  end
+  if vim.go.statuscolumn == ln.STATUSCOLUMN then
+    vim.health.ok("statuscolumn wraps LazyVim's (signs, git, folds unchanged; number column replaced)")
+  else
+    vim.health.warn(
+      ("statuscolumn is %q: the line number modes are not drawn"):format(vim.go.statuscolumn),
+      "remove the other 'statuscolumn' setting"
+    )
+  end
+
   -- a yank that reaches no clipboard is silent, so say what is missing
   vim.health.start("xynovim: clipboard")
   local wayland, x11 = vim.env.WAYLAND_DISPLAY ~= nil, vim.env.DISPLAY ~= nil
