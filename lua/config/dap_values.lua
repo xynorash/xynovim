@@ -22,7 +22,7 @@ end
 
 -- ------------------------------------------------------------------ names
 
---- `alloc::vec::Vec<int, alloc::alloc::Global>` -> `Vec<int>`: module paths and the default
+--- `alloc::vec::Vec<i32, alloc::alloc::Global>` -> `Vec<i32>`: module paths and the default
 --- allocator / hasher parameters are noise in a variables pane.
 function M.type_short(t)
   if not t then
@@ -394,17 +394,8 @@ function M.setup()
     local n = M.process_frames(body.stackFrames)
     session.xyno_async_frames = n
   end
-  -- variables pane: `alloc::vec::Vec<int, alloc::alloc::Global>` -> `Vec<int>` (vim.g.xynovim_dap_full_types = true keeps them)
-  dap.listeners.before.variables["xynovim_types"] = function(session, err, body)
-    if err or not body or vim.g.xynovim_dap_full_types or not rust_session(session) then
-      return
-    end
-    for _, v in ipairs(body.variables or {}) do
-      if v.type then
-        v.type = M.type_short(v.type)
-      end
-    end
-  end
+  -- Rust type names in variables and evaluate replies (vim.g.xynovim_dap_full_types = true keeps the adapter's)
+  require("config.dap_types").setup()
   -- codelldb prints "Loading Rust formatters from ..." when the lldb_lookup.py import worked
   dap.listeners.after.event_output["xynovim_formatters"] = function(session, body)
     if body and body.output and body.output:find("Loading Rust formatters", 1, true) then
