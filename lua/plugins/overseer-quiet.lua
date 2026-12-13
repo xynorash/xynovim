@@ -25,6 +25,15 @@ local function keep_chunked_lines()
   local constructor = definition.constructor
   definition.constructor = function(params)
     local component = constructor(params)
+    -- binary: in text mode Windows turns the job's "\r\n" into "\r\r\n"
+    component.on_init = function(self)
+      vim.fn.mkdir(vim.fs.dirname(params.filename), "p")
+      self.output_file = assert(io.open(params.filename, "wb"))
+    end
+    component.on_reset = function(self)
+      self.output_file:close()
+      self.output_file = assert(io.open(params.filename, "wb"))
+    end
     component.on_output = write_chunk
     return component
   end
