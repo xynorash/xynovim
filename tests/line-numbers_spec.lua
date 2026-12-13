@@ -586,7 +586,7 @@ describe("diff windows: both sides in the same format", function()
       vim.cmd.edit(...)
       require("lazy").load({ plugins = { "gitsigns.nvim" } })
       vim.wait(5000, function() return (vim.b.gitsigns_status_dict or {}).changed == 1 end, 20)
-      vim.cmd("Gitsigns show HEAD")
+      vim.cmd("Gitsigns show HEAD:%") -- the file at HEAD (a plain 'show HEAD' is the commit, as in git show)
     ]],
       git_file(40)
     )
