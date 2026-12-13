@@ -9,10 +9,10 @@ local function say(msg)
 end
 
 -- before Mason is loaded (its own installs start with it): locks of installs that were cut off by the
--- quits of the earlier bootstrap steps (scripts/mason_locks.lua)
+-- quits of the earlier bootstrap steps (scripts/mason_repair.lua)
+local mason_repair = dofile(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)) .. "/mason_repair.lua")
 do
-  local here = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
-  local removed = dofile(here .. "/mason_locks.lua").clear(vim.fn.stdpath("data") .. "/mason/staging")
+  local removed = mason_repair.locks(vim.fn.stdpath("data") .. "/mason/staging")
   if #removed > 0 then
     say("removed stale Mason lock(s): " .. table.concat(removed, ", "))
   end
@@ -131,6 +131,10 @@ for round = 1, 2 do
   for _, name in ipairs(TOOLS) do
     local ok, pkg = pcall(reg.get_package, name)
     if ok and not pkg:is_installed() then
+      local unlinked = mason_repair.links(pkg, vim.fn.stdpath("data") .. "/mason")
+      if #unlinked > 0 then
+        say("removed the links of the unfinished install: " .. table.concat(unlinked, ", "))
+      end
       say(("retrying Mason package %s (round %d)"):format(name, round))
       local started, h = pcall(function()
         return pkg:install()
