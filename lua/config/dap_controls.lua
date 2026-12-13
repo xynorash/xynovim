@@ -12,10 +12,18 @@ end
 
 --- dap.pause() picks from session.threads, which codelldb fills only when it stops, so on a running process
 --- it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
-function M.pause()
+function M.pause(tries)
   local session = dap().session()
   if not session then
     return vim.notify("no debug session", vim.log.levels.WARN, { title = "dap" })
+  end
+  -- CodeLLDB loses a pause that arrives before a continue took effect (seen: `stopped` for thread 0, then
+  -- `continued`, and the program runs on): let the continue land first
+  tries = type(tries) == "number" and tries or 0
+  if session.xyno_resuming and tries < 40 then
+    return vim.defer_fn(function()
+      M.pause(tries + 1)
+    end, 25)
   end
   if next(session.threads or {}) then
     return dap().pause()
@@ -319,11 +327,39 @@ local function highlights()
   end
 end
 
+--- Note a continue from the moment it is sent until the adapter reports the program running again (M.pause).
+local function track_resume()
+  local Session = require("dap.session")
+  if Session.xyno_resume_tracked then
+    return
+  end
+  Session.xyno_resume_tracked = true
+  local request = Session.request
+  Session.request = function(self, command, arguments, on_result)
+    if command == "continue" then
+      self.xyno_resuming = true
+    end
+    return request(self, command, arguments, on_result)
+  end
+end
+
 --- Idempotent: the listeners are keyed, the autocmds in their own group.
 function M.setup()
   highlights()
   local d = dap()
   local key = "xynovim_controls"
+  track_resume()
+  local function resumed(session)
+    session.xyno_resuming = nil
+  end
+  d.listeners.after.event_continued[key .. "_resumed"] = resumed
+  d.listeners.after.event_stopped[key .. "_resumed"] = resumed
+  -- not every continue is followed by a `continued` event: by then the response has long arrived
+  d.listeners.after.continue[key .. "_resumed"] = function(session)
+    vim.defer_fn(function()
+      resumed(session)
+    end, 300)
+  end
   for _, ev in ipairs({ "event_initialized", "event_continued", "event_terminated", "event_exited" }) do
     d.listeners.after[ev][key] = later
   end
