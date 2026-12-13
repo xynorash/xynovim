@@ -4,13 +4,23 @@ Sources read on 2026-12-13. "Documented" means what the linked page or source fi
 
 ## What xynovim does (`lua/config/line_numbers.lua`)
 
-Six modes (`both` default, `hybrid`, `relative`, `absolute`, `interval`, `off`), switching to absolute in insert mode and unfocused windows for `hybrid` / `relative` (and optionally on the `:` command line), a fixed six-digit number column, a saved choice, code windows only. Asserted on the screen grid in `tests/line-numbers_spec.lua`; captures from a real Ghostty 1.4.0 window in [screenshots/line-numbers](screenshots/line-numbers/).
+Six modes (`both` default, `hybrid`, `relative`, `absolute`, `interval`, `off`), switching to absolute in insert mode and unfocused windows for `hybrid` / `relative` (and optionally on the `:` command line; the two sides of a diff switch together), a saved choice, code windows only (diff sides and revision buffers included, big files too). One gutter width in every mode (`stable_width`), so the code does not move when the mode changes. Asserted on the screen grid in `tests/line-numbers_spec.lua`; captures from a real Ghostty 1.4.0 window in [screenshots/line-numbers](screenshots/line-numbers/).
 
 ## Measured
 
-- Contrast (WCAG, from the loaded highlight groups, asserted in the spec): Island Dark absolute 3.46:1, relative 5.21:1, cursor line 10.49:1; Island Light 4.55, 6.49, 15.83; high contrast at least 7:1 in both.
-- Redraw, 40 000-line Rust file, 49 rows, headless with the full config, medians of 300, three rounds on a busy machine (load 4 to 10): a full redraw 1.7 to 3.1 ms before (LazyVim's column) and 2.2 to 3.5 ms with `both`; a cursor move with relative numbers 0.68 to 0.79 ms before (LazyVim's hybrid) and 1.0 to 1.5 ms after.
-- Startup (`scripts/bench`, `--only startup`, 10 runs, two rounds): no difference above the run-to-run noise (empty start 49.3 / 44.3 ms before, 50.9 / 45.5 ms after; with a `.rs` file 195.5 / 198.6 before, 205.4 / 181.7 after). Loading the module takes 0.1 to 0.5 ms.
+- Contrast (WCAG, from the loaded highlight groups, asserted in the spec): Island Dark absolute 3.46:1, relative 5.21:1, cursor line 10.49:1; Island Light 4.55, 6.49, 15.83; high contrast at least 7:1 in both. The debugger's stopped line, digit pixels in the captures: 6.04:1 (dark), 13.88:1 (light), 7.91:1 (high contrast).
+- Redraw, `main` (absolute numbers only, which is what this replaces) against this branch: an embedded Neovim 0.13.0 with the full config, 180x52, a 40 000-line `.conf` file, medians of 300 per run over three runs on a busy machine (load 4 to 18). Plain file (under 1.5 MB) / Snacks `bigfile` (2.4 MB):
+
+  | Operation, ms per redraw | `main` | `both` | `absolute` mode |
+  | --- | --- | --- | --- |
+  | `j` / `k`, plain | 0.06 to 0.10 | 0.71 to 0.78 | 0.13 |
+  | `j` / `k`, big | 0.05 to 0.06 | 0.71 to 0.80 | 0.12 to 0.14 |
+  | `CTRL-E` / `CTRL-Y`, plain and big | 0.05 to 0.10 | 0.10 to 0.14 | 0.09 to 0.11 |
+  | `redraw!`, plain | 0.33 to 0.37 | 0.56 to 0.59 | 0.59 to 0.60 |
+  | `redraw!`, big | 0.23 to 0.25 | 0.57 to 0.60 | 0.59 to 0.62 |
+
+  So it is slower, by a fraction of a millisecond: with relative numbers every visible line is drawn again on each cursor move, where `main` only moves the cursor line. The 90th percentile stays under 1.6 ms, about a tenth of a 60 Hz frame. A stopped debugger adds about 0.1 ms. The window facts are asked once per redraw; before that change `j` / `k` took 0.92 ms.
+- Startup (`scripts/bench`, `--only startup`, 15 runs, four rounds of `main` and branch in turn): no consistent difference (no file, ready: 75 to 89 ms on the branch, 77 to 86 on `main`; with a `.rs` file, ready: 261, 293, 273, 273 ms against 258, 264, 280, 274; the 293 had a 579 ms outlier).
 
 ## Others
 

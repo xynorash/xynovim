@@ -58,13 +58,14 @@ Hard-won configuration notes:
     smart_cmdline = false,              -- ... and while a ":" command is typed
     interval = 10,
     min_width = 50,                     -- narrower windows show "hybrid" instead of "both" (0 = never)
-    min_digits = 6,                     -- number column width (at most 4 in windows under 70 columns)
+    min_digits = 6,                     -- width of the position column
+    stable_width = true,                -- every mode as wide as "both"; false: as narrow as each can be
     marker = "▸",                       -- the cursor line's sign in the relative column (">" in ASCII mode)
     exclude_filetypes = {},
   }
   ```
 
-  Highlight groups: `XynoLineNrAbs`, `XynoLineNrRel` (`XynoLineNrAbove` / `XynoLineNrBelow` link to it), `XynoLineNrCurrent`, `XynoLineNrStopped`. Big files (Snacks' `bigfile`) use Neovim's native column, where `both` looks like `hybrid`. A `:set norelativenumber` by hand lasts only until the next window or mode event (use the command); `:set nonumber` stays.
+  Highlight groups: `XynoLineNrAbs`, `XynoLineNrRel` (`XynoLineNrAbove` / `XynoLineNrBelow` link to it), `XynoLineNrCurrent`, `XynoLineNrStopped`. Code windows are those with a normal or `acwrite` buffer, both sides of a diff and `gitsigns://` / `fugitive://` / `diffview://` revision buffers; diff windows are laid out by the narrowest of them. Snacks' `bigfile` empties `statuscolumn`: it is set again there, so big files have the same gutter. A `:set norelativenumber` by hand lasts only until the next window or mode event (use the command); `:set nonumber` stays.
 - **Editing and UI** (batch 4): `lua/plugins/editing-ui.lua`, `lua/config/ux.lua`, `after/ftplugin/rust.lua`.
   - `'` is typed plainly in Rust buffers (mini.pairs paired it after `&` and `<`, so `&'a str)` became `&'a str')`); a char literal's closing quote is one more key.
   - Spell checking in Rust comments and doc comments (`spell` plus `spelloptions+=camel`; only the treesitter `@spell` captures are checked, so identifiers and strings are skipped).

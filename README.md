@@ -279,10 +279,10 @@ If yanks inside tmux do not arrive, tmux must accept applications' OSC 52: `set 
 
 Code windows show **both** numbers side by side: the position in the file (dim) and the distance from the cursor (brighter, what `7j` or `d3k` need); the cursor line is bold with a `▸`. `:XynoLineNumbers` (tab-completes) picks `both` (default), `hybrid`, `relative`, `absolute`, `interval` (every 10th line, the current and the last one) or `off`; `<leader>uL` cycles, `<leader>ul` switches them off and back. The choice survives restarts (`:XynoLineNumbers reset` forgets it).
 
-- `hybrid` and `relative` turn into plain absolute numbers in insert mode and in unfocused windows (`vim.g.xynovim_line_numbers`, also an optional switch for the `:` command line).
-- Only code windows change: the tree, terminals, dashboard, pickers, test and debug panels, quickfix, help and floats keep their gutter. Signs, breakpoints, git, coverage and folds sit where they did; wrapped and virtual lines get no number; the stopped line's numbers are brightened.
-- The text does not move when the cursor does, when the automatic switching kicks in, or between files of up to 999 999 lines: the number column is six digits wide (`min_digits`; four in windows narrower than 70 columns, where only files over 9999 lines move it). Changing the mode by hand can move it (`both` is 3 columns wider than the others at normal heights).
-- In a window narrower than 50 columns `both` shows `hybrid`.
+- `hybrid` and `relative` turn into plain absolute numbers in insert mode and in unfocused windows (`vim.g.xynovim_line_numbers`, also an optional switch for the `:` command line). The two sides of a diff switch together.
+- Only code windows change (both sides of a diff, git revision buffers and big files count as code): the tree, terminals, dashboard, pickers, test and debug panels, quickfix, help and floats keep their gutter. Signs, breakpoints, git, coverage and folds sit where they did; wrapped and virtual lines get no number; the stopped line's numbers are brightened.
+- The text does not move when the cursor does, when the mode changes (`off` keeps the space too), when the automatic switching kicks in, or between files of up to 999 999 lines: every mode is as wide as `both`, six digits for the position (`min_digits`) plus the distance. `stable_width = false` makes each mode as narrow as it can be.
+- In a window narrower than 50 columns `both` shows `hybrid`, and every mode uses the narrower single column.
 
 | `both` (default) | `hybrid` | light |
 | --- | --- | --- |
