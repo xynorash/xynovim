@@ -3,12 +3,12 @@
 #[test]
 fn top_level() {}
 
-mod first {
+mod one {
     #[test]
     fn works() {}
 }
 
-mod second {
+mod two {
     #[test]
     fn works() {}
 }

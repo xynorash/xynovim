@@ -81,7 +81,7 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     local run = run_position(dir .. "/alpha/src/extra.rs", function(p)
       return #p.tests > 0
     end)
-    for _, name in ipairs({ "extra::top_level", "extra::first::works", "extra::second::works" }) do
+    for _, name in ipairs({ "extra::top_level", "extra::one::works", "extra::two::works" }) do
       H.eq("passed", (test_of(run.parsed, "alpha", name) or {}).status, name)
     end
     H.eq(3, run.parsed.summary.passed)

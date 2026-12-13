@@ -2,15 +2,15 @@
      Running unittests src/lib.rs (target/debug/build/alpha/ada6b9644573a8cb/out/alpha-ada6b9644573a8cb)
 
 running 14 tests
-test extra::first::works ... ok
-test tests::ignored_one ... ignored, needs a network
-test extra::second::works ... ok
+test extra::one::works ... ok
 test extra::top_level ... ok
+test tests::ignored_one ... ignored, needs a network
+test extra::two::works ... ok
 test tests::expected_panic - should panic ... ok
 test tests::multiline_message ... FAILED
 test tests::passes ... ok
-test tests::prints_and_passes ... ok
 test tests::plain_panic ... FAILED
+test tests::prints_and_passes ... ok
 test tests::returns_err ... FAILED
 test tests::same_but_ne ... FAILED
 test tests::string_mismatch ... FAILED
@@ -21,7 +21,7 @@ successes:
 
 ---- tests::expected_panic stdout ----
 
-thread 'tests::expected_panic' (575889) panicked at alpha/src/lib.rs:101:9:
+thread 'tests::expected_panic' (860405) panicked at alpha/src/lib.rs:101:9:
 boom
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -31,9 +31,9 @@ hello from a passing test
 
 
 successes:
-    extra::first::works
-    extra::second::works
+    extra::one::works
     extra::top_level
+    extra::two::works
     tests::expected_panic
     tests::passes
     tests::prints_and_passes
@@ -42,7 +42,7 @@ failures:
 
 ---- tests::multiline_message stdout ----
 
-thread 'tests::multiline_message' (575890) panicked at alpha/src/lib.rs:79:9:
+thread 'tests::multiline_message' (860406) panicked at alpha/src/lib.rs:79:9:
 first line
 second line
 third line
@@ -50,7 +50,7 @@ third line
 ---- tests::plain_panic stdout ----
 about to index an empty vec
 
-thread 'tests::plain_panic' (575892) panicked at alpha/src/lib.rs:74:18:
+thread 'tests::plain_panic' (860408) panicked at alpha/src/lib.rs:74:18:
 index out of bounds: the len is 0 but the index is 3
 
 ---- tests::returns_err stdout ----
@@ -58,21 +58,21 @@ Error: "the operation failed"
 
 ---- tests::same_but_ne stdout ----
 
-thread 'tests::same_but_ne' (575895) panicked at alpha/src/lib.rs:67:9:
+thread 'tests::same_but_ne' (860411) panicked at alpha/src/lib.rs:67:9:
 assertion `left != right` failed
   left: 2
  right: 2
 
 ---- tests::string_mismatch stdout ----
 
-thread 'tests::string_mismatch' (575896) panicked at alpha/src/lib.rs:55:9:
+thread 'tests::string_mismatch' (860412) panicked at alpha/src/lib.rs:55:9:
 assertion `left == right` failed
   left: "connection refused"
  right: "connection reset"
 
 ---- tests::struct_mismatch stdout ----
 
-thread 'tests::struct_mismatch' (575897) panicked at alpha/src/lib.rs:62:9:
+thread 'tests::struct_mismatch' (860413) panicked at alpha/src/lib.rs:62:9:
 assertion `left == right` failed
   left: Config { name: "a", ports: [1, 2], on: true }
  right: Config { name: "a", ports: [1, 3], on: true }
@@ -80,7 +80,7 @@ assertion `left == right` failed
 ---- tests::vec_mismatch stdout ----
 probing before the check
 
-thread 'tests::vec_mismatch' (575898) panicked at alpha/src/lib.rs:50:9:
+thread 'tests::vec_mismatch' (860414) panicked at alpha/src/lib.rs:50:9:
 assertion `left == right` failed: ports differ
   left: [1, 2, 3]
  right: [1, 2, 4]
@@ -115,7 +115,7 @@ failures:
 
 ---- api_mismatch stdout ----
 
-thread 'api_mismatch' (575901) panicked at alpha/tests/api.rs:8:5:
+thread 'api_mismatch' (860417) panicked at alpha/tests/api.rs:8:5:
 assertion `left == right` failed
   left: 6
  right: 7
@@ -217,7 +217,7 @@ Test executable failed (exit status: 101).
 
 stderr:
 
-thread 'main' (577068) panicked at alpha/src/lib.rs:5:1:
+thread 'main' (862258) panicked at alpha/src/lib.rs:5:1:
 assertion `left == right` failed: doc arithmetic
   left: 4
  right: 5

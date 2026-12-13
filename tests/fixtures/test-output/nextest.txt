@@ -1,20 +1,9 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
 ────────────
- Nextest run ID 3378100e-91a9-40e4-a251-02b8dd5ce665 with nextest profile: default
+ Nextest run ID 343a30a0-1fca-49c5-9d75-c693eb25bb88 with nextest profile: default
     Starting 24 tests across 5 binaries (1 test skipped)
         SKIP [         ] alpha tests::ignored_one
-        PASS [   0.008s] alpha tests::prints_and_passes
-  stdout ───
-
-    running 1 test
-    hello from a passing test
-            FAIL [   9.999s] alpha tests::not_a_test
-    test tests::prints_and_passes ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-
-        PASS [   0.008s] alpha tests::passes
+        PASS [   0.010s] alpha tests::passes
   stdout ───
 
     running 1 test
@@ -23,124 +12,7 @@
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
 
 
-        PASS [   0.008s] alpha::api adds_through_api
-  stdout ───
-
-    running 1 test
-    test adds_through_api ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
-
-
-        PASS [   0.008s] alpha extra::second::works
-  stdout ───
-
-    running 1 test
-    test extra::second::works ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-
-        PASS [   0.008s] alpha::api nested::deep_passes
-  stdout ───
-
-    running 1 test
-    test nested::deep_passes ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
-
-
-        PASS [   0.008s] alpha extra::top_level
-  stdout ───
-
-    running 1 test
-    test extra::top_level ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-
-        PASS [   0.008s] alpha extra::first::works
-  stdout ───
-
-    running 1 test
-    test extra::first::works ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-
-        PASS [   0.009s] alpha tests::expected_panic
-  stdout ───
-
-    running 1 test
-    test tests::expected_panic - should panic ... ok
-
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::expected_panic' (556401) panicked at alpha/src/lib.rs:101:9:
-    boom
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.008s] alpha tests::returns_err
-  stdout ───
-
-    running 1 test
-    test tests::returns_err ... FAILED
-
-    failures:
-
-    failures:
-        tests::returns_err
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-  stderr ───
-    Error: "the operation failed"
-
-        FAIL [   0.008s] alpha tests::string_mismatch
-  stdout ───
-
-    running 1 test
-    test tests::string_mismatch ... FAILED
-
-    failures:
-
-    failures:
-        tests::string_mismatch
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::string_mismatch' (556400) panicked at alpha/src/lib.rs:55:9:
-    assertion `left == right` failed
-      left: "connection refused"
-     right: "connection reset"
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.009s] alpha tests::struct_mismatch
-  stdout ───
-
-    running 1 test
-    test tests::struct_mismatch ... FAILED
-
-    failures:
-
-    failures:
-        tests::struct_mismatch
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::struct_mismatch' (556403) panicked at alpha/src/lib.rs:62:9:
-    assertion `left == right` failed
-      left: Config { name: "a", ports: [1, 2], on: true }
-     right: Config { name: "a", ports: [1, 3], on: true }
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.008s] alpha tests::plain_panic
+        FAIL [   0.012s] alpha tests::plain_panic
   stdout ───
 
     running 1 test
@@ -156,32 +28,11 @@
   stderr ───
     about to index an empty vec
 
-    thread 'tests::plain_panic' (556399) panicked at alpha/src/lib.rs:74:18:
+    thread 'tests::plain_panic' (844093) panicked at alpha/src/lib.rs:74:18:
     index out of bounds: the len is 0 but the index is 3
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.008s] alpha::api api_mismatch
-  stdout ───
-
-    running 1 test
-    test api_mismatch ... FAILED
-
-    failures:
-
-    failures:
-        api_mismatch
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'api_mismatch' (556390) panicked at alpha/tests/api.rs:8:5:
-    assertion `left == right` failed
-      left: 6
-     right: 7
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.008s] alpha tests::same_but_ne
+        FAIL [   0.012s] alpha tests::same_but_ne
   stdout ───
 
     running 1 test
@@ -196,13 +47,84 @@
 
   stderr ───
 
-    thread 'tests::same_but_ne' (556392) panicked at alpha/src/lib.rs:67:9:
+    thread 'tests::same_but_ne' (844089) panicked at alpha/src/lib.rs:67:9:
     assertion `left != right` failed
       left: 2
      right: 2
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.008s] alpha tests::multiline_message
+        FAIL [   0.011s] alpha::api api_mismatch
+  stdout ───
+
+    running 1 test
+    test api_mismatch ... FAILED
+
+    failures:
+
+    failures:
+        api_mismatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'api_mismatch' (844091) panicked at alpha/tests/api.rs:8:5:
+    assertion `left == right` failed
+      left: 6
+     right: 7
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.013s] alpha tests::prints_and_passes
+  stdout ───
+
+    running 1 test
+    hello from a passing test
+            FAIL [   9.999s] alpha tests::not_a_test
+    test tests::prints_and_passes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+
+        PASS [   0.013s] alpha extra::top_level
+  stdout ───
+
+    running 1 test
+    test extra::top_level ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+
+        PASS [   0.013s] alpha extra::two::works
+  stdout ───
+
+    running 1 test
+    test extra::two::works ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+
+        FAIL [   0.013s] alpha tests::string_mismatch
+  stdout ───
+
+    running 1 test
+    test tests::string_mismatch ... FAILED
+
+    failures:
+
+    failures:
+        tests::string_mismatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::string_mismatch' (844098) panicked at alpha/src/lib.rs:55:9:
+    assertion `left == right` failed
+      left: "connection refused"
+     right: "connection reset"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.013s] alpha tests::multiline_message
   stdout ───
 
     running 1 test
@@ -217,13 +139,22 @@
 
   stderr ───
 
-    thread 'tests::multiline_message' (556388) panicked at alpha/src/lib.rs:79:9:
+    thread 'tests::multiline_message' (844092) panicked at alpha/src/lib.rs:79:9:
     first line
     second line
     third line
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.009s] alpha tests::vec_mismatch
+        PASS [   0.012s] alpha::api nested::deep_passes
+  stdout ───
+
+    running 1 test
+    test nested::deep_passes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+
+        FAIL [   0.013s] alpha tests::vec_mismatch
   stdout ───
 
     running 1 test
@@ -239,31 +170,82 @@
 
   stderr ───
 
-    thread 'tests::vec_mismatch' (556402) panicked at alpha/src/lib.rs:50:9:
+    thread 'tests::vec_mismatch' (844101) panicked at alpha/src/lib.rs:50:9:
     assertion `left == right` failed: ports differ
       left: [1, 2, 3]
      right: [1, 2, 4]
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        PASS [   0.005s] beta::api adds_through_api
+        PASS [   0.014s] alpha::api adds_through_api
   stdout ───
 
     running 1 test
     test adds_through_api ... ok
 
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
 
 
-        PASS [   0.005s] beta tests::passes
+        FAIL [   0.013s] alpha tests::returns_err
   stdout ───
 
     running 1 test
-    test tests::passes ... ok
+    test tests::returns_err ... FAILED
 
-    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+    failures:
+
+    failures:
+        tests::returns_err
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+  stderr ───
+    Error: "the operation failed"
+
+        PASS [   0.014s] alpha extra::one::works
+  stdout ───
+
+    running 1 test
+    test extra::one::works ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
 
 
-        FAIL [   0.005s] beta tests::flaky
+        PASS [   0.015s] alpha tests::expected_panic
+  stdout ───
+
+    running 1 test
+    test tests::expected_panic - should panic ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::expected_panic' (844111) panicked at alpha/src/lib.rs:101:9:
+    boom
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.016s] alpha tests::struct_mismatch
+  stdout ───
+
+    running 1 test
+    test tests::struct_mismatch ... FAILED
+
+    failures:
+
+    failures:
+        tests::struct_mismatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::struct_mismatch' (844112) panicked at alpha/src/lib.rs:62:9:
+    assertion `left == right` failed
+      left: Config { name: "a", ports: [1, 2], on: true }
+     right: Config { name: "a", ports: [1, 3], on: true }
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.006s] beta tests::flaky
   stdout ───
 
     running 1 test
@@ -278,11 +260,20 @@
 
   stderr ───
 
-    thread 'tests::flaky' (556415) panicked at beta/src/lib.rs:38:9:
+    thread 'tests::flaky' (844116) panicked at beta/src/lib.rs:38:9:
     assertion `left != right` failed: first attempt fails
       left: Ok("1")
      right: Ok("1")
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.006s] beta tests::passes
+  stdout ───
+
+    running 1 test
+    test tests::passes ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
 
         PASS [   0.006s] beta::bin/beta tests::bin_test
   stdout ───
@@ -293,7 +284,16 @@
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 
-     SIGABRT [   0.075s] beta tests::aborts
+        PASS [   0.008s] beta::api adds_through_api
+  stdout ───
+
+    running 1 test
+    test adds_through_api ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+     SIGABRT [   0.108s] beta tests::aborts
   stdout ───
 
     running 1 test
@@ -302,7 +302,7 @@
 
     (test aborted with signal 6: SIGABRT)
 
-        LEAK [   0.206s] beta tests::leaky
+        LEAK [   0.210s] beta tests::leaky
   stdout ───
 
     running 1 test
@@ -313,9 +313,9 @@
 
     (test passed with leaked handles)
 
-        SLOW [>  1.000s] beta tests::slow_one
         SLOW [>  1.000s] beta tests::hangs
-        PASS [   1.405s] beta tests::slow_one
+        SLOW [>  1.000s] beta tests::slow_one
+        PASS [   1.407s] beta tests::slow_one
   stdout ───
 
     running 1 test
@@ -337,15 +337,15 @@
 
 
 ────────────
-     Summary [   4.015s] 24 tests run: 14 passed (2 slow, 1 leaky), 10 failed, 1 skipped
-        FAIL [   0.008s] alpha tests::multiline_message
-        FAIL [   0.008s] alpha tests::plain_panic
-        FAIL [   0.008s] alpha tests::returns_err
-        FAIL [   0.008s] alpha tests::same_but_ne
-        FAIL [   0.008s] alpha tests::string_mismatch
-        FAIL [   0.009s] alpha tests::struct_mismatch
-        FAIL [   0.009s] alpha tests::vec_mismatch
-        FAIL [   0.008s] alpha::api api_mismatch
-     SIGABRT [   0.075s] beta tests::aborts
-        FAIL [   0.005s] beta tests::flaky
+     Summary [   4.019s] 24 tests run: 14 passed (2 slow, 1 leaky), 10 failed, 1 skipped
+        FAIL [   0.013s] alpha tests::multiline_message
+        FAIL [   0.012s] alpha tests::plain_panic
+        FAIL [   0.013s] alpha tests::returns_err
+        FAIL [   0.012s] alpha tests::same_but_ne
+        FAIL [   0.013s] alpha tests::string_mismatch
+        FAIL [   0.016s] alpha tests::struct_mismatch
+        FAIL [   0.013s] alpha tests::vec_mismatch
+        FAIL [   0.011s] alpha::api api_mismatch
+     SIGABRT [   0.108s] beta tests::aborts
+        FAIL [   0.006s] beta tests::flaky
 error: test run failed
