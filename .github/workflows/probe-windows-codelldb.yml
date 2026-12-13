@@ -46,7 +46,7 @@ jobs:
           $env:PROBE_DIR = "$ws/probe"
           $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
-          $runs = @('eval:', 'gnu:', 'variants:base', 'variants:keepui', 'variants:closelater', 'variants:stopjob', 'variants:nowin')
+          $runs = @('variants:widebase', 'variants:widekeepui', 'variants:widecloselater', 'variants:widestopjob', 'variants:wideunshow')
           foreach ($r in $runs) {
             $p, $v = $r -split ':'
             $env:XYNO_SPEC = "$ws/probe/$p.lua"
@@ -58,5 +58,21 @@ jobs:
             Write-Host ("EXIT {0} 0x{1:X8}" -f $name, $proc.ExitCode)
             Get-Content "$name.out","$name.err" | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL|^ok|access' } | Select-Object -Last 100
           }
+          Write-Host "=== MSVC PDB of the async fixture: what line information do the coroutine types carry?"
+          $d = "$env:RUNNER_TEMP/pdbprobe"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE/tests/fixtures/async-tasks" $d
+          Push-Location $d
+          cargo build --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 2
+          $pdbutil = (Get-Command llvm-pdbutil -ErrorAction SilentlyContinue).Source
+          if (-not $pdbutil) { $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe' }
+          Write-Host "pdbutil: $pdbutil"
+          if (Test-Path $pdbutil) {
+            $types = & $pdbutil dump -types (Get-ChildItem -Recurse -Filter async_tasks.pdb target | Select-Object -First 1).FullName
+            Write-Host ("LF_UDT_SRC_LINE records: {0}" -f ($types | Select-String 'LF_UDT_SRC_LINE|LF_UDT_MOD_SRC_LINE' | Measure-Object).Count)
+            $types | Select-String -Context 0,3 'async_tasks::(middle|leaf)' | Select-String 'LF_STRUCTURE|LF_UNION|Suspend|async_fn_env' | Select-Object -First 30
+            $types | Select-String -Context 0,6 'LF_UDT_(MOD_)?SRC_LINE' | Select-Object -First 4
+            $types | Select-String 'LF_MEMBER' | Select-String '__awaitee' | Select-Object -First 5
+          }
+          Pop-Location
           Write-Host "=== crash dumps"
           Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message -split "`n" | Select-Object -First 8 }

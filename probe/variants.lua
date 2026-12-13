@@ -1,6 +1,10 @@
 local M = dofile(vim.env.PROBE_DIR .. "/common.lua")
 local variant = vim.env.PROBE_VARIANT
 it("sessions " .. variant, function()
+  if variant:find("^wide") then
+    vim.o.columns, vim.o.lines = 200, 50
+  end
+  variant = variant:gsub("^wide", "")
   local dir = M.fixture()
   local dap = M.dap(true)
   local dapui = require("dapui")
@@ -14,6 +18,16 @@ it("sessions " .. variant, function()
     M.OUT("cycle", i)
     local s = M.run(dap, dir)
     local term = s and s.term_buf
+    if variant == "unshow" and term then
+      -- take the terminal out of its window before the session ends
+      for _, w in ipairs(vim.fn.win_findbuf(term)) do
+        vim.wo[w].winfixbuf = false
+        local scratch = vim.api.nvim_create_buf(false, true)
+        pcall(vim.api.nvim_win_set_buf, w, scratch)
+      end
+      M.OUT("unshown", #vim.fn.win_findbuf(term))
+      vim.wait(500)
+    end
     if variant == "stopjob" and term then
       local job = vim.b[term].terminal_job_id
       vim.fn.jobstop(job)
