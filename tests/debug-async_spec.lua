@@ -482,11 +482,25 @@ describe("async view (real codelldb, multi-thread runtime)", function()
       return session.stopped_thread_id == nil
     end, 20000, "the program to run")
     local win = vim.api.nvim_get_current_win()
-    local data = fetch()
-    H.eq(true, data.snapshot, "our pause, stop event: " .. vim.inspect(data.stop))
-    all_tasks_as_expected(s, data)
-    local main = main_task(data)
-    H.eq("waiting", main.state)
+    -- "Continued" does not mean main is back at its await: a pause that lands between the breakpoint and
+    -- the await finds the block_on future being polled, and says so (seen on macOS; on Linux with a delay
+    -- before the await in the fixture). Read until main has parked; every read is checked the same way.
+    local data, main
+    local deadline = vim.uv.now() + 30000
+    while true do
+      data = fetch()
+      H.eq(true, data.snapshot, "our pause, stop event: " .. vim.inspect(data.stop))
+      all_tasks_as_expected(s, data)
+      main = main_task(data)
+      if main.state == "waiting" or vim.uv.now() > deadline then
+        break
+      end
+      H.wait_for(function()
+        return session.stopped_thread_id == nil
+      end, 20000, "continued after the snapshot")
+      vim.wait(200)
+    end
+    H.eq("waiting", main.state, vim.inspect(main.stack))
     H.eq(win, vim.api.nvim_get_current_win(), "the window the user was in")
     vim.wait(1000)
     H.is_nil(session.stopped_thread_id, "running again")
