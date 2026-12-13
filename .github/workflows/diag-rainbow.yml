@@ -1,0 +1,67 @@
+name: diag-rainbow
+# TEMPORARY (removed again in this branch): is the rainbow tag / keyword timeout this branch's or main's?
+on:
+  push:
+    branches: [fix/nextest]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Neovim, config, plugins
+        run: |
+          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/v0.12.5/nvim-linux-x86_64.tar.gz"
+          echo "bce0f56eda1f1b1db6eee8f4133d7a38813ea07933837dd1777411ca384c6875  nvim.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/nvim" "$HOME/.config"
+          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/nvim/bin:$PATH"
+          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+          rustup component add rust-analyzer clippy
+          scripts/bootstrap.sh
+      - name: Rainbow spec, this branch and main, with the highlighter state on a timeout
+        run: |
+          cat > /tmp/diag.py <<'PY'
+          import sys
+          p = sys.argv[1] + "/tests/rainbow_spec.lua"
+          s = open(p).read()
+          a = "  H.wait_for(function()\n    vim.cmd(\"redraw!\")\n    local hl = vim.treesitter.highlighter.active[buf]"
+          b = "  local waited, err = pcall(H.wait_for, function()\n    vim.cmd(\"redraw!\")\n    local hl = vim.treesitter.highlighter.active[buf]"
+          assert a in s
+          s = s.replace(a, b, 1)
+          a = "  end, 8000, \"tree-sitter highlighter\")\n"
+          b = a + """  if not waited then
+              local ft = vim.bo[buf].filetype
+              local lang = vim.treesitter.language.get_lang(ft) or ft
+              local hl = vim.treesitter.highlighter.active[buf]
+              local okp, parser = pcall(vim.treesitter.get_parser, buf, lang)
+              io.write(("DIAG buf=%d name=%s ft=%s lang=%s current=%d highlighter=%s parsing=%s parser=%s have=%s add=%s\\n"):format(
+                buf, vim.api.nvim_buf_get_name(buf), ft, lang, vim.api.nvim_get_current_buf(), tostring(hl ~= nil),
+                tostring(hl and hl.parsing), tostring(okp and parser ~= nil),
+                tostring(_G.LazyVim and LazyVim.treesitter.have(ft)), tostring(select(2, pcall(vim.treesitter.language.add, lang)))))
+              io.write("DIAG valid=" .. tostring(hl and hl.tree:is_valid(true)) .. " large=" .. tostring(vim.b[buf].xynovim_largefile) .. "\\n")
+              io.write("DIAG messages: " .. vim.fn.execute("messages"):sub(-1500):gsub("\\n", " | ") .. "\\n")
+              error(err, 0)
+            end
+          """
+          s = s.replace(a, b, 1)
+          open(p, "w").write(s)
+          PY
+          run() {
+            for i in 1 2 3 4; do
+              echo "=== $1 run $i"
+              (cd "$2" && scripts/test.sh --timeout 300 -v rainbow 2>&1 | grep -aE '^(PASS|FAIL|total)|DIAG|    . FAIL|timed out' | head -30) || true
+            done
+          }
+          python3 /tmp/diag.py "$GITHUB_WORKSPACE"
+          run branch "$GITHUB_WORKSPACE"
+          git worktree add --detach "$RUNNER_TEMP/main" origin/main
+          python3 /tmp/diag.py "$RUNNER_TEMP/main"
+          ln -sfn "$RUNNER_TEMP/main" "$HOME/.config/nvim"
+          run main "$RUNNER_TEMP/main"
