@@ -193,11 +193,30 @@ describe("gitsigns attach_to_untracked", function()
   end)
 
   it("an untracked file in a repo without commits gets 3 signs; 0 without the override", function()
+    require("gitsigns")
+    local gcfg = require("gitsigns.config").config
+    gcfg.debug_mode, gcfg._verbose = true, true
+    local t0 = vim.uv.hrtime()
+    local function ms() return math.floor((vim.uv.hrtime() - t0) / 1e6) end
     local dir = untracked_repo()
+    print("DIAG repo made at " .. ms() .. " dir=" .. dir .. " real=" .. tostring(vim.uv.fs_realpath(dir)))
     local b = H.open(dir .. "/new.txt")
-    H.wait_for(function()
+    print("DIAG opened at " .. ms() .. " name=" .. vim.api.nvim_buf_get_name(b))
+    local next_report = 0
+    vim.wait(90000, function()
+      if ms() >= next_report then
+        next_report = next_report + 5000
+        print(("DIAG t=%d signs=%d cached=%s status=%s"):format(ms(), sign_count(b), tostring(require("gitsigns.cache").cache[b] ~= nil), vim.inspect(vim.b[b].gitsigns_status_dict):gsub("%s+", " ")))
+      end
       return sign_count(b) == 3
-    end, 60000, "3 gitsigns extmarks on the untracked file") -- a cold, loaded Windows runner needs over 15 s
+    end, 50)
+    print("DIAG done at " .. ms() .. " signs=" .. sign_count(b))
+    for i, m in ipairs(require("gitsigns.debug.log").messages) do
+      if i <= 200 then
+        print(("DIAG log %.3f %s %s %s"):format(m[1], m[2], m[3], (tostring(m[4]):gsub("%s+", " "):sub(1, 220))))
+      end
+    end
+    H.eq(3, sign_count(b))
 
     -- same file with the default (false): nothing attaches
     local gs = require("gitsigns")
