@@ -32,6 +32,8 @@ What it does (Linux with `bwrap` and unprivileged user namespaces; checked by sp
 
 For the claude terminal, the editor integration is a channel out of the sandbox by design (the server runs in your Neovim), so it is held to the sandbox's own view: the agent reaches one forwarded loopback port and reads one lock file, and the server shows or saves nothing the sandbox could not read or write itself (`lua/config/claude_ide.lua`). A claude you start yourself outside the sandbox and attach with `/ide` is not limited. What you select or @-mention in a file the agent can read is sent to it.
 
+Agent sessions (`:AgentSessions`) start the same way, one sandbox each; a worktree session sees its own directory, not your tree. Their review reads and writes directories an agent has written to: git runs without hooks, fsmonitor or external diff programs on a private index, no path is followed through a symbolic link, and text sent into an agent's terminal has its control characters removed. The record of a session lives outside every project, where the sandbox does not show it. In your own tree, what changed while a session's agent was not running counts as yours and leaves its review; this rests on the sandbox ending with the session, so it is not done for an unsandboxed one. A command you run yourself on unreviewed agent code (a build script) writes under your name too.
+
 What it does not do:
 
 - **Only the AI agent is sandboxed.** rust-analyzer, build scripts and proc macros, `cargo`, the debugger target, tests and all plugins run with your privileges. The restricted mode for untrusted Rust workspaces (rust-analyzer without build scripts, proc macros and `cargo check`) limits what rust-analyzer executes; it is not a sandbox.
