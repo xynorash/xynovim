@@ -364,6 +364,7 @@ local function doc_matches(info, parsed, root)
   for _, t in ipairs(parsed.tests) do
     local file, line = t.name:match("^(.-) %- .-%(line (%d+)%)")
     line = tonumber(line)
+    file = file and (file:gsub("\\", "/")) -- cargo names it src\lib.rs on Windows; `path` has forward slashes
     if file and path and base and (path == base .. "/" .. file or vim.endswith(path, "/" .. file)) then
       -- rustaceanvim's range rows: 1-based first line, 1-based last line of the documented item
       if not info.range or (line >= info.range[1] and line <= info.range[3] + 1) then
