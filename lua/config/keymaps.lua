@@ -308,3 +308,8 @@ if vim.fn.has("nvim-0.13") == 1 then
     return "<esc>"
   end, { expr = true, desc = "Escape, clear hlsearch and multicursors" })
 end
+
+-- every tokio task with its await chain, from the debugger (config/dap_async.lua; also <leader>dT).
+vim.api.nvim_create_user_command("AsyncTasks", function()
+  require("config.dap_async").open()
+end, { desc = "Async tasks of the program being debugged, with await chains" })

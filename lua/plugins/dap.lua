@@ -393,6 +393,13 @@ return {
         desc = "Exception breakpoints (panic, throw, catch)",
       },
       {
+        "<leader>dT",
+        function()
+          require("config.dap_async").open()
+        end,
+        desc = "Async tasks (tokio): await chains",
+      },
+      {
         "<leader>dQ",
         function()
           require("dap").list_breakpoints()
@@ -435,12 +442,10 @@ return {
           require("dap").listeners.on_config["xynovim_rust_lldb"] = rust_lldb_init
           require("config.dap_panic").setup()
           require("config.dap_values").setup()
-          -- once per project: a debugger shows threads, not tokio tasks (xyno-rust.nvim, :TokioConsole)
+          require("config.dap_async").setup()
+          -- once per project: stack frames are threads; the tasks are in the async view (config/dap_async.lua)
           require("dap").listeners.after.event_initialized["xynovim_tokio_hint"] = function()
-            local ok, tk = pcall(require, "xyno_rust.tokio")
-            if ok then
-              pcall(tk.debug_hint)
-            end
+            require("config.dap_async").hint()
           end
         end,
       },

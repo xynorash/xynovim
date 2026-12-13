@@ -1126,84 +1126,73 @@ describe("rainbow brackets: scope highlighting", function()
 
   local BOXED = "fn f() {\n    let a = foo(\n        1,\n        2,\n    );\n}\n"
 
-  it(
-    "scope.box = outline draws a box: corner and edge glyphs in the pair's colour around a multi-line scope",
-    function()
-      open_text("s9.rs", BOXED, 120)
-      local c = cycle()
-      vim.api.nvim_win_set_cursor(0, { 3, col_of(3, "1") - 1 })
-      H.eq(true, (S.at_cursor("scope")))
-      vim.cmd("redraw!")
-      local base = vim.fn.screenpos(0, 2, 1) -- text of line 2
-      local function glyph(row_off, text_col)
-        local ch, a = unpack(vim.api.nvim__inspect_cell(1, base.row - 1 + row_off, base.col - 1 + text_col))
-        return ch, hex(a.foreground)
-      end
-      -- the pair is the call's ( ): level 2 -> colour 2; the text starts in column 4, the longest line is 16 wide
-      local ch, fg = glyph(-1, 3)
-      H.eq("╭", ch, "top-left corner on the virtual line above line 2")
-      H.eq(c[2], fg)
-      H.eq("╮", (glyph(-1, 16)), "top-right corner")
-      H.eq("─", (glyph(-1, 8)), "top edge")
-      H.eq("│", (glyph(0, 3)), "left edge on line 2")
-      H.eq("│", (glyph(1, 3)), "left edge on line 3")
-      H.eq("│", (glyph(1, 16)), "right edge on line 3")
-      H.eq("╰", (glyph(4, 3)), "bottom-left corner under line 5")
-      H.eq("╯", (glyph(4, 16)), "bottom-right corner")
-      -- the code itself did not move sideways
-      H.eq(base.col, vim.fn.screenpos(0, 3, 1).col - 0, "line 3 starts in the same screen column as line 2")
-      S.clear()
-      vim.cmd("redraw!")
-      H.eq(
-        vim.fn.screenpos(0, 2, 1).row + 1,
-        vim.fn.screenpos(0, 3, 1).row,
-        "cleared: line 3 is one screen row under line 2 (no virtual line between)"
-      )
-      H.eq(0, #vim.api.nvim_buf_get_extmarks(0, S.ns, 0, -1, {}), "no extmark left")
+  -- the geometry itself (cells, colours, scrolls, wraps, floats) is tests/rainbow-box_spec.lua
+  it("scope.box = outline draws a box without adding a line or moving a column", function()
+    open_text("s9.rs", BOXED, 120)
+    local c = cycle()
+    vim.api.nvim_win_set_cursor(0, { 3, col_of(3, "1") - 1 })
+    local rows, cols = {}, {}
+    for l = 1, 6 do
+      local p = vim.fn.screenpos(0, l, 1)
+      rows[l], cols[l] = p.row, p.col
     end
-  )
+    H.eq(true, (S.at_cursor("scope")))
+    vim.cmd("redraw!")
+    for l = 1, 6 do
+      local p = vim.fn.screenpos(0, l, 1)
+      H.eq(rows[l], p.row, "line " .. l .. " stays on its screen row")
+      H.eq(cols[l], p.col, "line " .. l .. " stays in its column")
+    end
+    -- the pair is the call's ( ): level 2 -> colour 2; its lines 2..5 are indented by 4, 16 cells wide
+    local base = vim.fn.screenpos(0, 2, 1)
+    local left, right = base.col + 3, base.col + 16
+    for row = base.row, base.row + 3 do
+      H.eq("▕", vim.fn.screenstring(row, left), "left side at row " .. row)
+      H.eq("▏", vim.fn.screenstring(row, right), "right side at row " .. row)
+    end
+    H.ok(c[2] ~= nil)
+    local drawn = require("config.rainbow_box").drawn()
+    H.eq("underline", drawn.top.style)
+    H.eq(rows[1], drawn.top.row, "the top edge is under the line above the scope")
+    H.eq(rows[5], drawn.bottom.row)
+    S.clear()
+    vim.cmd("redraw!")
+    H.eq(" ", vim.fn.screenstring(base.row, left), "cleared")
+    H.eq(0, #vim.api.nvim_buf_get_extmarks(0, S.ns, 0, -1, {}), "no extmark left")
+    H.is_nil(require("config.rainbow_box").drawn())
+  end)
 
-  it(
-    "the box is not drawn with box = inverse, underline or none; a one-line scope gets borders without sides",
-    function()
-      open_text("s10.rs", BOXED, 120)
-      vim.api.nvim_win_set_cursor(0, { 3, col_of(3, "1") - 1 })
-      for _, b in ipairs({ "inverse", "underline", "none" }) do
-        R.set("scope.box", b)
-        S.at_cursor("scope")
-        H.eq(0, #vim.api.nvim_buf_get_extmarks(0, S.ns, 0, -1, { details = true, type = "virt_lines" }), b)
-        S.clear()
-      end
-      R.set("scope.box", "outline")
-      vim.api.nvim_win_set_cursor(0, { 2, col_of(2, "(") - 1 })
+  it("the box is not drawn with box = inverse, underline or none; a one-line pair is never covered", function()
+    open_text("s10.rs", BOXED, 120)
+    local B = require("config.rainbow_box")
+    vim.api.nvim_win_set_cursor(0, { 3, col_of(3, "1") - 1 })
+    for _, b in ipairs({ "inverse", "underline", "none" }) do
+      R.set("scope.box", b)
       S.at_cursor("scope")
-      local n = 0
-      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, S.ns, 0, -1, { details = true })) do
-        if m[4].virt_lines then
-          n = n + 1
-        end
-        H.not_ok(m[4].virt_text_pos == "overlay", "no side edges for a one-line pair")
-      end
-      -- line 2 holds the ( but not its ): that pair spans lines 2-5, so it is the multi-line case again
-      H.ok(n >= 0)
-      S.clear()
-      open_text("s11.rs", "fn f() { g((1, 2)); }\n", 120)
-      vim.api.nvim_win_set_cursor(0, { 1, col_of(1, "1") - 1 })
-      S.at_cursor("scope")
-      local tops, sides = 0, 0
-      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, S.ns, 0, -1, { details = true })) do
-        if m[4].virt_lines then
-          tops = tops + 1
-        end
-        if m[4].virt_text_pos == "overlay" then
-          sides = sides + 1
-        end
-      end
-      H.eq(2, tops, "top and bottom border")
-      H.eq(0, sides, "no side edges")
+      H.is_nil(B.drawn(), b)
       S.clear()
     end
-  )
+    R.set("scope.box", "outline")
+    open_text("s11.rs", "struct X;\nfn f() { g((1, 2)); }\n", 120)
+    vim.api.nvim_win_set_cursor(0, { 2, col_of(2, "1") - 1 })
+    local row = vim.fn.screenpos(0, 2, 1).row
+    local function text()
+      local t = {}
+      for col = vim.fn.screenpos(0, 2, 1).col, 40 do
+        t[#t + 1] = vim.fn.screenstring(row, col)
+      end
+      return table.concat(t)
+    end
+    local before = text()
+    S.at_cursor("scope")
+    vim.cmd("redraw!")
+    local drawn = B.drawn()
+    H.eq("underline", drawn.top.style)
+    H.eq(row, drawn.bottom.row)
+    -- the whole line is one scope: nothing blank beside it, so the line reads exactly as before
+    H.eq(before:gsub("%s+$", ""), (text():gsub("▏", " "):gsub("%s+$", "")))
+    S.clear()
+  end)
 
   it("the tint is not painted on the debugger's Execution Point line (nvim-dap's dap_pos sign)", function()
     open_text("s12.rs", BOXED, 120)
