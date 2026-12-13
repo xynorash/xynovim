@@ -136,11 +136,30 @@ def message(text):
     sys.stdout.flush()
 
 
+def gate():
+    """claude's folder-trust question, asked before any hook runs: "y" goes on, a bare Enter is
+    "No, exit". The spec arms it with .fake-agent/trust-gate."""
+    if not os.path.exists(os.path.join(BOX, "trust-gate")):
+        return
+    sys.stdout.write("Do you trust this folder? (Enter: No, exit)\r\n")
+    sys.stdout.flush()
+    got = b""
+    while True:
+        chunk = os.read(sys.stdin.fileno(), 4096)
+        got += chunk
+        if not chunk or b"\r" in got:
+            break
+    if not got.startswith(b"y"):
+        write_json(numbered("refused"), {"typed": got.decode("utf-8", "replace")})
+        sys.exit(1)
+
+
 def main():
     os.makedirs(BOX, exist_ok=True)
     pid1 = read("/proc/1/comm").strip()
     before = history()
     tty.setraw(sys.stdin.fileno())
+    gate()
     run = {
         "argv": sys.argv[1:],
         "cwd": os.getcwd(),

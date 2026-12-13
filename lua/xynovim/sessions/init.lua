@@ -19,6 +19,9 @@ local launching = {} -- id -> true
 local timer
 local term_win
 local focused = true
+-- an agent with hooks that reported nothing for this long is not expected to any more (hooks switched
+-- off by a managed setting): a message is then sent only when you say so
+M.ready_timeout_ms = 30000
 
 local function notify(msg, level)
   vim.notify("Agent: " .. msg, level or vim.log.levels.INFO)
@@ -133,7 +136,9 @@ local function recheck(rec)
   end
 end
 
-local function set_status(r, status)
+local set_status -- (M.send, defined below, is used by it)
+
+function set_status(r, status)
   local rec, prev = r.rec, r.rec.status
   if prev == status then
     return
@@ -153,6 +158,18 @@ local function set_status(r, status)
   end
   store.save(rec)
   changed()
+  if prev == "starting" and r.queue then
+    local queue = r.queue
+    r.queue = nil
+    local texts = vim.tbl_map(function(q)
+      return q.text
+    end, queue)
+    M.send(rec, table.concat(texts, "\n\n"), function(sent)
+      for _, q in ipairs(queue) do
+        q.cb(sent)
+      end
+    end)
+  end
 end
 
 local WORDS = { idle = true, working = true, waiting = true }
@@ -279,6 +296,13 @@ local function finish(r, code)
     r.release()
   end
   running[rec.id] = nil
+  if r.queue then
+    notify(rec.name .. " ended: your message was not sent", vim.log.levels.WARN)
+    for _, q in ipairs(r.queue) do
+      q.cb(false)
+    end
+    r.queue = nil
+  end
   rec.status = r.stopping and "stopped" or "exited"
   rec.exit_code = code
   rec.last_idle = snapshot_commit(rec, "xynovim: end of a session") or rec.last_idle
@@ -450,6 +474,7 @@ function M.launch(rec, opts)
     end
     r.handle, r.release, r.unregister = handle, release, unregister
     r.status_file, r.hooks = status_file, agent.hooks == true
+    r.launched = uv.now()
     if opts.prompt and opts.prompt ~= "" then
       rec.conversed = true
     end
@@ -640,6 +665,15 @@ function M.send(rec, text, cb)
   if not r then
     return M.launch(rec, { resume = true, prompt = text, cb = cb })
   end
+  -- before its first hook the agent may be showing a question (claude's folder trust, with "No, exit"
+  -- preselected): nothing is typed until it says it is ready
+  local starting = r.hooks and r.rec.status == "starting"
+  if starting and (r.queue or uv.now() - r.launched < M.ready_timeout_ms) then
+    r.queue = r.queue or {}
+    r.queue[#r.queue + 1] = { text = text, cb = cb }
+    notify(rec.name .. " is still starting: the message is sent once it is ready (answer what it asks first)")
+    return
+  end
   local function deliver()
     if not running[rec.id] then
       notify(rec.name .. " ended: not sent", vim.log.levels.WARN)
@@ -661,10 +695,12 @@ function M.send(rec, text, cb)
       cb(running[rec.id] == r)
     end, 250)
   end
-  if r.rec.status == "waiting" then
+  if starting or r.rec.status == "waiting" then
     -- Enter would answer the question on its screen (a permission dialog), not send a message
+    local what = starting and " has not reported that it is ready and may be asking a question"
+      or " is waiting for an answer in its terminal"
     return vim.ui.select({ "Cancel", "Send anyway" }, {
-      prompt = rec.name .. " is waiting for an answer in its terminal: Enter would answer that question.",
+      prompt = rec.name .. what .. ": Enter would answer that question.",
     }, function(choice)
       if choice == "Send anyway" then
         deliver()

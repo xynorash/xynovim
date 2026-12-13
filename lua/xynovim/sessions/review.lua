@@ -280,8 +280,11 @@ end
 
 -- ------------------------------------------------------------------ refresh and actions
 
---- Bring the windows and the file list up to date with the files and the baseline.
-local function refresh(state)
+local keys_in_tab -- the review keys on the buffers of the view's windows (defined with the keys below)
+
+--- Bring the windows and the file list up to date with the files and the baseline; `select`: the file
+--- to show afterwards.
+local function refresh(state, select)
   local view = state.view
   if view.closing:check() then
     return
@@ -316,8 +319,13 @@ local function refresh(state)
     if view.closing:check() then
       return
     end
+    if select and (not view.cur_entry or view.cur_entry.path ~= select or view.nulled) then
+      view:set_file_by_path(select, false)
+    end
     pcall(vim.cmd, "silent! diffupdate")
     redecorate(state)
+    -- with nothing left to review the windows show diffview's empty buffer: undo must work there too
+    keys_in_tab(state)
   end))
   local files = sessions.pending(rec, state.mode)
   if files and #files == 0 then
@@ -449,7 +457,7 @@ function M.undo()
     return notify(why, vim.log.levels.WARN)
   end
   notify("undone: " .. path)
-  refresh(s)
+  refresh(s, path)
 end
 
 function M.comment()
@@ -571,6 +579,19 @@ local function set_keys(state, buf)
   end
 end
 
+function keys_in_tab(state)
+  local view = state.view
+  if view.closing:check() or not vim.api.nvim_tabpage_is_valid(view.tabpage) then
+    return
+  end
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(view.tabpage)) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.api.nvim_win_get_config(win).relative == "" and buf ~= view.panel.bufid then
+      set_keys(state, buf)
+    end
+  end
+end
+
 local function unset_keys(state)
   for buf in pairs(state.bufs) do
     if vim.api.nvim_buf_is_valid(buf) then
@@ -656,8 +677,20 @@ function M.open(rec, mode)
       end
     end)
   end)
+  local group = vim.api.nvim_create_augroup("xynovim_session_review_keys", { clear = true })
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
+    group = group,
+    callback = function()
+      if vim.api.nvim_get_current_tabpage() == view.tabpage then
+        vim.schedule(function()
+          keys_in_tab(state)
+        end)
+      end
+    end,
+  })
   local close = view.close
   view.close = function(self, ...)
+    pcall(vim.api.nvim_del_augroup_by_name, "xynovim_session_review_keys")
     unset_keys(state)
     if current == state then
       current = nil

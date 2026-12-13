@@ -313,6 +313,41 @@ describe("a session in its own worktree", function()
   end)
 end)
 
+describe("before the agent is ready", function()
+  -- claude asks whether it may trust a folder before any hook runs, with "No, exit" preselected: a
+  -- message typed then would end it (seen with claude 2.1.346)
+  it("a message waits until the agent says it is ready, then goes in", function()
+    local rec = assert(sessions.create({ root = project, worktree = true }))
+    write(box(rec) .. "/trust-gate", "")
+    local started
+    sessions.launch(rec, {
+      cb = function(ok)
+        started = ok
+      end,
+    })
+    H.wait_for(function()
+      return started
+    end, 60000, H.messages())
+    local r = sessions.running(rec.id)
+    H.wait_for(function()
+      return table.concat(vim.api.nvim_buf_get_lines(r.buf, 0, -1, false), "\n"):find("trust this folder", 1, true)
+    end, 30000, "the question")
+    local sent
+    sessions.send(rec, "hello", function(ok)
+      sent = ok
+    end)
+    vim.wait(800)
+    H.eq(nil, sent)
+    H.eq(nil, uv.fs_stat(box(rec) .. "/refused-1.json"), "nothing was typed into the question")
+    H.ok(noted("sent once it is ready"), vim.inspect(notes.list))
+    vim.api.nvim_chan_send(r.chan, "y\r") -- you answer it in the terminal
+    H.eq("hello", inbox(rec, 1))
+    H.wait_for(function()
+      return sent
+    end, 10000, "sent")
+  end)
+end)
+
 describe("reviewing in diffview", function()
   local function right(view)
     return view.cur_layout and view.cur_layout.b and view.cur_layout.b.file
@@ -424,6 +459,21 @@ describe("reviewing in diffview", function()
     H.eq(index, sh(project, "ls-files", "--stage"), "nothing was staged")
     H.eq({}, paths(sessions.get(rec.id)), "accepted")
     H.ok(noted("every change is reviewed"), vim.inspect(notes.list))
+    -- nothing is left to show: undo still works, from the empty diff windows too
+    H.wait_for(function()
+      return view.nulled
+    end, 10000, "the empty view")
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(view.tabpage)) do
+      if vim.api.nvim_win_get_buf(win) ~= view.panel.bufid then
+        vim.api.nvim_set_current_win(win)
+        break
+      end
+    end
+    H.feed("\\u")
+    H.eq({ "M a.txt" }, paths(sessions.get(rec.id)), "undone")
+    H.wait_for(function()
+      return view.cur_entry and view.cur_entry.path == "a.txt" and not view.nulled
+    end, 10000, "the file is shown again")
   end)
 
   it("shows the last turn alone", function()
