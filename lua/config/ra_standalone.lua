@@ -153,15 +153,25 @@ function M.install()
   end
   cargo.xynovim_standalone = true
   local orig = cargo.get_config_root_dir
-  --- Run `callback(root)` with rustaceanvim seeing only the running servers `keep` accepts.
-  local function offering(keep, callback, root)
-    local ra = require("rustaceanvim.rust_analyzer")
-    local running = ra.get_active_rustaceanvim_clients
-    ra.get_active_rustaceanvim_clients = function(...)
-      return vim.tbl_filter(keep, running(...))
+  local keep -- the filter of the root callback that is running, if one is
+  local wrapped = false
+  --- Run `callback(root)` with rustaceanvim seeing only the running servers `filter` accepts.
+  local function offering(filter, callback, root)
+    if not wrapped then
+      -- Wrapped once and for good, not swapped around the callback: config/ra_workspaces wraps the same
+      -- function from inside it (server.settings), and putting the old one back dropped that wrapper.
+      wrapped = true
+      local ra = require("rustaceanvim.rust_analyzer")
+      local running = ra.get_active_rustaceanvim_clients
+      ra.get_active_rustaceanvim_clients = function(...)
+        local list = running(...)
+        return keep and vim.tbl_filter(keep, list) or list
+      end
     end
+    local outer = keep
+    keep = filter
     local done, id = pcall(callback, root)
-    ra.get_active_rustaceanvim_clients = running
+    keep = outer
     if not done then
       error(id, 0)
     end
