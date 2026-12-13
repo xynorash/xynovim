@@ -75,7 +75,8 @@ end
 
 -- dap-ui layouts for the current width.
 function M.dapui_layouts()
-  if M.is_narrow() then
+  M.applied = M.is_narrow() -- the class of the layouts dap-ui is being set up with
+  if M.applied then
     -- two panes, not five columns: the variables, and a tabbed pane (config/dap_panel.lua) with the stack,
     -- watches, breakpoints, console and REPL
     require("config.dap_panel").register()
@@ -128,7 +129,6 @@ function M.follow_dapui()
     return
   end
   dapui._xyno_narrow = true
-  local applied = M.is_narrow()
   local function any_open()
     local okw, windows = pcall(require, "dapui.windows")
     for _, l in ipairs(okw and windows.layouts or {}) do
@@ -139,10 +139,10 @@ function M.follow_dapui()
     return false
   end
   local function refresh()
-    if M.is_narrow() == applied then
+    -- not the width now: it may have changed between dap-ui's setup and this wrapper being installed
+    if M.is_narrow() == M.applied then
       return false
     end
-    applied = M.is_narrow()
     local was_open = any_open()
     pcall(dapui.close, {})
     pcall(dapui.setup, M.dapui_opts())
@@ -170,7 +170,7 @@ function M.follow_dapui()
     group = vim.api.nvim_create_augroup("xynovim_dap_narrow", { clear = true }),
     callback = function()
       vim.schedule(function()
-        if M.is_narrow() ~= applied and any_open() then
+        if M.is_narrow() ~= M.applied and any_open() then
           refresh()
           dapui.open({})
         end

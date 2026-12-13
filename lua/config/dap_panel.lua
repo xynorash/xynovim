@@ -219,6 +219,25 @@ _G.XynoDapTabClick = function(index, _, button)
   end
 end
 
+local function show_output()
+  if current == "stacks" and #M.windows() > 0 and console_lines() > 0 then
+    M.show("console")
+  end
+  vim.cmd("redrawstatus!")
+end
+
+--- `fn` once the debuggee's terminal is done. Putting a terminal whose process has just exited into a window
+--- takes Neovim down on Windows (see config/dap_values.lua, `settle_terminal`); after TermClose it is safe.
+local function after_exit(term_buf, fn)
+  if vim.fn.has("win32") ~= 1 or not term_buf or not vim.api.nvim_buf_is_valid(term_buf) then
+    return vim.defer_fn(fn, 100)
+  end
+  if vim.b[term_buf].xyno_exited then
+    return vim.schedule(fn)
+  end
+  vim.api.nvim_create_autocmd("TermClose", { buffer = term_buf, once = true, callback = vim.schedule_wrap(fn) })
+end
+
 --- A new session starts on the stack; one that ended shows what the program printed.
 function M.listen()
   local dap = require("dap")
@@ -232,13 +251,14 @@ function M.listen()
       end
     end)
   end
-  local function ended()
-    vim.defer_fn(function()
-      if current == "stacks" and #M.windows() > 0 and console_lines() > 0 then
-        M.show("console")
-      end
-      vim.cmd("redrawstatus!")
-    end, 100)
+  vim.api.nvim_create_autocmd("TermClose", {
+    group = vim.api.nvim_create_augroup("xynovim_dap_panel", { clear = true }),
+    callback = function(ev)
+      vim.b[ev.buf].xyno_exited = true
+    end,
+  })
+  local function ended(session)
+    after_exit(session and session.term_buf, show_output)
   end
   dap.listeners.after.event_terminated[key] = ended
   dap.listeners.after.event_exited[key] = ended

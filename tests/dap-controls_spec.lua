@@ -94,7 +94,7 @@ local function session_setup()
     S = { dir = dir, main = dir .. "/src/main.rs", bin = dir .. "/target/debug/keys" .. (H.is_win and ".exe" or "") }
   end
   vim.cmd("silent! only")
-  vim.o.columns, vim.o.lines = 120, 40
+  vim.o.columns, vim.o.lines = 200, 40
   vim.cmd.cd(vim.fn.fnameescape(S.dir))
   vim.cmd.edit(vim.fn.fnameescape(S.main))
   H.very_lazy()
@@ -220,6 +220,24 @@ describe("debug keys and step bar (real codelldb)", function()
     H.wait_for(function()
       return #bar_windows() == 0
     end, 5000, "the bar stayed after the session")
+  end)
+
+  -- Neovim on Windows died with an access violation when the debugger's windows closed just before the
+  -- program in its terminal ended (config/dap_values.lua, `settle_terminal`): 4 runs of 4 on windows-latest
+  it("ends session after session with the debugger open, and Neovim lives", function()
+    for i = 1, 6 do
+      local dap = start()
+      H.ok(dap.session().term_buf, "the program runs in a terminal")
+      H.wait_for(function()
+        return #vim.fn.win_findbuf(dap.session().term_buf) > 0
+      end, 5000, "the terminal on screen in round " .. i)
+      dap.terminate()
+      H.wait_for(function()
+        return dap.session() == nil
+      end, 20000, "session " .. i .. " to end")
+      require("dap.breakpoints").clear()
+      vim.wait(300)
+    end
   end)
 
   it("keeps a winbar the window had before", function()
