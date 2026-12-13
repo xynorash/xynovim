@@ -669,11 +669,25 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
         -- the menu is redrawn around the inserted preview (slower on the macOS runner): Enter goes to the
         -- menu only while it is open with the chosen item
         vim.wait(600)
-        H.wait_for(function()
+        local ok, err = pcall(H.wait_for, function()
           return lua([[return require("blink.cmp").is_menu_visible()
             and require("blink.cmp.completion.list").is_explicitly_selected
             and require("blink.cmp").get_selected_item() ~= nil]])
         end, 5000, "the open menu with the chosen item")
+        if not ok then
+          error(tostring(err) .. "\nstate: " .. lua([[local list = require("blink.cmp.completion.list")
+            local item = require("blink.cmp").get_selected_item()
+            return vim.inspect({
+              menu = require("blink.cmp").is_menu_visible(),
+              explicit = list.is_explicitly_selected,
+              selected = item and item.label,
+              items = vim.tbl_map(function(i) return i.label end, list.items or {}),
+              line = vim.api.nvim_get_current_line(),
+              bounds = list.context and list.context.bounds,
+              context = list.context and list.context.id,
+              mode = vim.api.nvim_get_mode().mode,
+            }):gsub("%s+", " ")]]), 0)
+        end
       end
       vim.rpcrequest(job, "nvim_input", "<CR>")
       vim.wait(600)
