@@ -1812,8 +1812,9 @@ describe("rainbow brackets: each feature at 60, 120 and 200 columns", function()
 
   local SRC = table.concat({
     "fn f(a: Vec<Vec<u8>>, k: u8) -> u8 {",
-    "    let s = a.iter().map(|x| (x.len() as u8) * k).sum();",
-    "    if s < 3 && k > 1 { return s; }",
+    -- two-space indent: the last "k" of line 2 must be on screen at 60 columns beside the 14-cell gutter
+    "  let s = a.iter().map(|x| (x.len() as u8) * k).sum();",
+    "  if s < 3 && k > 1 { return s; }",
     "    foo( (1",
     "}",
     "",

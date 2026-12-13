@@ -434,49 +434,67 @@ function M.segment(style, lnum, relnum, above, abs_width, rel_width, opts)
   return hl(abs, pad(lnum, abs_width))
 end
 
+--- What is the same for every line of a window: asked once per redraw (`frame`, see the decoration provider
+--- in `setup`), and afresh when the column is evaluated outside a redraw.
+local frame
+
+local function facts(win)
+  local f = frame and frame[win]
+  if f then
+    return f
+  end
+  f = { show = false }
+  if M.kind(win) == "code" then
+    local number, rnu = get(win, "number"), get(win, "relativenumber")
+    if number or rnu then
+      f.show = true
+      if state.mode == "off" or state.mode == "absolute" or state.mode == "interval" then
+        f.style = state.mode
+      elseif not rnu then
+        f.style = "absolute" -- smart switching, or 'norelativenumber' set by hand
+      else
+        f.style = M.effective_mode(win)
+      end
+      f.buf = api.nvim_win_get_buf(win)
+      f.abs, f.rel = M.widths(win)
+      f.column = M.column_width(win)
+      f.cursor = api.nvim_win_get_cursor(win)[1]
+      f.last = f.style == "interval" and api.nvim_buf_line_count(f.buf) or nil
+    end
+  end
+  if frame then
+    frame[win] = f
+  end
+  return f
+end
+
 --- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows.
 function M.statuscolumn()
   local lazyvim = _G.LazyVim
   local base = lazyvim and lazyvim.statuscolumn() or ""
-  local virtnum = vim.v.virtnum
-  if base == "" or virtnum ~= 0 then
+  if base == "" or vim.v.virtnum ~= 0 then
     return base
   end
-  local win = vim.g.statusline_winid
-  if M.kind(win) ~= "code" then
+  local f = facts(vim.g.statusline_winid)
+  if not f.show then
     return base
-  end
-  local number, rnu = get(win, "number"), get(win, "relativenumber")
-  if not (number or rnu) then
-    return base
-  end
-  local style
-  if state.mode == "off" then
-    style = "off"
-  elseif state.mode == "absolute" or state.mode == "interval" then
-    style = state.mode
-  elseif not rnu then
-    style = "absolute" -- smart switching, or 'norelativenumber' set by hand
-  else
-    style = M.effective_mode(win)
   end
   local segment = ""
-  if style == "off" then
+  if f.style == "off" then
     if cfg.stable_width then
-      segment = "%=" .. hl("XynoLineNrAbs", string.rep(" ", M.column_width(win))) .. "%* "
+      segment = "%=" .. hl("XynoLineNrAbs", string.rep(" ", f.column)) .. "%* "
     end
   else
     local lnum, relnum = vim.v.lnum, vim.v.relnum
-    local buf = api.nvim_win_get_buf(win)
-    local abs_width, rel_width = M.widths(win)
-    if style ~= "both" then
-      abs_width = M.column_width(win)
-    end
-    local above = relnum ~= 0 and lnum < api.nvim_win_get_cursor(win)[1]
-    segment = M.segment(style, lnum, relnum, above, abs_width, rel_width, {
-      last = style == "interval" and api.nvim_buf_line_count(buf) or nil,
-      stopped = stopped(buf, lnum),
-    })
+    segment = M.segment(
+      f.style,
+      lnum,
+      relnum,
+      relnum ~= 0 and lnum < f.cursor,
+      f.style == "both" and f.abs or f.column,
+      f.rel,
+      { last = f.last, stopped = stopped(f.buf, lnum) }
+    )
     segment = "%=" .. segment .. "%* "
   end
   -- snacks renders the number as "%=<digits> "
@@ -711,6 +729,14 @@ function M.setup()
   -- LazyVim's options set 'statuscolumn' just before: wrap it (our function calls LazyVim's)
   vim.o.statuscolumn = M.STATUSCOLUMN
   autocommands()
+  api.nvim_set_decoration_provider(api.nvim_create_namespace("xynovim_line_numbers"), {
+    on_start = function()
+      frame = {}
+    end,
+    on_end = function()
+      frame = nil
+    end,
+  })
   api.nvim_create_user_command("XynoLineNumbers", command, {
     nargs = "?",
     desc = "Line numbers: both | hybrid | relative | absolute | interval | off | cycle | toggle | status | reset",

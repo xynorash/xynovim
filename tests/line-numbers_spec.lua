@@ -313,7 +313,8 @@ describe("what shares the gutter keeps working", function()
     )
     local want = function(g)
       for _, i in ipairs({ 3, 5, 7, 11 }) do
-        if not g[i]:sub(1, 8):match("%S") then
+        -- the two sign cells (not the number beside them): snacks refreshes its signs every 50 ms
+        if vim.trim(vim.fn.strcharpart(g[i], 0, 2)) == "" then
           return false
         end
       end
@@ -894,7 +895,10 @@ describe("special windows keep their look", function()
     c:cmd("setlocal nonumber")
     c:cmd("doautocmd WinEnter")
     H.not_ok(c:rnu())
-    H.eq("    ", c:gutter(1)[1]:sub(1, 4))
+    -- (snacks caches its column, number included, for up to 50 ms)
+    H.wait_for(function()
+      return c:gutter(1)[1]:sub(1, 4) == "    "
+    end, 3000, "no number drawn")
     H.eq(false, c:lua("return vim.wo.number"))
   end)
 end)
