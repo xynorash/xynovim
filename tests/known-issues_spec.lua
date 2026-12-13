@@ -1290,3 +1290,31 @@ describe("neotest results from rustaceanvim (were: ignored tests passed, stale m
     H.match(out, "WRAPPED=true", true)
   end)
 end)
+
+describe("a crate file opened after a standalone file", function()
+  it("gets the crate's own server, not the standalone one, also while that one is being replaced", function()
+    H.need_rust()
+    local root = H.fixture("basic")
+    local solo, other = H.tmpdir() .. "/first.rs", H.tmpdir() .. "/second.rs"
+    write(solo, "fn a() {}\n")
+    write(other, "fn b() {}\n")
+    local out = sub_nvim(
+      H.tmpdir(),
+      ([[
+      local function ra(b) return vim.lsp.get_clients({ bufnr = b, name = "rust-analyzer" })[1] end
+      vim.cmd("edit " .. vim.fn.fnameescape(%q)) vim.cmd("doautocmd User VeryLazy")
+      vim.wait(60000, function() return ra(0) end, 100)
+      vim.cmd("edit " .. vim.fn.fnameescape(%q))
+      vim.wait(1500) -- the standalone server is replaced now
+      vim.cmd("edit " .. vim.fn.fnameescape(%q))
+      vim.wait(60000, function() return ra(0) and ra(0).initialized end, 100)
+      local c = ra(0)
+      io.write("\nROOT=" .. vim.fs.normalize(c and c.root_dir or "none") .. "\n")
+      io.write("DETACHED=" .. tostring(c and vim.tbl_get(c.config, "init_options", "detachedFiles") ~= nil) .. "\n")
+    ]]):format(solo, other, root .. "/src/lib.rs"),
+      180000
+    )
+    H.has(out, "ROOT=" .. vim.fs.normalize(vim.uv.fs_realpath(root)))
+    H.has(out, "DETACHED=false")
+  end)
+end)

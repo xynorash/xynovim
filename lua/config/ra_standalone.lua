@@ -153,9 +153,32 @@ function M.install()
   end
   cargo.xynovim_standalone = true
   local orig = cargo.get_config_root_dir
+  --- Run `callback(root)` with rustaceanvim seeing only the running servers `keep` accepts.
+  local function offering(keep, callback, root)
+    local ra = require("rustaceanvim.rust_analyzer")
+    local running = ra.get_active_rustaceanvim_clients
+    ra.get_active_rustaceanvim_clients = function(...)
+      return vim.tbl_filter(keep, running(...))
+    end
+    local done, id = pcall(callback, root)
+    ra.get_active_rustaceanvim_clients = running
+    if not done then
+      error(id, 0)
+    end
+    return id
+  end
+  --- a project's file: never added to a standalone server, nor to one that is being replaced
+  local function of_a_project(client)
+    return not (detached_files(client.config) or M.retired[client.id] or client:is_stopped())
+  end
   cargo.get_config_root_dir = function(client_config, file_name, callback)
-    if not callback or not M.detached(file_name) then
+    if not callback then
       return orig(client_config, file_name, callback)
+    end
+    if not M.detached(file_name) then
+      return orig(client_config, file_name, function(root)
+        return offering(of_a_project, callback, root)
+      end)
     end
     local force = forcing
     return orig(client_config, file_name, function()
@@ -170,16 +193,9 @@ function M.install()
         end
         return current.id
       end
-      local ra = require("rustaceanvim.rust_analyzer")
-      local running = ra.get_active_rustaceanvim_clients
-      ra.get_active_rustaceanvim_clients = function()
-        return {}
-      end
-      local done, id = pcall(callback, nil)
-      ra.get_active_rustaceanvim_clients = running
-      if not done then
-        error(id, 0)
-      end
+      local id = offering(function()
+        return false
+      end, callback, nil)
       M.retire_older(id)
       return id
     end)
