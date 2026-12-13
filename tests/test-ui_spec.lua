@@ -268,6 +268,22 @@ describe("render: a workspace", function()
     H.match(text, "both sides are 2", true)
   end)
 
+  it("slowest first on demand, within each group", function()
+    local r = T.render({ parsed = p, by_time = true })
+    local beta = {}
+    local inside = false
+    for _, l in ipairs(r.lines) do
+      if l:match("^beta  %d") then
+        inside = true
+      elseif l:match("^beta::") then
+        inside = false
+      elseif inside then
+        beta[#beta + 1] = l:match("^%a+%s+(%S+)%s+%[beta%]")
+      end
+    end
+    H.eq({ "tests::hangs", "tests::slow_one" }, { beta[1], beta[2] })
+  end)
+
   it("passed tests can be hidden; failures and skips stay", function()
     local r = T.render({ parsed = p, hide_passed = true })
     local text = table.concat(r.lines, "\n")

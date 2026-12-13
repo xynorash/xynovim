@@ -707,8 +707,8 @@ end
 
 local LABEL = { passed = "ok  ", failed = "FAIL", ignored = "skip" }
 local ORDER = { failed = 1, passed = 2, ignored = 3 }
-local HELP = "<CR> jump   t run   d debug   r rerun failed   R run again   p passed on/off   ]f [f failures"
-  .. "   za fold   o log   q close"
+local HELP = "<CR> jump   t run   d debug   r rerun failed   R run again   p passed on/off   s slowest first"
+  .. "   ]f [f failures   za fold   o log   q close"
 
 --- "4.015s", slow / flaky / leaky / timed out / signal: what a row says after the name.
 local function row_marks(t)
@@ -763,7 +763,7 @@ end
 
 --- Build the panel text from a run.
 ---@param run { parsed: table, wall: number?, profile: string?, coverage: table?, ids: table?, title: string?,
----  hide_passed: boolean? }
+---  hide_passed: boolean?, by_time: boolean? }
 ---@return { lines: string[], hl: table[], folds: table[], entries: table<integer, table> }
 function M.render(run)
   local p = run.parsed
@@ -883,6 +883,19 @@ function M.render(run)
           sorted[#sorted + 1] = t
         end
       end
+    end
+    if run.by_time then
+      -- "sort by duration": the slowest first, whatever their result (a stable tie break: the order above)
+      local at = {}
+      for i, t in ipairs(sorted) do
+        at[t] = i
+      end
+      table.sort(sorted, function(a, b)
+        if (a.time or -1) ~= (b.time or -1) then
+          return (a.time or -1) > (b.time or -1)
+        end
+        return at[a] < at[b]
+      end)
     end
     g.tests = sorted
   end
@@ -1010,6 +1023,9 @@ local function panel_buf()
   map("p", function()
     M.toggle_passed()
   end, "Show / hide passed tests")
+  map("s", function()
+    M.toggle_sort()
+  end, "Slowest tests first / failures first")
   map("]f", function()
     M.goto_failure(1)
   end, "Next failure")
@@ -1028,6 +1044,7 @@ function M.show(run, opts)
   M.state.run = run
   local b = panel_buf()
   run.hide_passed = M.state.hide_passed
+  run.by_time = M.state.by_time
   local r = M.render(run)
   M.state.rendered = r
   vim.bo[b].modifiable = true
@@ -1177,6 +1194,14 @@ end
 --- `p`: passed tests out of / back into the list.
 function M.toggle_passed()
   M.state.hide_passed = not M.state.hide_passed
+  if M.state.run then
+    M.show(M.state.run, {})
+  end
+end
+
+--- `s`: the slowest tests first within their group / failures first again.
+function M.toggle_sort()
+  M.state.by_time = not M.state.by_time
   if M.state.run then
     M.show(M.state.run, {})
   end
