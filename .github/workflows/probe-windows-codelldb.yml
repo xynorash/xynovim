@@ -8,13 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  specs:
+  pdb:
     runs-on: windows-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        nvim: [v0.12.5, v0.13.0]
+    timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
@@ -22,51 +18,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Neovim
+      - name: What the MSVC PDB records for the locals of run()
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
-          Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}/nvim-win64.zip" -OutFile $zip
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
-      - name: Config junction
-        run: cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
-      - name: Rust
-        run: |
-          rustup component add rust-analyzer rust-src clippy
-          rustup target add x86_64-pc-windows-gnu
-      - name: Bootstrap
-        run: scripts\bootstrap.ps1
-      - name: Debugger specs
-        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
-      - name: Debugger specs again
-        if: always()
-        run: scripts\test.ps1 --timeout 400 -v debug-values dap-controls dap-memory
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        nvim: [v0.12.5, v0.13.0]
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Neovim
-        run: |
-          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}/nvim-macos-arm64.tar.gz"
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-      - name: Config link
-        run: |
-          mkdir -p "$HOME/.config"
-          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
-      - name: Rust
-        run: rustup component add rust-analyzer rust-src clippy
-      - name: Bootstrap
-        run: scripts/bootstrap.sh
-      - name: Debugger specs
-        run: nvim --clean -l scripts/test.lua --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
+          $d = "$env:RUNNER_TEMP/pdbtypes"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE/tests/fixtures/debug-types" $d
+          Push-Location $d
+          cargo build --target x86_64-pc-windows-msvc 2>&1 | Select-Object -Last 1
+          $pdbutil = 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe'
+          $pdb = (Get-ChildItem -Recurse -Filter debug_types.pdb target | Select-Object -First 1).FullName
+          $syms = @(& $pdbutil dump -symbols $pdb)
+          for ($i = 0; $i -lt $syms.Count; $i++) {
+            if ($syms[$i] -cmatch 'PROC32 \[size = \d+\] `debug_types::run`\s*$') {
+              for ($j = $i; $j -lt $syms.Count; $j++) {
+                if ($syms[$j] -match 'S_LOCAL') { Write-Host "PDB $($syms[$j])"; Write-Host "PDB $($syms[$j + 1])" }
+                if ($syms[$j] -match 'PROC32|type =') { if ($j -lt $i + 4) { Write-Host "PDB $($syms[$j])" } }
+                if ($j -gt $i -and $syms[$j] -match 'PROC32 \[') { break }
+              }
+              break
+            }
+          }
+          Pop-Location
