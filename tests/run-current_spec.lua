@@ -34,10 +34,14 @@ local function output(b)
 end
 
 local function wait_output(text)
-  return H.wait_for(function()
+  local last
+  local ok, b = pcall(H.wait_for, function()
     local b = run_buffer()
-    return b and output(b):find(text, 1, true) and b
+    last = b and output(b)
+    return last and last:find(text, 1, true) and b
   end, 120000, "run output: " .. text)
+  H.ok(ok, tostring(b) .. "\n the run terminal showed: [" .. tostring(last) .. "]")
+  return b
 end
 
 describe("run current (<leader>r.)", function()
@@ -56,7 +60,7 @@ describe("run current (<leader>r.)", function()
     local map = vim.fn.maparg("<leader>r.", "n", false, true)
     H.eq("Run current target (elsewhere: repeat)", map.desc)
     H.feed(" r.")
-    local term = wait_output("panicked at src/bin/other.rs:3:5")
+    local term = wait_output("panicked at " .. H.native("src/bin/other.rs") .. ":3:5") -- as cargo spells it
     H.match(output(term), "other ran", true)
     H.no_match(output(term), "main ran", true)
     local function press(key)

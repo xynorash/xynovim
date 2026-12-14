@@ -8,7 +8,9 @@ local H = require("xynotest.helpers")
 
 local children = {}
 
-local function start(cols, rel, chain)
+-- What the machine would add by itself (a failing server of the little crate, a missing clipboard tool) is
+-- fixed here: `state` is the server state of the line, the clipboard says nothing.
+local function start(cols, rel, chain, state)
   local dir = H.tmpdir()
   local path = dir .. "/" .. rel
   vim.fn.mkdir(vim.fs.dirname(path), "p")
@@ -22,11 +24,13 @@ local function start(cols, rel, chain)
   end
   lua(
     [[
-    local cols, path, chain = ...
+    local cols, path, chain, state = ...
     vim.o.columns, vim.o.lines = cols, 24
     vim.wait(100)
     vim.api.nvim_exec_autocmds("User", { pattern = "VeryLazy", modeline = false })
     vim.wait(3000, function() return package.loaded["lualine"] ~= nil end, 20)
+    require("xyno_rust.lsp_status").component = function() return state end
+    require("xynovim.clip").status = function() return "", nil end
     require("lazy").load({ plugins = { "nvim-navic" } })
     local navic = require("nvim-navic")
     navic.is_available = function() return true end
@@ -43,7 +47,8 @@ local function start(cols, rel, chain)
   ]],
     cols,
     path,
-    chain
+    chain,
+    state or ""
   )
   return lua
 end
@@ -119,6 +124,16 @@ describe("the statusline keeps the file name", function()
     H.has(s, "…")
   end)
 
+  it("a long server state stays whole beside the file name; the breadcrumb gives way", function()
+    local state = "RA error | clippy failed"
+    local lua = start(93, REL, CHAIN, state)
+    wait_row(lua, function(s)
+      return s:find(NAME, 1, true) ~= nil
+        and s:find(state, 1, true) ~= nil
+        and s:find("transport_layer", 1, true) == nil
+    end, "the file name and the server state")
+  end)
+
   it("a file name of 60 characters at 93 columns: whole, with everything optional gone before it", function()
     local name = "integration_of_the_connection_pool_with_the_retry_policy.rs"
     local lua = start(93, "crates/network_stack/src/transport/" .. name, CHAIN)
@@ -151,6 +166,6 @@ describe("the statusline keeps the file name", function()
     for _, part in ipairs(CHAIN) do
       H.has(s, part)
     end
-    H.has(s, "transport/")
+    H.has(s, H.native("transport/")) -- with the separator of the platform
   end)
 end)

@@ -72,12 +72,24 @@ describe("neotest run -> results panel", function()
     H.match(header, "took %d")
     H.eq(1, select(2, header:gsub("%d+%.%d+s", "")), "two durations in " .. header)
     -- one status mark per test: the gutter sign, nothing at the end of the line
-    local buf = vim.fn.bufnr(dir .. "/src/lib.rs")
+    local function same(name) -- the platform's separators and, there, any case of the drive letter
+      local a, b = vim.fs.normalize(name), vim.fs.normalize(dir .. "/src/lib.rs")
+      return H.is_win and a:lower() == b:lower() or a == b
+    end
+    local buf = vim.tbl_filter(function(b)
+      return same(vim.api.nvim_buf_get_name(b))
+    end, vim.api.nvim_list_bufs())[1]
+    H.ok(buf, "the test's file is not in a buffer")
     local marked = 0
-    H.wait_for(function()
+    local ok, err = pcall(H.wait_for, function()
       marked = #vim.fn.sign_getplaced(buf, { group = "neotest-status" })[1].signs
       return marked > 0
     end, 30000, "no neotest signs")
+    local seen = {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      seen[#seen + 1] = { b, vim.api.nvim_buf_get_name(b), vim.fn.sign_getplaced(b, { group = "*" })[1].signs }
+    end
+    H.ok(ok, tostring(err) .. "\n buffers and their signs: " .. vim.inspect(seen))
     -- (signs are extmarks too: the ones that would repeat them carry virtual text)
     local texts = vim.tbl_filter(function(m)
       return m[4].virt_text ~= nil
