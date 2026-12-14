@@ -4,12 +4,14 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
+Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `c38cdc3`, xyno-clipboard `983f00b`, xyno-history `48040ef`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
+
 ### Agent sessions
 
 - Several coding agents at once (`lua/xynovim/sessions`): `:AgentSessions` panel, new / resume / stop / rename / delete, each in its own terminal and sandbox, optionally in its own git worktree; status from claude's hooks, also in the statusline; messages typed in only when the agent is ready.
 - Review in diffview: accept / reject per change, per file or all at once, with undo; comments on lines sent to the agent; the last turn alone.
 - In your own tree your own writes (`:w`, auto-save) and changes made while the agent was not running go into the baseline: the review does not list them and reject keeps them.
-- With `xyno-sandbox.nvim` `opts.identity`, a session's worktree has the project's approvals, preview, folder trust and agent memory (the pinned commit does not have it yet).
+- With `xyno-sandbox.nvim` `opts.identity`, a session's worktree has the project's approvals, preview, folder trust and agent memory.
 
 ### Clippy: on save, and its fixes
 
@@ -17,7 +19,7 @@ All notable changes to this config are documented here.
 - Clippy's machine-applicable fixes exist now, in `<leader>ca` and in `:RustFixAll`. With `relatedInformation` bacon-ls sent none. rustc counts columns in characters and bacon-ls passed them on as UTF-16 positions, so a fix on a line with an emoji would have cut into its neighbours: the edit guard converts them.
 - Both need the xyno-rust.nvim with `xyno_rust.live_check`; with an older one the previous settings are used.
 
-### Everyday Rust editing (branch `imp/ux`; needs xyno-rust.nvim `imp/ux`, whose pin has to move with it)
+### Everyday Rust editing
 
 - **Find usages drops nothing.** rust-analyzer ran with `references.excludeImports` / `excludeTests` on, so `gr` and `<leader>rU` silently left out `use` lines and test code and reported too small a count. Both are off now. `gr` in a Rust buffer is the grouped view (declaration first, one usage elsewhere is jumped to); tests are recognised from the syntax tree (`#[cfg(test)]`, `#[test]`, test-only files); `<leader>rT`, `<a-x>` and `<a-o>` hide tests or imports from the view, which keeps counting them and says so.
 - **The statusline never cuts the file name** (`lua/config/statusline_fit.lua`, spec `statusline-fit`): at 93 columns a nested breadcrumb pushed it off.

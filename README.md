@@ -303,7 +303,7 @@ Options and how other editors compare: [docs/comparison/line-numbers.md](docs/co
 
 `<leader>` is Space; which-key shows the menu of every prefix.
 
-**Which versions.** Out of the box the plugins are the versions pinned in `lazy-lock.json` (which commits those are: see [Plugins](#plugins)), and every key and command below works with them, except that `<leader>r.` (`:RustRunCurrent`), the run terminal's keys, the current-target-first order of `<leader>rX` and the hiding and inline-test grouping of usages need xyno-rust.nvim with its `imp/ux` work (commit `7705d5e` or newer); with an older one `gr` is LazyVim's references picker. An install made before the lock last moved is on older commits until `nvim --headless '+Lazy! restore' +qa`. `XYNOVIM_DEV_PLUGINS` ([docs/DEV-PLUGINS.md](docs/DEV-PLUGINS.md)) is only for trying plugin work that is not pinned yet. The restricted mode for untrusted workspaces does not depend on the plugin version: the plugin's `xyno_rust.trust` is used, the vendored copy when that is missing.
+**Which versions.** Out of the box the plugins are the versions pinned in `lazy-lock.json` (which commits those are: see [Plugins](#plugins)), and every key and command below works with them. An install made before the lock last moved is on older commits until `nvim --headless '+Lazy! restore' +qa`. `XYNOVIM_DEV_PLUGINS` ([docs/DEV-PLUGINS.md](docs/DEV-PLUGINS.md)) is only for trying plugin work that is not pinned yet. The restricted mode for untrusted workspaces does not depend on the plugin version: the plugin's `xyno_rust.trust` is used, the vendored copy when that is missing.
 
 
 | Keys | What |

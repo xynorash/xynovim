@@ -54,7 +54,7 @@ nvim --headless "+Lazy! restore" +qa
 
 ## Specs that need the dev versions
 
-With an install on the lock none do: the specs of the plugin features run in the default mode. One exception until the lock holds xyno-rust.nvim `7705d5e` (its `imp/ux` work) or newer: the grouped-usages tests in `keymaps-rust` and `rust-ide-round2` and the `run-current` spec fail with an older one, so run them with the clones. On an install older
+With an install on the lock none do: the specs of the plugin features run in the default mode. On an install older
 than the lock the ones of the newer features skip with a message that names `XYNOVIM_DEV_PLUGINS` or `Lazy! restore`.
 
 ## Results of the integration run (2026-11-13)

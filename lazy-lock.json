@@ -60,13 +60,13 @@
   "trouble.nvim": { "branch": "main", "commit": "bd67efe408d4816e25e8491cc5ad4088e708a69a" },
   "ts-comments.nvim": { "branch": "main", "commit": "a59d6092213447450191122c9346f309161504cb" },
   "which-key.nvim": { "branch": "main", "commit": "3aab2147e74890957785941f0c1ad87d0a44c15a" },
-  "xyno-clipboard.nvim": { "branch": "main", "commit": "c195145323b6755bad2c84c6ba49d51a85c63c8b" },
-  "xyno-crates.nvim": { "branch": "main", "commit": "6c631933132d3e5a96c9dd22a686b7d6b884f14c" },
+  "xyno-clipboard.nvim": { "branch": "main", "commit": "983f00b2fe05f376f22a201008132d07cf25ec4c" },
+  "xyno-crates.nvim": { "branch": "main", "commit": "6b43f96b80a687ba61cd36ceb87ad50cee24946f" },
   "xyno-guard.nvim": { "branch": "main", "commit": "9651688104e0137435c6b75a2bd5bbabf340e1e7" },
-  "xyno-history.nvim": { "branch": "main", "commit": "4b736444f6e41110daccb56cb0f03bf2180c6562" },
-  "xyno-imports.nvim": { "branch": "main", "commit": "58edeb2124211ddc5337077f5814dc36dca3d7b6" },
+  "xyno-history.nvim": { "branch": "main", "commit": "48040efb02275a0fba334d8f7d95a87c77d4652d" },
+  "xyno-imports.nvim": { "branch": "main", "commit": "74ed4f2c8d196c90d9f2ecb8919db78c029b9702" },
   "xyno-macros.nvim": { "branch": "main", "commit": "e4a140de1af360361717c26f3a247ccc206ada44" },
   "xyno-new.nvim": { "branch": "main", "commit": "2297630e8bbec3c197d035e66ebbe5815e3aa0e8" },
-  "xyno-rust.nvim": { "branch": "main", "commit": "cf91f430b77c822c0ee851aa4c461b28c105c621" },
-  "xyno-sandbox.nvim": { "branch": "main", "commit": "7d9aa329943a57b9af09d32811f4f05424b9c880" }
+  "xyno-rust.nvim": { "branch": "main", "commit": "89d3e5229f9d962a20ad8333318dc96f446578f0" },
+  "xyno-sandbox.nvim": { "branch": "main", "commit": "c38cdc368feac02fe2d1af2cce4274d92215b247" }
 }
