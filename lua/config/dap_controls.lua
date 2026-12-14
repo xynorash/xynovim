@@ -346,13 +346,17 @@ function M.note_step(session, arguments, windows)
   session.xyno_step_repeats, session.xyno_step_from = nil, nil
   local f = session.current_frame
   if windows and f and (arguments or {}).granularity ~= "instruction" then
-    session.xyno_step_from = { name = f.name, line = f.line, path = (f.source or {}).path, repeats = repeats }
+    session.xyno_step_from =
+      { frame = f, name = f.name, line = f.line, path = (f.source or {}).path, repeats = repeats }
   end
 end
 
 --- After a stop: step again when the "step over" ended on the line it started on, in the same function.
 function M.finish_line_step(session)
   local from, f = session.xyno_step_from, session.current_frame
+  if from and f == from.frame then
+    return -- still the frame the step left: an answer about the stop before it
+  end
   session.xyno_step_from = nil
   if not (from and f and session.xyno_stop_reason == "step") or from.repeats >= MAX_REPEATS then
     return
