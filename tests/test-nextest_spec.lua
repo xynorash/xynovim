@@ -196,33 +196,27 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
       f:close()
     end
     dap.set_log_level("TRACE")
-    local last, dumps = vim.uv.hrtime(), 0
-    local tick = vim.uv.new_timer()
-    tick:start(500, 1000, function()
-      last = vim.uv.hrtime()
-    end)
-    if os.getenv("XYNO_HOOK") then
-      jit.off()
-      jit.flush()
-      debug.sethook(function()
-        if dumps < 12 and vim.uv.hrtime() - last > 20e9 then
-          dumps = dumps + 1
-          last = vim.uv.hrtime() - 19e9 -- again in a second
-          step("HOOK " .. debug.traceback())
-          local i = debug.getinfo(2, "nSl")
-          step("HOOKFN " .. vim.inspect(i and { i.name, i.short_src, i.currentline }))
+    local P = require("neotest.lib").positions
+    local real_merge = P.merge
+    P.merge = function(o, n)
+      local a, b = o:data(), n:data()
+      if not P.contains(a, b) and not P.contains(b, a) then
+        local up, seen = a.path, {}
+        step(("MERGE OUTSIDE %s %q <- %s %q"):format(a.type, a.path, b.type, b.path))
+        step("MERGE from " .. debug.traceback():gsub("\n", " | "):sub(1, 600))
+        if b.path:sub(1, 3):lower() ~= a.path:sub(1, 3):lower() or b.path:lower():find(a.path:lower():match("^(.-)[\\/][^\\/]*$") or a.path:lower(), 1, true) == 1 then
+          step("MERGE would never end: left as it is")
+          return o
         end
-      end, "", 100000)
-    end
-    for _, ev in ipairs({ "event_initialized", "event_output", "event_stopped", "event_continued", "event_exited", "event_terminated", "launch", "disconnect" }) do
-      dap.listeners.after[ev].xynoprobe = function(_, a, b)
-        step(ev .. " " .. vim.inspect(a, { newline = " ", indent = "" }):sub(1, 300) .. " " .. vim.inspect(b, { newline = " ", indent = "" }):sub(1, 300))
       end
+      return real_merge(o, n)
     end
-    dap.listeners.on_config.xynoprobe = function(c)
-      step("config " .. vim.inspect(c, { newline = " ", indent = "" }):sub(1, 1500))
-      return c
-    end
+    vim.api.nvim_create_autocmd("BufEnter", {
+      callback = function(ev)
+        step("BufEnter " .. ev.file)
+      end,
+    })
+    step("cwd " .. vim.uv.cwd())
     for _, n in ipairs({ "inputlist", "input", "confirm" }) do
       local real = vim.fn[n]
       vim.fn[n] = function(...)
