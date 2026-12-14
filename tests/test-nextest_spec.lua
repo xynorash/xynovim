@@ -190,52 +190,6 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
         dap.continue()
       end, 1000)
     end
-    local function step(x)
-      local f = io.open(os.getenv("XYNO_STEPS") or "steps.log", "a")
-      f:write(os.date("%H:%M:%S ") .. x .. "\n")
-      f:close()
-    end
-    dap.set_log_level("TRACE")
-    local P = require("neotest.lib").positions
-    local real_merge = P.merge
-    P.merge = function(o, n)
-      local a, b = o:data(), n:data()
-      if not P.contains(a, b) and not P.contains(b, a) then
-        local up, seen = a.path, {}
-        step(("MERGE OUTSIDE %s %q <- %s %q"):format(a.type, a.path, b.type, b.path))
-        step("MERGE from " .. debug.traceback():gsub("\n", " | "):sub(1, 600))
-        if b.path:sub(1, 3):lower() ~= a.path:sub(1, 3):lower() or b.path:lower():find(a.path:lower():match("^(.-)[\\/][^\\/]*$") or a.path:lower(), 1, true) == 1 then
-          step("MERGE would never end: left as it is")
-          return o
-        end
-      end
-      return real_merge(o, n)
-    end
-    vim.api.nvim_create_autocmd("BufEnter", {
-      callback = function(ev)
-        step("BufEnter " .. ev.file)
-      end,
-    })
-    step("cwd " .. vim.uv.cwd())
-    for _, n in ipairs({ "inputlist", "input", "confirm" }) do
-      local real = vim.fn[n]
-      vim.fn[n] = function(...)
-        step("PROMPT " .. n .. " " .. vim.inspect({ ... }):sub(1, 800) .. debug.traceback())
-        return real(...)
-      end
-    end
-    local real_select = vim.ui.select
-    vim.ui.select = function(items, o, cb)
-      step("SELECT " .. vim.inspect(o):sub(1, 400) .. debug.traceback())
-      return real_select(items, o, cb)
-    end
-    local real_continue = dap.continue
-    dap.continue = function(...)
-      local s = dap.session()
-      step("continue: session=" .. tostring(s ~= nil) .. " stopped_thread=" .. tostring(s and s.stopped_thread_id))
-      return real_continue(...)
-    end
-    step("run")
     T.state.run = nil
     require("nio").run(function()
       require("neotest").run.run({ H.native(dir .. "/alpha/src/lib.rs") .. "::tests::vec_mismatch", strategy = "dap" })
@@ -243,8 +197,6 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     H.wait_for(function()
       return T.state.run ~= nil
     end, 180000, "the debugged test to finish")
-    step("results in")
-    tick:stop()
     dap.listeners.after.event_stopped.xynotest = nil
     dap.clear_breakpoints()
     H.eq(line, frame_line, "stopped at the breakpoint")
