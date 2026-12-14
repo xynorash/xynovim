@@ -342,12 +342,25 @@ describe("Guarded._build_command", function()
     end
     -- Since the lifeline (xyno-sandbox.nvim), a headless Neovim that ties the sandbox to its launcher
     -- runs between `env -i` and bwrap: `nvim ... --cmd <loader> -l /dev/null <owner pid> <start> -- bwrap`.
+    -- Newer still, the job is a small perl front: `perl -t -X -e <script> -- nvim ...`, and the lifeline
+    -- gets two more words before its `--`: the front's pid and what the name supervisor guards.
+    local front = vim.fs.basename(out[at] or "") == "perl"
+    if front then
+      H.eq({ "-t", "-X", "-e" }, vim.list_slice(out, at + 1, at + 3))
+      H.eq("--", out[at + 5])
+      at = at + 6
+    end
     if out[at] == vim.v.progpath then
       H.eq({ "-u", "NONE", "-i", "NONE", "--headless", "--cmd" }, vim.list_slice(out, at + 1, at + 6))
       H.match(out[at + 7], "lifeline", true)
       H.eq({ "-l", "/dev/null", tostring(vim.uv.os_getpid()) }, vim.list_slice(out, at + 8, at + 10))
-      H.eq("--", out[at + 12])
-      at = at + 13
+      local words = out[at + 12] == "--" and 0 or 2
+      if words == 2 then
+        H.eq("@xyno-front-pid@", out[at + 12]) -- the front puts its own pid there
+        H.has(vim.json.decode(out[at + 13]).names, ".git")
+      end
+      H.eq("--", out[at + 12 + words])
+      at = at + 13 + words
     end
     for _, a in ipairs(out) do
       H.no_match(a, "s3cret", true, "the token must not be anywhere on the command line")

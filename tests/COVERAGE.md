@@ -30,7 +30,9 @@ found so far are fixed (listed at the end).
 | DAP, neotest, overseer, dap-ui (`plugins/dap.lua`, `plugins/rustaceanvim.lua`) | `dap-neotest-coverage` | real codelldb sessions |
 | Auto-save and its guard (`plugins/auto-save.lua`, `plugins/xyno-guard.lua`; the guard itself is covered in the xyno-guard.nvim repository) | `auto-save-disk-guard` | typing test runs in tmux |
 | 99 agent plugin and Guarded provider (`plugins/ninety-nine.lua`) | `agent-99-guard` | no real claude request |
+| Agent sessions (`lua/xynovim/sessions/*`, `lua/config/agent_sessions.lua`, the lualine component) | `agent-sessions` (git side: review operations, your own edits, worktrees, hostile paths), `agent-sessions-run` (a stand-in agent in the real sandbox) | no real claude request; panel and review windows checked headless, not on pixels |
 | Agent sandbox through `xyno-sandbox.nvim` (`plugins/xyno-sandbox.lua`; the bwrap command itself is covered in the plugin repository) | `agent-99-guard`, `agent-failclosed` | real bwrap |
+| The claude terminal (`<leader>a`) in the same sandbox: every launch path, fail closed, checkpoint, auto-save, the IDE bridge and what the IDE server answers (`config/claude_sandbox.lua`, `config/claude_ide.lua`) | `agent-claude` | real bwrap; a stand-in claude (`fixtures/fake-claude.py`); the real CLI's handshake checked by hand |
 | Agent sandbox fails closed, the guarded provider refuses without a backend, on every OS | `agent-failclosed` | |
 | Provider picker `<leader>9P` cannot leave the guarded provider | `agent-99-guard` | no real provider CLI |
 | Portable runner (`scripts/test.lua`, `scripts/test.ps1`), `xyno-os` headers, `scripts/bootstrap.ps1`, `platforms.yml` | `scripts-portable` | the PowerShell scripts and the workflow only run in the platforms workflow (Windows, macOS) |

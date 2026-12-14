@@ -4,6 +4,13 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
+### Agent sessions
+
+- Several coding agents at once (`lua/xynovim/sessions`): `:AgentSessions` panel, new / resume / stop / rename / delete, each in its own terminal and sandbox, optionally in its own git worktree; status from claude's hooks, also in the statusline; messages typed in only when the agent is ready.
+- Review in diffview: accept / reject per change, per file or all at once, with undo; comments on lines sent to the agent; the last turn alone.
+- In your own tree your own writes (`:w`, auto-save) and changes made while the agent was not running go into the baseline: the review does not list them and reject keeps them.
+- With `xyno-sandbox.nvim` `opts.identity`, a session's worktree has the project's approvals, preview, folder trust and agent memory (the pinned commit does not have it yet).
+
 ### Known gaps fixed
 
 - The entries of `docs/KNOWN_ISSUES.md` under "Fixed since the last version of this list" that start with Keys, Diagnostics and tests, Rust projects, and Editing and UI; each has a spec in `tests/known-issues_spec.lua`.

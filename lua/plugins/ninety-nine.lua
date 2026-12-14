@@ -117,21 +117,13 @@ return {
     -- while requests are in flight, and run claude inside bubblewrap.
     local Claude = _99.Providers.ClaudeCodeProvider
     local Guarded = setmetatable({}, { __index = Claude })
-    local inflight, we_disabled_autosave = 0, false
+    local agent_guard = require("config.agent_guard")
 
-    -- One token per request; release() is idempotent so the counter drops
-    -- exactly once however the request ends (on_complete, sync throw, or a
-    -- cancel that never reaches on_complete).
+    -- One token per request; release() is idempotent so the auto-save pause
+    -- ends exactly once however the request ends (on_complete, sync throw, or
+    -- a cancel that never reaches on_complete).
     local function acquire()
-      if inflight == 0 then
-        local ok, as = pcall(require, "auto-save")
-        we_disabled_autosave = ok and as.enabled() == true
-        if we_disabled_autosave then
-          as.off()
-        end
-      end
-      inflight = inflight + 1
-      return { done = false, handle = nil }
+      return { done = false, handle = nil, unhold = agent_guard.hold() }
     end
 
     local function release(token)
@@ -144,16 +136,7 @@ return {
       if token.handle then
         pcall(token.handle.release)
       end
-      inflight = math.max(0, inflight - 1)
-      if inflight == 0 and we_disabled_autosave then
-        we_disabled_autosave = false
-        -- Only undo our own change: if the user switched auto-save back on
-        -- meanwhile, there is nothing to restore.
-        local ok, as = pcall(require, "auto-save")
-        if ok and as.enabled() ~= true then
-          as.on()
-        end
-      end
+      token.unhold()
     end
 
     -- ---- how a failed agent run reads
@@ -377,34 +360,24 @@ return {
           end
           result = res
         end
-        -- The agent must not start before the checkpoint holds the pre-request
-        -- state (a fast agent rewrote files while the snapshot was still
-        -- reading them): it starts from the snapshot's `done`, however long
-        -- that takes (over 15 s on a loaded Windows or macOS machine). The
-        -- history ends every snapshot itself (a hung git is killed after 30 s);
-        -- should one never end, the request fails and no agent runs.
-        local path = vim.api.nvim_buf_get_name(0)
-        if path ~= "" and vim.fs.root(path, ".git") then
-          vim.defer_fn(function()
+        -- not before the checkpoint holds the pre-request state (config/agent_guard.lua)
+        agent_guard.checkpoint(
+          vim.api.nvim_buf_get_name(0),
+          "before 99 request",
+          vim.g.xynovim_99_checkpoint_timeout_ms,
+          start,
+          function()
             if started or token.done then
               return
             end
-            started = true -- a checkpoint that ends now starts nothing
+            started = true
             local msg = "99: not started: the checkpoint of the worktree did not finish (:checkhealth xyno_history)"
             vim.notify(msg, vim.log.levels.ERROR)
             pcall(observer.on_start)
             release(token)
             pcall(observer.on_complete, "failed", msg)
-          end, vim.g.xynovim_99_checkpoint_timeout_ms or 120000)
-          require("xyno_history").snapshot({
-            path = path,
-            force = true,
-            label = "before 99 request",
-            done = start,
-          })
-        else
-          start()
-        end
+          end
+        )
         return result
       end
 

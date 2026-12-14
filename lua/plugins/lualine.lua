@@ -29,6 +29,21 @@ return {
         return status.component() ~= ""
       end,
     })
+    -- an agent session of this Neovim that works or waits for your answer (<leader>aS: the panel).
+    -- Nothing is loaded for it, and no on_click: lualine's click registry calls a deprecated function.
+    local function agent()
+      local sessions = package.loaded["xynovim.sessions"]
+      return sessions and sessions.statusline() or ""
+    end
+    table.insert(opts.sections.lualine_x, {
+      agent,
+      cond = function()
+        return agent() ~= ""
+      end,
+      color = function()
+        return agent():find("need") and "XynoStatusWarn" or nil
+      end,
+    })
     -- Inlay-hint kinds, sandbox state of the 99 agent (on / checking / OFF / refused), auto-save
     -- guard and local-history failures. Each shows only when it has something to say and the
     -- window is wide enough; none loads its plugin (config/ui.lua).
