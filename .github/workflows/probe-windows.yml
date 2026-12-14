@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [nextlock-a, nextlock-b, cliponly-a, cliponly-b]
+        variant: [debugfix]
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:

@@ -16,17 +16,6 @@ function Run-Spec($name, $spec, $secs) {
   if (-not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null }
   Get-Content "$st\out.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'FAIL|XYNO_RESULT|PROBE (lens|clients|status|env|late|lsplog)'
 }
-if ($env:VARIANT -like 'nextlock*') {
-  Copy-Item .github/probe/next-lock.json lazy-lock.json -Force
-  nvim --headless "+Lazy! restore" +qa
-} elseif ($env:VARIANT -like 'cliponly*') {
-  Copy-Item .github/probe/cliponly-lock.json lazy-lock.json -Force
-  nvim --headless "+Lazy! restore" +qa
-} elseif ($false) {
-  Copy-Item ".github/probe/$($env:VARIANT)-lock.json" lazy-lock.json -Force
-  nvim --headless "+Lazy! restore" +qa
-}
-Select-String -Path lazy-lock.json -Pattern 'xyno-rust|xyno-clipboard'
-Run-Spec 'lens1' 'tests/ui-community_spec.lua' 480
-Run-Spec 'lens2' 'tests/ui-community_spec.lua' 480
-Run-Spec 'lens3' 'tests/ui-community_spec.lua' 480
+git apply --3way .github/probe/debug.patch
+if ($LASTEXITCODE -ne 0) { throw 'patch' }
+foreach ($i in 1..8) { Run-Spec "dbg$i" 'tests/test-nextest_spec.lua' 240 }
