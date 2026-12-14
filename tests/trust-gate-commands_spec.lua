@@ -412,7 +412,14 @@ describe("cargo-deny / cargo-machete linters (they run `cargo metadata` with the
     trust.trust(ws)
     wt._reset()
     H.eq(true, linters.cargo_deny.condition(ctx))
-    H.eq(true, linters.cargo_machete.condition(ctx))
+    -- (as on a machine that has cargo-machete: without it there is nothing to run)
+    local executable = vim.fn.executable
+    vim.fn.executable = function(name)
+      return name == "cargo-machete" and 1 or executable(name)
+    end
+    local run = linters.cargo_machete.condition(ctx)
+    vim.fn.executable = executable
+    H.eq(true, run)
   end)
 end)
 

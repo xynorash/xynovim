@@ -177,7 +177,10 @@ return {
       -- those with [package.metadata.cargo-machete] ignored = ["name"].
       cargo_machete = {
         condition = function(ctx)
-          return basename(ctx.filename) == "Cargo.toml" and trusted_manifest(ctx)
+          -- not installed: running it anyway raised "Error running cargo-machete: ENOENT" on every save
+          return basename(ctx.filename) == "Cargo.toml"
+            and trusted_manifest(ctx)
+            and vim.fn.executable("cargo-machete") == 1
         end,
         cmd = "cargo-machete", -- gated by `condition` above (config.workspace_trust)
         stdin = false,
