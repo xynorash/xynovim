@@ -833,8 +833,10 @@ end
 
 local function is_worktree_of(root, dir)
   local out = git.run(root, { "worktree", "list", "--porcelain", "-z" })
+  -- git writes "/" on every platform, the record the platform's separators
+  local want = "worktree " .. vim.fs.normalize(dir)
   for entry in (out or ""):gmatch("[^%z]+") do
-    if entry == "worktree " .. dir then
+    if vim.startswith(entry, "worktree ") and "worktree " .. vim.fs.normalize(entry:sub(10)) == want then
       return true
     end
   end
