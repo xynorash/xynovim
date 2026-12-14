@@ -25,7 +25,8 @@ return {
       },
       -- LazyVim opens Trouble's quickfix on a failed run; the results panel already lists the failures
       quickfix = { enabled = true, open = false },
-      status = { enabled = true, virtual_text = true, signs = true },
+      -- one mark per test: the gutter sign. LazyVim also prints the same icon at the end of the line
+      status = { enabled = true, virtual_text = false, signs = true },
       diagnostic = { enabled = true, severity = vim.diagnostic.severity.ERROR },
       floating = { border = "rounded", max_height = 0.6, max_width = 0.8 },
       consumers = {

@@ -118,6 +118,7 @@ describe("async view: data and drawing", function()
       "tokio-1.54.2/src/sync/mutex.rs",
       A.short_path("/c/registry/src/index.crates.io-1949/tokio-1.54.2/src/sync/mutex.rs")
     )
+    H.eq("src/main.rs", A.short_path(vim.fn.getcwd() .. "\\src\\main.rs"))
     H.eq("library/core/src/a.rs", A.short_path("/rustc/abc123/library/core/src/a.rs"))
   end)
 
@@ -196,6 +197,36 @@ describe("async view: data and drawing", function()
     vim.api.nvim_buf_delete(buf, { force = true })
   end)
 
+  -- lldb gives line 0 to instructions the compiler made; a spinning thread can be paused on one (macOS)
+  it("a frame on an instruction without a line takes the line of the statement it follows", function()
+    local python = H.is_win and "python" or "python3"
+    if vim.fn.executable(python) == 0 then
+      H.skip_file("no " .. python)
+    end
+    local script = [[
+import sys, types
+sys.path.insert(0, sys.argv[1])
+sys.modules["lldb"] = types.ModuleType("lldb")
+import xyno_async as A
+NS = types.SimpleNamespace
+def entry(line, file="main.rs"):
+    return NS(GetLine=lambda: line, GetFileSpec=lambda: file)
+def frame(table, pc):
+    target = NS(ResolveLoadAddress=lambda a: NS(GetLineEntry=lambda: table.get(a, entry(0))))
+    thread = NS(GetProcess=lambda: NS(GetTarget=lambda: target))
+    start = NS(GetLoadAddress=lambda t: 100)
+    return NS(GetLineEntry=lambda: table.get(pc, entry(0)), GetPC=lambda: pc,
+              GetSymbol=lambda: NS(GetStartAddress=lambda: start), GetThread=lambda: thread)
+print(A.line_of(frame({130: entry(42)}, 130)),
+      A.line_of(frame({120: entry(42), 110: entry(7)}, 130)),
+      A.line_of(frame({125: entry(9, "inlined.rs"), 120: entry(42)}, 130)),
+      A.line_of(frame({90: entry(3)}, 130)))
+]]
+    local o = vim.system({ python, "-I", "-B", "-c", script, H.repo .. "/scripts/lldb" }, { text = true }):wait(60000)
+    H.eq(0, o.code, o.stderr)
+    H.eq("42 42 42 0", vim.trim(o.stdout))
+  end)
+
   it("the command and the key exist", function()
     H.very_lazy()
     H.eq(2, vim.fn.exists(":AsyncTasks"))
@@ -209,19 +240,24 @@ end)
 
 local S -- { dir, bin, main, line = { TAG = n }, tag = { n = TAG } }
 
+-- The view reads DWARF. Windows' MSVC toolchain writes PDB files, which hold no line for an `.await`; the GNU
+-- toolchain's target writes DWARF, so on Windows the fixture is built for it.
+local GNU = "x86_64-pc-windows-gnu"
+
 local function session_setup()
   H.need_rust()
-  if vim.fn.has("win32") == 1 then
-    -- seen on windows-latest (run 49048121577): codelldb.CMD exits 1 before any session, and the MSVC
-    -- toolchain writes PDB files, not the DWARF this view reads
-    H.skip_file("real sessions are not run on Windows: CodeLLDB does not start there and MSVC has no DWARF")
+  if H.is_win then
+    local o = vim.system({ "rustup", "target", "list", "--installed" }, { text = true }):wait(60000)
+    if o.code ~= 0 or not o.stdout:find(GNU, 1, true) then
+      H.skip_file("needs the " .. GNU .. " target (`rustup target add " .. GNU .. "`): MSVC writes PDB, not DWARF")
+    end
   end
-  if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/bin/codelldb") then
+  if not H.mason_bin("codelldb") then
     H.skip_file("Mason's codelldb is not installed")
   end
   if not S then
     local dir = vim.uv.fs_realpath(H.tmpdir())
-    vim.fn.system({ "cp", "-r", H.fixtures .. "/async-tasks/.", dir })
+    H.copy_tree(H.fixtures .. "/async-tasks", dir)
     H.very_lazy()
     -- dependencies live under `~/.cargo` unless CARGO_HOME says otherwise: build from a home spelled that
     -- way wherever this machine keeps it, so library frames are told apart in the layout most people have
@@ -232,7 +268,8 @@ local function session_setup()
       H.ok(vim.uv.fs_symlink(vim.uv.fs_realpath(home), link), "link " .. link .. " to " .. home)
       env = { CARGO_HOME = link }
     end
-    local b = vim.system({ "cargo", "build" }, { cwd = dir, text = true, env = env }):wait(400000)
+    local build = H.is_win and { "cargo", "build", "--target", GNU } or { "cargo", "build" }
+    local b = vim.system(build, { cwd = dir, text = true, env = env }):wait(400000)
     H.eq(0, b.code, "building the fixture: " .. (b.stderr or ""))
     local line, tag = {}, {}
     for i, l in ipairs(vim.fn.readfile(dir .. "/src/main.rs")) do
@@ -244,7 +281,7 @@ local function session_setup()
     local ext = vim.fn.has("win32") == 1 and ".exe" or ""
     S = {
       dir = dir,
-      bin = dir .. "/target/debug/async-tasks" .. ext,
+      bin = dir .. "/target/" .. (H.is_win and (GNU .. "/") or "") .. "debug/async-tasks" .. ext,
       main = dir .. "/src/main.rs",
       line = line,
       tag = tag,

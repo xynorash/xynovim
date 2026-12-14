@@ -45,8 +45,11 @@ jobs:
           cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
           nvim --version | Select-Object -First 1
 
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer rust-src clippy
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks) and the GNU target
+        # the async task view reads DWARF, which MSVC builds do not have (tests/debug-async_spec.lua)
+        run: |
+          rustup component add rust-analyzer rust-src clippy
+          rustup target add x86_64-pc-windows-gnu
 
       - name: Restore plugins from the lockfile
         run: scripts\bootstrap.ps1

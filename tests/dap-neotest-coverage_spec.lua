@@ -952,25 +952,31 @@ describe("<leader>dP pause", function()
     end
   )
 
-  it("known threads: plain dap.pause(); no session: a notice", function()
+  -- never dap.pause() without an id: with several known threads it asks "Which thread?"
+  it("known threads and none listed (macOS): pauses the lowest known one; no session: a notice", function()
     local dap = require("dap")
-    local pauses = 0
+    local pauses = {}
     local orig_pause, orig_session = dap.pause, dap.session
-    dap.pause = function()
-      pauses = pauses + 1
+    dap.pause = function(id)
+      pauses[#pauses + 1] = id or "asked"
     end
     dap.session = function()
-      return { threads = { [1] = {} }, request = error }
+      return {
+        threads = { [9] = {}, [4] = {} },
+        request = function(_, _, _, cb)
+          cb(nil, { threads = {} })
+        end,
+      }
     end
     local ok, err = pcall(key_fn())
     H.ok(ok, tostring(err))
-    H.eq(1, pauses)
+    H.eq({ 4 }, pauses)
     dap.session = function() end
     local n = H.capture_notify()
     pcall(key_fn())
     n.restore()
     dap.pause, dap.session = orig_pause, orig_session
-    H.eq(1, pauses)
+    H.eq({ 4 }, pauses)
     H.eq("no debug session", n.list[1].msg)
   end)
 end)
@@ -1035,7 +1041,8 @@ describe("neotest, overseer", function()
       H.eq(false, opts.output.open_on_run)
       H.eq("botright split | resize 14", opts.output_panel.open)
       H.eq("function", type(opts.summary.open), "a 48-column split when wide, a float when narrow (config/narrow.lua)")
-      H.eq(true, opts.status.virtual_text)
+      H.eq(false, opts.status.virtual_text, "the gutter sign alone: no second mark at the end of the line")
+      H.eq(true, opts.status.signs)
       H.eq(false, opts.quickfix.open, "no second (Trouble quickfix) panel next to the results panel")
       H.eq("function", type(opts.consumers.xyno_panel), "the results panel consumer")
     end
@@ -1308,7 +1315,6 @@ describe("real debug session (codelldb + cargo)", function()
     if not H.mason_bin("codelldb") then
       H.skip_file("Mason's codelldb is not installed")
     end
-    H.known_issue_live_debug()
     -- Hermetic: the spec brings its own CARGO_HOME with the profile it needs (locals need full debuginfo), so
     -- neither the user's ~/.cargo/config.toml nor $CARGO_HOME/config.toml decides whether this runs. The fixture
     -- crate has no dependencies, so an empty registry is fine; RUSTUP_HOME is untouched (the toolchain stays).

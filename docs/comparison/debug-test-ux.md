@@ -41,7 +41,19 @@ All "real" rows ran against a real codelldb (Mason, `codelldb` in `~/.local/shar
 - **Zed hover tree**: xynovim has an equivalent float (type, value, children); Zed's UI was not seen. Row 2 of gaps-and-plan named PR 53198 as the comparison; I did not open it again.
 - **Popular Neovim configs**: nvim-dap-ui defaults show the same stock summaries; LazyVim, AstroNvim and NvChad were not re-run this pass.
 
-Not done: disassembly view (nvim-dap-ui #309, upstream has none); other tasks / threads view for async; step into asserted; `K` pressed through a real key (the map and the function are tested separately).
+Not done at the time of that pass: disassembly view (nvim-dap-ui #309, upstream has none), an async task view, step into asserted (all three added since, below); `K` pressed through a real key (the map and the function are tested separately).
+
+## Debugger, second pass (2026-12-13)
+
+Real codelldb sessions on Linux (Neovim 0.13.0 and 0.12.5). No other IDE or config was run in this pass, so no row below claims anything about them beyond that the step keys are the ones VS Code documents and the `F7` / `F8` pair is JetBrains'.
+
+| Area | Now | Proof |
+| --- | --- | --- |
+| Step keys and step bar | `F5` `F9` `F10` `F11` `Shift-F11` `Shift-F5`, `F6` pause, `Ctrl-Shift-F5` restart, `F7` / `F8` / `Shift-F8`; while a session lives the window showing the frame has a clickable bar with the state and every control with its key | `tests/dap-controls_spec.lua`; [narrow-93-debug.png](screenshots/debug-test/narrow-93-debug.png). The function keys were fed to Neovim, not pressed in a terminal; the bar was not clicked with a mouse |
+| Type names | Rust's on every surface (`u16`, `usize`, `&u16`, `Box<u32>`), read from the program's DWARF; `vim.g.xynovim_dap_full_types = true` keeps the adapter's | `tests/debug-types_spec.lua` |
+| Below 120 columns | variables plus one tabbed pane (stack, watches, breakpoints, console, REPL); names wrap between words; the console tab opens when the program ends; resizing across the threshold switches layout | `tests/layout-narrow_spec.lua`, screenshot above at 93 columns |
+| Memory and disassembly | `<leader>dm` / `:Memory`, `<leader>dA` / `:Disassembly` over DAP `readMemory` / `disassemble`; instruction stepping and instruction breakpoints | `tests/dap-memory_spec.lua`; [disassembly-narrow.png](screenshots/debug-test/disassembly-narrow.png) |
+| Test results | one duration in the header, one status mark per test | `tests/test-ui_spec.lua`, `tests/test-ui-neotest_spec.lua` |
 
 ## Tests
 

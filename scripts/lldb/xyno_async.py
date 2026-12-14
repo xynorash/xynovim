@@ -95,6 +95,22 @@ def macro_call_line(source, macro, first, last, nth):
     return found[nth] if nth < len(found) else None
 
 
+def line_of(frame):
+    """The frame's line. Instructions the compiler made have line 0 (a spinning loop paused on one, seen on
+    macOS): they belong to the statement before them, so the last line of the same file in the function."""
+    entry = frame.GetLineEntry()
+    if entry.GetLine():
+        return entry.GetLine()
+    target = frame.GetThread().GetProcess().GetTarget()
+    start = frame.GetSymbol().GetStartAddress().GetLoadAddress(target)
+    pc = frame.GetPC()
+    for address in range(pc - 1, max(start, pc - 512) - 1, -1):
+        previous = target.ResolveLoadAddress(address).GetLineEntry()
+        if previous.GetLine() and str(previous.GetFileSpec()) == str(entry.GetFileSpec()):
+            return previous.GetLine()
+    return 0
+
+
 class NoDebugInfo(Exception):
     pass
 
@@ -195,8 +211,8 @@ class Module:
             sections = self._from_dsym(path)
         if "info" not in sections:
             raise NoDebugInfo(
-                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files; a release build needs "
-                "debug = true)" % os.path.basename(path)
+                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files: build for "
+                "x86_64-pc-windows-gnu to use this view; a release build needs debug = true)" % os.path.basename(path)
             )
         self.dwarf = D.Dwarf(sections)
         self.types = D.Types(self.dwarf)
@@ -1004,7 +1020,7 @@ class Collector:
             if not path or is_library(path):
                 continue
             name = symbol_label(frame.GetFunctionName() or "?")
-            out.append({"name": name, "file": path, "line": entry.GetLine()})
+            out.append({"name": name, "file": path, "line": line_of(frame)})
         return out
 
     def mark_running(self, item):

@@ -2,6 +2,7 @@
 --   * Rust launch configs that default to the package binary under
 --     <target dir>/debug/ instead of the project root,
 --   * a wider dap-ui sidebar (long Rust type names) with wrapping on,
+--   * F5 / F9 / F10 / F11 / Shift-F11 / Shift-F5 and a clickable step bar (config/dap_controls.lua),
 --   * <leader>dR: debuggables for the WHOLE workspace (binaries, examples and
 --     the current file's rust-analyzer runnables) - <leader>dr only offers
 --     what rust-analyzer returns for the current file (lib.rs: just tests).
@@ -230,6 +231,16 @@ local function rust_lldb_init(config)
     cmds[#cmds + 1] = panic_breakpoint
   end
   config.initCommands = cmds
+  -- MSVC builds: a watch or hover on a name that is not there hung the adapter for good (scripts/lldb/xyno_windows.py)
+  local guard = vim.fn.has("win32") == 1 and require("config.dap_values").script("xyno_windows.py")
+  if guard then
+    local pre = vim.deepcopy(type(config.preRunCommands) == "table" and config.preRunCommands or {})
+    local line = 'command script import "' .. guard .. '"'
+    if not vim.tbl_contains(pre, line) then
+      pre[#pre + 1] = line
+    end
+    config.preRunCommands = pre
+  end
   return config
 end
 
@@ -343,32 +354,18 @@ local function pick_workspace_debuggable()
   end)
 end
 
---- <leader>dP: dap.pause() picks from session.threads, which codelldb fills only when it stops, so
---- on a running process it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
-local function pause()
-  local dap = require("dap")
-  local session = dap.session()
-  if not session then
-    return notify("no debug session", vim.log.levels.WARN)
-  end
-  if next(session.threads or {}) then
-    return dap.pause()
-  end
-  session:request("threads", nil, function(err, resp)
-    local t = not err and resp and resp.threads and resp.threads[1]
-    if not t then
-      return notify("no thread to pause", vim.log.levels.WARN)
-    end
-    dap.pause(t.id)
-  end)
-end
-
 return {
   {
     "mfussenegger/nvim-dap",
-    keys = {
+    keys = vim.list_extend({
       { "<leader>dR", pick_workspace_debuggable, desc = "Rust Debuggables (whole workspace)" },
-      { "<leader>dP", pause, desc = "Pause" },
+      {
+        "<leader>dP",
+        function()
+          require("config.dap_controls").pause()
+        end,
+        desc = "Pause",
+      },
       {
         "<leader>dv",
         function()
@@ -406,6 +403,21 @@ return {
         desc = "Async tasks (tokio): await chains",
       },
       {
+        "<leader>dm",
+        function()
+          require("config.dap_memory").open_at_cursor()
+        end,
+        mode = { "n", "x" },
+        desc = "Memory of the value under cursor",
+      },
+      {
+        "<leader>dA",
+        function()
+          require("config.dap_disasm").open()
+        end,
+        desc = "Disassembly of the current frame",
+      },
+      {
         "<leader>dQ",
         function()
           require("dap").list_breakpoints()
@@ -413,7 +425,8 @@ return {
         end,
         desc = "Breakpoints to quickfix",
       },
-    },
+      -- F5 F9 F10 F11 Shift-F11 Shift-F5 (and F6 F7 F8), see config/dap_controls.lua
+    }, require("config.dap_controls").lazy_keys()),
   },
   {
     "jay-babu/mason-nvim-dap.nvim",
@@ -455,6 +468,7 @@ return {
           require("config.dap_panic").setup()
           require("config.dap_values").setup()
           require("config.dap_async").setup()
+          require("config.dap_controls").setup()
           -- once per project: stack frames are threads; the tasks are in the async view (config/dap_async.lua)
           require("dap").listeners.after.event_initialized["xynovim_tokio_hint"] = function()
             require("config.dap_async").hint()
@@ -516,15 +530,12 @@ return {
         end,
       })
     end,
-    opts = function()
+    opts = function(_, opts)
       -- the sidebar is wide enough for `alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>`
       -- on a normal terminal, but never more than a third of it.
-      return {
-        wrap = true,
-        -- a side bar plus a bottom strip on a wide window, one bottom strip below 120 columns
-        -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
-        layouts = require("config.narrow").dapui_layouts(),
-      }
+      -- a side bar plus a bottom strip on a wide window, one bottom strip with a tabbed pane below 120 columns
+      -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
+      return vim.tbl_deep_extend("force", opts or {}, require("config.narrow").dapui_opts())
     end,
   },
   {

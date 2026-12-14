@@ -796,7 +796,9 @@ function M.render(run)
   if run.rerun_wall then
     bits[#bits + 1] = "last rerun " .. secs(run.rerun_wall)
   elseif s.time or run.wall then
-    bits[#bits + 1] = secs(s.time or run.wall) .. (s.time and run.wall and (" (wall " .. secs(run.wall) .. ")") or "")
+    -- one duration, what was waited for (build and run); the runner's own time when nobody timed the run. The
+    -- tests' own times are on their rows
+    bits[#bits + 1] = "took " .. secs(run.wall or s.time)
   end
   local profile = p.profile or run.profile
   if profile then

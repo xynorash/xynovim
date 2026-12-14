@@ -20,9 +20,6 @@ after_each(function()
 end)
 
 local S -- { dir, bin, buf, lines = { STOP, LOOP, IN_TEST } }
--- how lldb names `i32`: from DWARF "int", from the MSVC debug information of Windows "i32"
-local INT = H.is_win and "i32" or "int"
-
 local function need()
   H.need_rust()
   if not H.mason_bin("codelldb") then
@@ -31,7 +28,6 @@ local function need()
   if not vim.uv.fs_stat(vim.fn.stdpath("data") .. "/mason/packages/codelldb") then
     H.skip_file("Mason's codelldb package is missing")
   end
-  H.known_issue_live_debug()
 end
 
 local function session_setup()
@@ -42,7 +38,9 @@ local function session_setup()
     return S
   end
   local dir = vim.uv.fs_realpath(H.tmpdir())
-  vim.fn.system({ "cp", "-r", H.fixtures .. "/debug-values/.", dir })
+  vim.fn.mkdir(dir .. "/src", "p")
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/Cargo.toml", dir .. "/Cargo.toml"))
+  assert(vim.uv.fs_copyfile(H.fixtures .. "/debug-values/src/main.rs", dir .. "/src/main.rs"))
   vim.cmd.cd(vim.fn.fnameescape(dir))
   vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/main.rs"))
   H.very_lazy()
@@ -56,7 +54,8 @@ local function session_setup()
       end
     end
   end
-  S = { dir = dir, bin = dir .. "/target/debug/debug-values", buf = vim.api.nvim_get_current_buf(), lines = lines }
+  local bin = dir .. "/target/debug/debug-values" .. (H.is_win and ".exe" or "")
+  S = { dir = dir, bin = bin, buf = vim.api.nvim_get_current_buf(), lines = lines }
   return S
 end
 
@@ -270,7 +269,7 @@ describe("value float, hover, inline text (real codelldb)", function()
     vim.api.nvim_win_close(w, true)
     DV.show_value("m")
     lines = H.wait_for(float_lines, 10000, "the map float")
-    H.eq("m : HashMap<String, " .. INT .. ">", lines[1])
+    H.eq("m : HashMap<String, i32>", lines[1])
     H.match(table.concat(lines, "\n"), "size=1", true)
     H.match(table.concat(lines, "\n"), '"a"', true)
     _, w = float_lines()
@@ -517,13 +516,14 @@ describe("debugging a test through neotest (strategy dap, real codelldb + rust-a
       bp(s0.lines.IN_TEST)
       local nt = require("neotest")
       local nio = require("nio")
-      local id = s0.dir .. "/src/main.rs::tests::adds"
+      -- what <leader>td runs: the test the cursor is in (a path spelled by hand misses neotest's ids on Windows)
+      vim.api.nvim_win_set_cursor(0, { s0.lines.IN_TEST, 4 })
       -- a run started before the adapter discovered the file's tests finds none: retry until the dap session starts
       local ran
       local s
       for _ = 1, 8 do
         nio.run(function()
-          nt.run.run({ id, strategy = "dap" })
+          nt.run.run({ strategy = "dap" })
           ran = true
         end)
         local ok, got = pcall(stopped, 20000)
@@ -561,8 +561,8 @@ describe("variable types (real codelldb)", function()
     launch()
     local s = stopped()
     local v = locals(s)
-    H.eq("Vec<" .. INT .. ">", v.v.type)
-    H.eq("HashMap<String, " .. INT .. ">", v.m.type)
+    H.eq("Vec<i32>", v.v.type)
+    H.eq("HashMap<String, i32>", v.m.type)
     H.eq("Rc<String>", v.rc.type)
     H.eq("Option<i32>", v.some.type)
     wait_gone()
@@ -572,7 +572,10 @@ describe("variable types (real codelldb)", function()
     end
     launch()
     s = stopped()
-    H.eq("alloc::vec::Vec<int, alloc::alloc::Global>", locals(s).v.type)
+    -- the adapter's own name: lldb's C words from DWARF, rustc's from a PDB
+    local full = H.is_win and "alloc::vec::Vec<i32,alloc::alloc::Global>"
+      or "alloc::vec::Vec<int, alloc::alloc::Global>"
+    H.eq(full, locals(s).v.type)
     wait_gone()
   end)
 end)
