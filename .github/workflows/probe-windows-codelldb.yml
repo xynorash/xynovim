@@ -42,3 +42,31 @@ jobs:
       - name: Debugger specs again
         if: always()
         run: scripts\test.ps1 --timeout 400 -v debug-values dap-controls dap-memory debug-types debug-async
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: [v0.12.5, v0.13.0]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Neovim
+        run: |
+          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}/nvim-macos-arm64.tar.gz"
+          mkdir -p "$HOME/nvim"
+          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - name: Config link
+        run: |
+          mkdir -p "$HOME/.config"
+          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+      - name: Rust
+        run: rustup component add rust-analyzer rust-src clippy
+      - name: Bootstrap
+        run: scripts/bootstrap.sh
+      - name: Debugger specs
+        run: nvim --clean -l scripts/test.lua --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
