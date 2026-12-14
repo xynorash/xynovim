@@ -2,3 +2,5 @@
 *.ps1 text eol=lf
 # a capture of a pseudo-terminal: its carriage returns are what the parser spec is about
 tests/fixtures/test-output/nextest-pty.txt -text
+tests/fixtures/test-output/conpty-nextest.txt -text
+tests/fixtures/test-output/conpty-cargo.txt -text

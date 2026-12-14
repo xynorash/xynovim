@@ -34,6 +34,180 @@ function M.clean_line(line)
   return lines_of(line)[1] or ""
 end
 
+-- ------------------------------------------------------------------ Windows pseudo console
+
+--- Whether `text` came through a Windows pseudo console (ConPTY announces its input mode first).
+function M.is_conpty(text)
+  return text:find("^\27%[%?9001h") ~= nil
+end
+
+--- The text a ConPTY stream puts on a screen of `height` x `width` cells and its scroll-back. ConPTY does not
+--- pass a program's bytes on: it repaints, so a blank line is a cursor move and a long line is written in pieces
+--- placed by row and column, relying on the terminal to wrap it. Reading such a stream line by line lost the
+--- failure locations and messages, and even statuses. Wrapped rows are joined again.
+---@param text string
+---@param height integer rows of the pseudo console: the size the job was started with
+---@param width integer its columns
+---@return string
+function M.conpty_text(text, height, width)
+  local rows, wrapped, last = {}, {}, 1
+  -- `row` counts from the first line ever, `top` is the screen's first row; `full` is the terminal's pending
+  -- wrap: the last column is written and the next character goes to the next row
+  local top, row, col, full = 1, 1, 1, false
+
+  local function down()
+    row = row + 1
+    top = math.max(top, row - height + 1)
+    last = math.max(last, row)
+  end
+
+  local function goto_cell(r, c)
+    row, col, full = math.max(top, math.min(top + height - 1, r)), math.max(1, math.min(width, c)), false
+  end
+
+  local function cells()
+    local c = rows[row]
+    if not c then
+      c = {}
+      rows[row] = c
+    end
+    last = math.max(last, row)
+    return c
+  end
+
+  local function put_char(ch, cols)
+    if full or col + cols - 1 > width then
+      wrapped[row] = true
+      col, full = 1, false
+      down()
+    end
+    local c = cells()
+    for i = #c + 1, col - 1 do
+      c[i] = " "
+    end
+    c[col] = ch
+    for i = 1, cols - 1 do
+      c[col + i] = ""
+    end
+    col = col + cols
+    if col > width then
+      col, full = width, true
+    end
+  end
+
+  local function put(run)
+    if not run:find("[\128-\255]") then
+      for i = 1, #run do
+        put_char(run:sub(i, i), 1)
+      end
+      return
+    end
+    for ch in run:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+      put_char(ch, math.max(1, vim.api.nvim_strwidth(ch)))
+    end
+  end
+
+  local function cut(r, from)
+    local c = rows[r]
+    for i = c and #c or 0, from, -1 do
+      c[i] = nil
+    end
+    wrapped[r] = nil
+  end
+
+  local function csi(params, final)
+    if params:sub(1, 1) == "?" or final == "m" then
+      return -- private modes, colours
+    end
+    local a, b = params:match("^(%d*);?(%d*)")
+    local n, m = tonumber(a), tonumber(b)
+    if final == "H" or final == "f" then
+      goto_cell(top + (n or 1) - 1, m or 1)
+    elseif final == "d" then
+      goto_cell(top + (n or 1) - 1, col)
+    elseif final == "G" then
+      goto_cell(row, n or 1)
+    elseif final == "A" then
+      goto_cell(row - (n or 1), col)
+    elseif final == "B" then
+      goto_cell(row + (n or 1), col)
+    elseif final == "C" then
+      goto_cell(row, col + (n or 1))
+    elseif final == "D" then
+      goto_cell(row, col - (n or 1))
+    elseif final == "K" then
+      if not n or n == 0 then
+        cut(row, col)
+      elseif n == 2 then
+        cut(row, 1)
+      end
+    elseif final == "X" then
+      local c = rows[row]
+      for i = col, col + (n or 1) - 1 do
+        if c and c[i] then
+          c[i] = " "
+        end
+      end
+    elseif final == "J" then
+      if n == 2 or n == 3 then
+        for r = top, last do
+          cut(r, 1)
+        end
+      else
+        cut(row, col)
+        for r = row + 1, last do
+          cut(r, 1)
+        end
+      end
+    end
+  end
+
+  local i, size = 1, #text
+  while i <= size do
+    local b = text:byte(i)
+    if b == 27 then
+      local params, final, stop = text:match("^%[([%d;?]*)([@-~])()", i + 1)
+      if final then
+        csi(params, final)
+        i = stop
+      elseif text:byte(i + 1) == 93 then -- OSC: the window title, up to BEL or ST
+        local e = text:find("[\7\27]", i + 2)
+        i = e and (text:byte(e) == 7 and e + 1 or e + 2) or size + 1
+      else
+        i = i + 2
+      end
+    elseif b == 13 then
+      col, full, i = 1, false, i + 1
+    elseif b == 10 then
+      full = false
+      down()
+      i = i + 1
+    elseif b == 8 then
+      goto_cell(row, col - 1)
+      i = i + 1
+    elseif b == 9 then
+      goto_cell(row, col + 8 - (col - 1) % 8)
+      i = i + 1
+    elseif b == 7 then
+      i = i + 1
+    else
+      local stop = text:find("[\7\8\9\10\13\27]", i) or size + 1
+      put(text:sub(i, stop - 1))
+      i = stop
+    end
+  end
+
+  local out, line = {}, {}
+  for r = 1, last do
+    line[#line + 1] = table.concat(rows[r] or {})
+    if not wrapped[r] or r == last then
+      out[#out + 1] = (table.concat(line):gsub("%s+$", ""))
+      line = {}
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 -- ------------------------------------------------------------------ parsing
 
 -- Status words of nextest's status lines (cargo-nextest 0.9.152, `reporter/displayer`): the long form of a

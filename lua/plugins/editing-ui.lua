@@ -131,7 +131,7 @@ return {
   },
 
   -- Dashboard: the stock layout (6 header lines, a blank line between the entries) needs 2n + 11
-  -- rows for n entries (39 for today's 14: measured, the footer is the last line to disappear;
+  -- rows for n entries (41 for today's 15; 39 for 14 was measured, the footer is the last line to disappear;
   -- 36 for the stock 10 entries); at 80x24 the last entries and the footer were cut off. On a
   -- shorter window the entries sit on consecutive lines (n + 12 rows with the header: 26), and
   -- below that the header goes, so every entry and its key stay on screen down to about 18 rows.

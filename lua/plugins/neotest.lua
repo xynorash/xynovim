@@ -38,6 +38,8 @@ return {
         end,
         -- ignored tests and build failures reported as such (config/neotest_results.lua)
         xyno_results = function()
+          -- a merge of two spellings of one Windows path never ended (config/neotest_paths.lua)
+          require("config.neotest_paths").install()
           require("config.neotest_results").install()
           return {}
         end,

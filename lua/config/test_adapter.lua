@@ -277,10 +277,24 @@ function M.plan(run_args)
     end
   end
 
+  -- Windows: the pseudo console repaints (test_ui.conpty_text reads it back), which needs its size. neotest's
+  -- runs go through overseer here (LazyVim's extra), which starts them at the screen's size less 4; neotest's own
+  -- strategy takes the size from the spec
+  local strategy, pty
+  if vim.fn.has("win32") == 1 then
+    if run_args.strategy == "overseer" then
+      pty = { width = vim.o.columns - 4, height = vim.o.lines - 4 }
+    else
+      strategy = { width = 1000, height = 40 }
+      pty = strategy
+    end
+  end
+
   return {
     command = command,
     cwd = root,
     env = env,
+    strategy = strategy,
     stream = live_stream(infos),
     context = {
       pos_id = pos.id,
@@ -292,6 +306,7 @@ function M.plan(run_args)
         positions = positions,
         root = root,
         doc_command = doc_command,
+        pty = pty,
       },
     },
   }
@@ -364,6 +379,7 @@ local function doc_matches(info, parsed, root)
   for _, t in ipairs(parsed.tests) do
     local file, line = t.name:match("^(.-) %- .-%(line (%d+)%)")
     line = tonumber(line)
+    file = file and (file:gsub("\\", "/")) -- cargo names it src\lib.rs on Windows; `path` has forward slashes
     if file and path and base and (path == base .. "/" .. file or vim.endswith(path, "/" .. file)) then
       -- rustaceanvim's range rows: 1-based first line, 1-based last line of the documented item
       if not info.range or (line >= info.range[1] and line <= info.range[3] + 1) then
@@ -479,7 +495,31 @@ function M.results(spec, strategy_result)
   local T = ui()
   local x = spec.context.xyno
   local log = strategy_result.output
-  local parsed = T.parse(read(log))
+  -- Windows: the pseudo console repainted the output; make the log the text its screen showed (neotest's own
+  -- output window and the panel's log show it too)
+  local raw = read(log)
+  if T.is_conpty(raw) then
+    local pty = x.pty or { width = vim.o.columns - 4, height = vim.o.lines - 4 }
+    raw = T.conpty_text(raw, pty.height, pty.width)
+    local f = io.open(log, "wb")
+    if f then
+      f:write(raw)
+      f:close()
+    end
+  end
+  -- a debugged program whose streams went to files (see capture_output): they belong to the run's log
+  if x.stdio then
+    for _, file in ipairs(x.stdio) do
+      raw = raw .. "\n" .. read(file):gsub("\r\n", "\n")
+      os.remove(file)
+    end
+    local f = io.open(log, "wb")
+    if f then
+      f:write(raw)
+      f:close()
+    end
+  end
+  local parsed = T.parse(raw)
   -- the doc-tests after the others, unless those did not finish (stopped, or the build failed: the same error)
   local skipped_docs = false
   if x.doc_command then
@@ -567,7 +607,7 @@ function M.results(spec, strategy_result)
         local fence = info.doc and tonumber(t.name:match("%(line (%d+)%)"))
         if fence then
           line = fence - 1
-        elseif panic and vim.endswith(realpath(info.path) or "", "/" .. panic.file) then
+        elseif panic and vim.endswith(realpath(info.path) or "", "/" .. (panic.file:gsub("\\", "/"))) then
           line = panic.line - 1
         end
         result.short = t.name .. ": " .. why
@@ -614,6 +654,20 @@ function M.results(spec, strategy_result)
   own.xyno_run = { parsed = parsed, log = log, root = x.root }
   results[spec.context.pos_id] = own
   return results
+end
+
+--- Windows: LLDB has no pseudo terminal for the debugged program there, so nothing it prints reaches the debug
+--- console, which is what neotest records; codelldb applies a launch's `stdio` only when it has a terminal. LLDB's
+--- own settings redirect the two streams, each to a file of its own (one file opened twice is overwritten).
+--- Changes `config`, returns the two files.
+function M.capture_output(config)
+  local files = { vim.fn.tempname(), vim.fn.tempname() }
+  -- a copy: rustaceanvim keeps its configs
+  config.preRunCommands = vim.list_extend(vim.list_extend({}, config.preRunCommands or {}), {
+    ('settings set target.output-path "%s"'):format(vim.fs.normalize(files[1])),
+    ('settings set target.error-path "%s"'):format(vim.fs.normalize(files[2])),
+  })
+  return files
 end
 
 --- A debugged test runs as `cargo test` runs it. rustaceanvim launches the test binary in the WORKSPACE root and
@@ -736,6 +790,9 @@ function M.wrap(adapter)
             spec.strategy.console = "internalConsole"
           else
             spec.strategy.terminal = "console"
+          end
+          if vim.fn.has("win32") == 1 then
+            spec.context.xyno.stdio = M.capture_output(spec.strategy)
           end
         end
       end

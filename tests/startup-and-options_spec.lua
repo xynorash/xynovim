@@ -97,13 +97,11 @@ local function xdg_env()
   return env
 end
 
---- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on
---- Linux only (elsewhere Neovim's own pbcopy / win32yank stay in charge).
+--- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on every
+--- platform there (the session may be watched from another machine; on macOS and Windows a local session keeps
+--- Neovim's own pbcopy / win32yank, the plugin's remote_spec). Needs the lock at that plugin version.
 local function tmux_provider()
-  if H.os == "linux" then
-    return "XynoClipboard"
-  end
-  return nil
+  return "XynoClipboard"
 end
 
 -- Facts of one fresh startup, computed once.
@@ -1170,7 +1168,8 @@ describe("clipboard through xyno-clipboard.nvim (plugins/xyno-clipboard.lua)", f
   end)
 
   it("vim.g.xynovim_remote_clipboard_osc52 = false still suppresses the OSC52 emit at run time", function()
-    H.need_os({ "linux" }, "there is no OSC 52 emit to suppress: the plugin installs no provider elsewhere")
+    -- on every platform: macOS and Windows install the provider too in a remote session (the plugin's
+    -- remote_spec), so the switch has an emit to suppress there as well
     local saved = {
       g = vim.g.clipboard,
       flag = vim.g.xynovim_remote_clipboard_osc52,

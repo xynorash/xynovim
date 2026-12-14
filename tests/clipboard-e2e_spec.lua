@@ -5,7 +5,7 @@
 --
 -- The no-tool cases need the plugin version with the OSC 52 fallback (the lock file may still pin an
 -- older one; run with XYNOVIM_DEV_PLUGINS=<dir of the clones>, docs/DEV-PLUGINS.md) and skip otherwise.
--- xyno-os: linux (the clipboard provider is Linux only; fake wl-clipboard are sh scripts)
+-- xyno-os: linux (fake wl-clipboard sh scripts and X11/Wayland variables; macOS, Windows: the plugin's remote_spec)
 local H = require("xynotest.helpers")
 
 local function write(path, s)

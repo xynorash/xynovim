@@ -542,3 +542,59 @@ describe("lcov total from a real cargo-llvm-cov report", function()
     end
   )
 end)
+
+-- Windows runs tests in a pseudo console that repaints instead of passing bytes on. The two streams are what
+-- neotest wrote on windows-latest (Neovim 0.12.5, cargo-nextest 0.9.152, a screen of 76 x 20) for
+-- tests/fixtures/failing-tests.
+describe("a run through a Windows pseudo console (ConPTY)", function()
+  local function raw(name)
+    local f = assert(io.open(H.fixtures .. "/test-output/" .. name, "rb"))
+    local s = f:read("*a")
+    f:close()
+    return s
+  end
+  local want = {
+    ["tests::string_mismatch"] = { 35, "assertion `left == right` failed" },
+    ["tests::vec_mismatch"] = { 30, "assertion `left == right` failed: ports differ" },
+    ["tests::plain_panic"] = { 41, "index out of bounds: the len is 0 but the index is 3" },
+  }
+
+  for _, name in ipairs({ "conpty-nextest.txt", "conpty-cargo.txt" }) do
+    it(name .. ": every failure has its location and message, and wrapped lines are whole", function()
+      local stream = raw(name)
+      H.ok(T.is_conpty(stream))
+      local text = T.conpty_text(stream, 20, 76)
+      H.no_match(text, "\27", true)
+      H.match(text, "test tests::vec_mismatch ...", true)
+      H.match(text, "finished in 0.00s", true)
+      local p = T.parse(text)
+      H.eq(1, p.summary.passed)
+      H.eq(3, p.summary.failed)
+      local seen = 0
+      for _, t in ipairs(p.tests) do
+        if want[t.name] then
+          local pn = T.panic_of(t.output)
+          H.ok(pn, t.name .. " has no panic: " .. vim.inspect(t.output))
+          H.eq({ "src\\lib.rs", want[t.name][1], want[t.name][2] }, { pn.file, pn.line, pn.message }, t.name)
+          seen = seen + 1
+        end
+      end
+      H.eq(3, seen)
+    end)
+  end
+
+  it("moves, erases, wide characters and wrapped lines", function()
+    H.eq("ab\n\n  cd", T.conpty_text("ab\27[3;3Hcd", 24, 80))
+    H.eq("axy", T.conpty_text("abc\r\27[Cxy", 24, 80))
+    H.eq("ab", T.conpty_text("abcdef\r\27[2C\27[K", 24, 80))
+    H.eq("漢x!", T.conpty_text("漢字\r\27[2Cx!\27[K", 24, 80))
+    -- a screen of 2 rows that scrolled: row 1 is then the second line
+    H.eq("one\nTWO\nthree", T.conpty_text("one\r\ntwo\r\nthree\27[1;1HTWO", 2, 80))
+    -- 5 columns: the long line is one line, and the row after it is the third of the screen
+    H.eq("abcdefgh\nnext", T.conpty_text("abcdefgh\r\nnext", 24, 5))
+    H.eq("abcdefgh\nNext", T.conpty_text("abcdefgh\r\nnext\27[3;1HN", 24, 5))
+    -- ConPTY's way of finishing a line that reached the last column: back to it, and write on
+    H.eq("abcdefg", T.conpty_text("abcde\r\n\27[1;5Hefg", 24, 5))
+    H.ok(not T.is_conpty("running 1 test\n"))
+  end)
+end)

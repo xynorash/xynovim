@@ -6,10 +6,7 @@ local T = require("config.test_ui")
 
 local function setup()
   H.need_rust()
-  H.known_issue(
-    { "windows" },
-    "a live rust-analyzer + neotest run hangs on windows-latest (240 s timeout in run 43436212295; live rust-analyzer flows are already a known issue there)"
-  )
+  H.console_for_ptys()
   -- parallel `cargo test` threads print into one stream when nothing captures them (the debugger)
   vim.env.RUST_TEST_THREADS = "1"
   local dir = vim.uv.fs_realpath(H.tmpdir())
@@ -32,6 +29,7 @@ end
 --- (and says so with an empty result), so it is retried until tests come back.
 local function run_position(id, done)
   local nio = require("nio")
+  id = H.native(id)
   for _ = 1, 6 do
     T.state.run = nil
     nio.run(function()
@@ -90,21 +88,18 @@ describe("neotest run -> results panel", function()
         "status printed twice: " .. vim.inspect(m[4].virt_text)
       )
     end
-    H.match(text, "FAIL tests::vec_mismatch  src/lib.rs:", true)
+    local lib = H.native("src/lib.rs") -- the panel spells paths as cargo prints them
+    H.match(text, "FAIL tests::vec_mismatch  " .. lib .. ":", true)
     H.match(text, "assert_eq!: ports differ", true)
     H.match(text, "-   3", true)
     H.match(text, "+   4", true)
     H.match(text, '- "refused"', true)
     H.match(text, "ok   tests::doubles", true)
-    H.match(text, "FAIL src/lib.rs - double (line 7)", true)
+    H.match(text, "FAIL " .. lib .. " - double (line 7)", true)
     H.eq(4, #T.state.failed_ids)
   end)
 
   it("<CR> on a failure row jumps to the test; the failed ids are what `r` reruns", function()
-    H.known_issue(
-      { "windows" },
-      "needs the panel of the previous test, whose live rust-analyzer + neotest run hangs on windows-latest (run 43440285823)"
-    )
     local w = T.state.win
     H.ok(w and vim.api.nvim_win_is_valid(w))
     vim.api.nvim_set_current_win(w)
@@ -116,16 +111,12 @@ describe("neotest run -> results panel", function()
     end
     vim.api.nvim_win_set_cursor(0, { row, 0 })
     T.jump()
-    H.match(vim.api.nvim_buf_get_name(0), "src/lib.rs", true)
+    H.match(vim.fs.normalize(vim.api.nvim_buf_get_name(0)), "src/lib.rs", true)
     local line = vim.api.nvim_win_get_cursor(0)[1]
     H.match(vim.api.nvim_buf_get_lines(0, line - 1, line, false)[1], "fn string_mismatch", true)
   end)
 
   it("rerun failed runs the failed tests again and keeps the rest of the run", function()
-    H.known_issue(
-      { "windows" },
-      "needs the panel of the previous test, whose live rust-analyzer + neotest run hangs on windows-latest (run 43440285823)"
-    )
     local before = T.state.run
     T.rerun_failed()
     H.wait_for(function()
@@ -152,8 +143,9 @@ describe("doc-tests -> results panel", function()
       return t and t:find("Doc-tests", 1, true) and t
     end, 180000, "the doc-test panel")
     H.match(text, "1 failed  1 passed", true)
-    H.match(text, "FAIL src/lib.rs - double (line 7)", true)
-    H.match(text, "ok   src/lib.rs - double (line 3)", true)
+    local lib = H.native("src/lib.rs")
+    H.match(text, "FAIL " .. lib .. " - double (line 7)", true)
+    H.match(text, "ok   " .. lib .. " - double (line 3)", true)
     H.match(text, "- 4", true)
     H.match(text, "+ 5", true)
   end)

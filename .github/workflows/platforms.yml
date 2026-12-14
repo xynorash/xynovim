@@ -51,6 +51,14 @@ jobs:
           rustup component add rust-analyzer rust-src clippy
           rustup target add x86_64-pc-windows-gnu
 
+      - name: cargo-nextest (the live nextest specs; pinned, checksum verified)
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
+          Invoke-WebRequest -Uri 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-pc-windows-msvc.zip' -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne 'CC6BF4B6A7AC18E462CD6C9BAE67E26921B888249C2988C6ACABF3DF387ED9D6') { throw "nextest sha256 mismatch: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:USERPROFILE\.cargo\bin" -Force
+
       - name: Restore plugins from the lockfile
         run: scripts\bootstrap.ps1
 

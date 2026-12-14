@@ -236,11 +236,150 @@ describe("results from a nextest run's output", function()
     H.eq("passed", r["alpha|tests::x"].status)
   end)
 
+  -- Windows: LLDB has no pseudo terminal for the program, and codelldb applies `stdio` to a terminal only, so the
+  -- streams of a debugged test are redirected by LLDB's own settings and read back
+  it("a debugged program's streams are redirected to two files by LLDB itself", function()
+    local config = { type = "codelldb", preRunCommands = { "settings set target.auto-source-map-relative true" } }
+    local kept = config.preRunCommands
+    local files = A.capture_output(config)
+    H.eq(2, #files)
+    H.ok(files[1] ~= files[2], "one file opened twice would be overwritten")
+    H.eq({
+      "settings set target.auto-source-map-relative true",
+      ('settings set target.output-path "%s"'):format(vim.fs.normalize(files[1])),
+      ('settings set target.error-path "%s"'):format(vim.fs.normalize(files[2])),
+    }, config.preRunCommands)
+    H.eq(1, #kept, "the config's own list is not changed")
+    H.is_nil(config.stdio)
+  end)
+
+  it("a debugged test's output is read from the files its streams went to, which are removed", function()
+    local out, err = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.writefile({ "", "running 1 test", "probing before the check\r", "test tests::x ... FAILED" }, out)
+    vim.fn.writefile({ "thread 'tests::x' panicked at src\\lib.rs:41:9:\r", "boom\r" }, err)
+    local r = results("", 101, { info("alpha", "tests::x") }, { dap = true, stdio = { out, err } })
+    H.eq("failed", r["alpha|tests::x"].status)
+    local shown = table.concat(r.file.xyno_run.parsed.tests[1].output, "\n")
+    H.match(shown, "probing before the check", true)
+    H.match(shown, "boom", true)
+    H.no_match(shown, "\r", true)
+    H.is_nil(vim.uv.fs_stat(out))
+    H.is_nil(vim.uv.fs_stat(err))
+  end)
+
   it("a doc-test position takes the result of the blocks inside its item, the line of the failing one", function()
     local doc = info("alpha", "double", { id = "double", doc = true, binary = nil, range = { 3, 0, 25, 0 } })
     local r = results(captured("cargo-test-ws.txt"), 101, { doc })
     H.eq("failed", r.double.status)
     local line = tonumber(captured("cargo-test-ws.txt"):match("double %(line (%d+)%) %.%.%. FAILED"))
     H.eq(line - 1, r.double.errors[1].line)
+  end)
+
+  it("a doc-test named with backslashes (cargo on Windows) belongs to its position too", function()
+    local doc = info("alpha", "double", { id = "double", doc = true, binary = nil, range = { 3, 0, 25, 0 } })
+    local text = captured("cargo-test-ws.txt"):gsub("src/lib%.rs %- ", "src\\lib.rs - ")
+    H.match(text, "src\\lib.rs - double", true)
+    local r = results(text, 101, { doc })
+    H.eq("failed", r.double.status)
+  end)
+end)
+
+-- neotest's positions.merge walks up from one tree until it contains the other; the root of a drive is its own
+-- parent, so a path it can never contain kept Neovim at 100 % for ever (windows-latest: a panic stop opens the
+-- standard library's source, spelled `C:\..` by the buffer and `C:/..` by cargo)
+describe("neotest's position trees (config/neotest_paths.lua)", function()
+  local P = require("config.neotest_paths")
+
+  --- Run `fn` with a bound on the Lua instructions it may take: a loop that never ends is an error here.
+  local function bounded(fn)
+    jit.off()
+    jit.flush()
+    debug.sethook(function()
+      debug.sethook()
+      error("does not end")
+    end, "", 20000000)
+    local ok, res = pcall(fn)
+    debug.sethook()
+    jit.on()
+    H.ok(ok, tostring(res))
+    return res
+  end
+
+  local function tree(type, path, children)
+    local Tree = require("neotest.types").Tree
+    local list = { { id = path, type = type, path = path, name = vim.fs.basename(path), range = { 0, 0, 9, 0 } } }
+    for _, name in ipairs(children or {}) do
+      list[#list + 1] = { id = path .. "::" .. name, type = "test", path = path, name = name, range = { 1, 0, 2, 0 } }
+    end
+    return Tree.from_list(list, function(p)
+      return p.id
+    end)
+  end
+
+  it("Windows: the second path is written the way the first one is", function()
+    local function respell(base, path)
+      return P.respell(base, path, true)
+    end
+    H.eq([[C:\a\std]], respell([[C:\a\std\src]], "C:/a/std"))
+    H.eq([[d:\Ws\alpha\src\lib.rs]], respell([[d:\Ws]], "D:/ws/alpha/src/lib.rs"))
+    H.eq([[C:\ws\beta]], respell([[C:/ws/alpha]], "c:/WS/beta"))
+    H.eq([[\\host\share\ws\a.rs]], respell([[\\Host\share\ws]], "//HOST/share/ws/a.rs"):gsub("Host", "host"))
+    H.eq("/Ws/a.rs", P.respell("/ws", "/Ws/a.rs", false), "elsewhere case and slashes are part of the name")
+  end)
+
+  it("a merge of two spellings of one directory ends, and both are in one tree", function()
+    require("lazy").load({ plugins = { "neotest" } })
+    local positions = require("neotest.lib").positions
+    P.install()
+    P.install() -- twice wraps once
+    local root = H.is_win and [[C:\xyno-merge\std]] or "/xyno-merge/std"
+    local other = H.is_win and "c:/xyno-merge/std" or root
+    local orig = tree("dir", root .. (H.is_win and [[\src]] or "/src"))
+    local new = tree("dir", other)
+    local merged = bounded(function()
+      return positions.merge(orig, new)
+    end)
+    H.eq(root, merged:data().path, "the parent directory, in the first one's spelling")
+    local file = tree("file", other .. "/a.rs", { "tests::x" })
+    merged = bounded(function()
+      return positions.merge(merged, file)
+    end)
+    local spelled = root .. (H.is_win and [[\a.rs]] or "/a.rs")
+    H.ok(merged:get_key(spelled), "the file under the buffer's spelling")
+    H.ok(merged:get_key(spelled .. "::tests::x"), "and its test's id with it")
+  end)
+
+  it("a path the tree can never contain is left out instead of looping", function()
+    require("lazy").load({ plugins = { "neotest" } })
+    local positions = require("neotest.lib").positions
+    P.install()
+    local orig = tree("dir", H.is_win and [[C:\xyno-merge]] or "/xyno-merge")
+    local merged = bounded(function()
+      return positions.merge(orig, tree("file", H.is_win and [[Q:\other\a.rs]] or "elsewhere/a.rs"))
+    end)
+    H.eq(orig, merged)
+  end)
+end)
+
+describe("results of a run in a Windows pseudo console", function()
+  it("are read from what the screen showed, and the log is rewritten as text", function()
+    local f = assert(io.open(H.fixtures .. "/test-output/conpty-nextest.txt", "rb"))
+    local stream = f:read("*a")
+    f:close()
+    local log = vim.fn.tempname()
+    local out = assert(io.open(log, "wb"))
+    out:write(stream)
+    out:close()
+    local i = info("failing-tests", "tests::vec_mismatch")
+    local pty = { width = 76, height = 20 } -- the size of the run that wrote the stream
+    local spec =
+      { context = { pos_id = "file", xyno = { infos = { i }, positions = { { id = i.id } }, root = root, pty = pty } } }
+    local r = A.results(spec, { code = 100, output = log })
+    H.eq("failed", r[i.id].status)
+    H.eq(29, r[i.id].errors[1].line)
+    H.match(r[i.id].errors[1].message, "ports differ", true)
+    local text = table.concat(vim.fn.readfile(log), "\n")
+    H.no_match(text, "\27", true)
+    H.match(text, "finished in 0.00s", true)
   end)
 end)
