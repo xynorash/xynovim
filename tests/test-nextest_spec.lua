@@ -196,11 +196,24 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
       f:close()
     end
     dap.set_log_level("TRACE")
+    local last, dumps = vim.uv.hrtime(), 0
     local tick = vim.uv.new_timer()
-    tick:start(2000, 5000, function()
-      local m = vim.api.nvim_get_mode()
-      step("tick mode=" .. m.mode .. " blocking=" .. tostring(m.blocking))
+    tick:start(500, 1000, function()
+      last = vim.uv.hrtime()
     end)
+    if os.getenv("XYNO_HOOK") then
+      jit.off()
+      jit.flush()
+      debug.sethook(function()
+        if dumps < 12 and vim.uv.hrtime() - last > 20e9 then
+          dumps = dumps + 1
+          last = vim.uv.hrtime() - 19e9 -- again in a second
+          step("HOOK " .. debug.traceback())
+          local i = debug.getinfo(2, "nSl")
+          step("HOOKFN " .. vim.inspect(i and { i.name, i.short_src, i.currentline }))
+        end
+      end, "", 100000)
+    end
     for _, ev in ipairs({ "event_initialized", "event_output", "event_stopped", "event_continued", "event_exited", "event_terminated", "launch", "disconnect" }) do
       dap.listeners.after[ev].xynoprobe = function(_, a, b)
         step(ev .. " " .. vim.inspect(a, { newline = " ", indent = "" }):sub(1, 300) .. " " .. vim.inspect(b, { newline = " ", indent = "" }):sub(1, 300))

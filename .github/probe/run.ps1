@@ -12,6 +12,7 @@ function Run-Spec($name, $spec, $secs) {
   $env:TEMP = "$st\tmp"; $env:TMP = "$st\tmp"; $env:TMPDIR = "$st\tmp"; $env:XYNO_TEST_TMP = "$st\tmp"
   $env:XYNO_SPEC = $spec
   $env:XYNO_STEPS = "$st\steps.log"
+  if ($name -match '[1-5]$') { $env:XYNO_HOOK = '1' } else { Remove-Item Env:XYNO_HOOK -ErrorAction SilentlyContinue }
   $p = Start-Process nvim -ArgumentList '--headless', '-S', 'tests/runner.lua' -PassThru -NoNewWindow -RedirectStandardOutput "$st\out.log" -RedirectStandardError "$st\err.log"
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $secs) {
@@ -32,9 +33,12 @@ function Run-Spec($name, $spec, $secs) {
     Get-Process -Id $mine -ErrorAction SilentlyContinue | ForEach-Object { "cpu2 $($_.Id) $($_.ProcessName) $($_.CPU)" }
     foreach ($proc in $all | Where-Object { $mine -contains $_.ProcessId -and ($_.Name -eq 'nvim.exe' -or $_.Name -eq 'codelldb.exe') }) {
       Write-Host "--- stacks of $($proc.ProcessId) $($proc.Name)"
-      & $cdb -pv -p $proc.ProcessId -y $nvimDir -c '~*k 40; qd' 2>&1 | Where-Object { $_ -match '^\s*[0-9a-f]{2} |Id: ' }
+      if ($proc.Name -eq 'nvim.exe' -and $proc.CommandLine -match 'runner') {
+        & $cdb -pv -p $proc.ProcessId -y $nvimDir -lines -c '!runaway; ~0s; k 80; g; qd' 2>&1 | Select-Object -Last 130
+        & $cdb -pv -p $proc.ProcessId -y $nvimDir -c '~0s; k 80; qd' 2>&1 | Select-Object -Last 90
+      }
     }
-    Write-Host "--- steps"; Get-Content "$st\steps.log" -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }
+    Write-Host "--- steps"; Get-Content "$st\steps.log" -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match 'event_output|config \{') { } else { $_ } } | Select-Object -Last 220
   }
   if (-not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null }
 }
