@@ -791,7 +791,7 @@ function M.wrap(adapter)
           else
             spec.strategy.terminal = "console"
           end
-          if vim.fn.has("win32") == 1 and not vim.env.XYNO_NO_REDIRECT then
+          if vim.fn.has("win32") == 1 then
             spec.context.xyno.stdio = M.capture_output(spec.strategy)
           end
         end
