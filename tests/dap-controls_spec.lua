@@ -118,6 +118,38 @@ describe("step over on an MSVC build (pure)", function()
   end)
 end)
 
+describe("the debuggee's terminal on Windows (pure)", function()
+  -- nvim-dap hands a finished terminal buffer to the next session, and Neovim on Windows dies starting a job
+  -- in one (3 runs of 3 on windows-latest, never with a new buffer)
+  it("finished debuggee terminals are dropped before a launch, running and other ones are kept", function()
+    local DV = require("config.dap_values")
+    local function terminal(cmd, dap_type)
+      local buf = vim.api.nvim_create_buf(false, true)
+      local job = vim.api.nvim_buf_call(buf, function()
+        return vim.fn.jobstart(cmd, { term = true })
+      end)
+      vim.b[buf]["dap-type"] = dap_type
+      return buf, job
+    end
+    local quick = H.is_win and { "cmd.exe", "/c", "echo hi" } or { "true" }
+    local slow = H.is_win and { "cmd.exe", "/c", "ping -n 30 127.0.0.1" } or { "sleep", "30" }
+    local done, done_job = terminal(quick, "codelldb")
+    local other = terminal(quick, nil)
+    local running, job = terminal(slow, "codelldb")
+    vim.fn.jobwait({ done_job }, 10000)
+    DV.drop_finished_terminals(false)
+    H.ok(vim.api.nvim_buf_is_valid(done), "where reuse works the buffer stays")
+    DV.drop_finished_terminals(true)
+    H.not_ok(vim.api.nvim_buf_is_valid(done), "the finished debuggee terminal")
+    H.ok(vim.api.nvim_buf_is_valid(other), "not a debuggee's")
+    H.ok(vim.api.nvim_buf_is_valid(running), "still running")
+    vim.fn.jobstop(job)
+    vim.fn.jobwait({ job }, 10000)
+    vim.api.nvim_buf_delete(running, { force = true })
+    vim.api.nvim_buf_delete(other, { force = true })
+  end)
+end)
+
 local S
 
 local function need()
