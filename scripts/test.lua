@@ -159,6 +159,55 @@ local function kill_tree(obj)
   end
 end
 
+-- Windows has no process groups: what a spec file left running (language servers, debuggees, child nvims)
+-- stayed, and on the hosted runner they used up the desktop heap until no new process could start (exit
+-- 0xC0000142 for every later file). Each spec's nvim goes into a job object that ends with everything in it
+-- when the file is done, as test.sh ends its process group. Returns a function that does so and tells how
+-- many processes were still running; nil where that cannot be had.
+local contain
+if is_win then
+  pcall(function()
+    local ffi = require("ffi")
+    ffi.cdef([[
+      typedef struct {
+        int64_t per_process_time, per_job_time; uint32_t flags; uintptr_t min_set, max_set;
+        uint32_t active_limit; uintptr_t affinity; uint32_t priority, scheduling;
+        uint64_t io[6]; uintptr_t process_memory, job_memory, peak_process, peak_job;
+      } xt_limits;
+      typedef struct { int64_t times[4]; uint32_t faults, total, active, terminated; } xt_account;
+      void *CreateJobObjectA(void *, const char *);
+      int SetInformationJobObject(void *, int, void *, uint32_t);
+      int QueryInformationJobObject(void *, int, void *, uint32_t, uint32_t *);
+      void *OpenProcess(uint32_t, int, uint32_t);
+      int AssignProcessToJobObject(void *, void *);
+      int CloseHandle(void *);
+    ]])
+    local k = ffi.C
+    contain = function(pid)
+      local job = k.CreateJobObjectA(nil, nil)
+      local limits = ffi.new("xt_limits")
+      limits.flags = 0x2000 -- KILL_ON_JOB_CLOSE
+      local proc = k.OpenProcess(0x101, 0, pid) -- PROCESS_SET_QUOTA | PROCESS_TERMINATE
+      local ok = job ~= nil
+        and proc ~= nil
+        and k.SetInformationJobObject(job, 9, limits, ffi.sizeof(limits)) ~= 0
+        and k.AssignProcessToJobObject(job, proc) ~= 0
+      if proc ~= nil then
+        k.CloseHandle(proc)
+      end
+      if not ok then
+        return nil
+      end
+      return function()
+        local account = ffi.new("xt_account")
+        local got = k.QueryInformationJobObject(job, 1, account, ffi.sizeof(account), nil) ~= 0
+        k.CloseHandle(job)
+        return got and account.active or 0
+      end
+    end
+  end)
+end
+
 out_line(
   ("xynovim tests: %d spec file(s), timeout %ds each (portable runner, %s)"):format(
     #specs,
@@ -219,6 +268,7 @@ for _, rel in ipairs(specs) do
   }, function(o)
     code, done = o.code, true
   end)
+  local finish = contain and contain(obj.pid)
   local timed_out, hung = false, false
   while not done do
     vim.wait(500, function()
@@ -243,6 +293,7 @@ for _, rel in ipairs(specs) do
       break
     end
   end
+  local left = finish and finish() or 0
   local secs = math.floor((uv.now() - t0) / 1000)
   local out = table.concat(chunks)
   local res
@@ -271,6 +322,9 @@ for _, rel in ipairs(specs) do
   end
   tot.passed, tot.failed, tot.skipped = tot.passed + p, tot.failed + f, tot.skipped + s
   out_line(("%-7s %s  %d passed, %d failed, %d skipped (%ds)"):format(status, rel, p, f, s, secs))
+  if left > 0 then
+    out_line(("    NOTE: %d process(es) of this file were still running and were ended"):format(left))
+  end
   if hung then
     out_line("    NOTE: nvim did not exit 30 s after the result line and was killed (the result above counts)")
   end
