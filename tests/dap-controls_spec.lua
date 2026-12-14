@@ -183,7 +183,8 @@ local MAIN = table.concat({
   "    let c = b + 1;", -- 9
   "    let d = c + 1;", -- 10
   -- two threads: a pause must not ask which one is meant
-  "    std::thread::spawn(|| std::thread::park());", -- 11
+  -- the second thread has run by the time line 12 is reached: it reported in
+  "    let (up, ready) = std::sync::mpsc::channel(); std::thread::spawn(move || { up.send(()).unwrap(); std::thread::park() }); ready.recv().unwrap();", -- 11
   "    std::thread::sleep(std::time::Duration::from_secs(30));", -- 12
   '    println!("{d}");',
   "}",

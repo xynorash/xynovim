@@ -205,6 +205,8 @@ describe("disassembly view (real codelldb)", function()
     H.eq(row, vim.api.nvim_win_get_cursor(0)[1])
     -- F10 in the view: one instruction, not one line
     H.feed("<F10>")
+    -- an answer about the stop being left can still arrive (seen on macOS): it must not use up "stay here"
+    Dis.follow_frame()
     H.wait_for(function()
       local _, now = current()
       return now and now ~= ip

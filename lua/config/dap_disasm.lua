@@ -146,17 +146,22 @@ local function follow_frame(cb)
   state.ref, state.ip = frame.instructionPointerReference, frame.instructionPointerReference
   state.before, state.count = BEFORE, CHUNK
   M.read(nil, function()
-    -- a step taken in the view keeps the cursor there (nvim-dap moved it to the source line of the stop)
+    -- a step taken in the view keeps the cursor there (nvim-dap moved it to the source line of the stop).
+    -- A read of the frame being left can finish first: the wish is kept for the stop the step ends at
     local win = V.win(view)
-    if state.refocus and win then
-      vim.api.nvim_set_current_win(win)
+    if state.refocus and frame ~= state.refocus then
+      if win then
+        vim.api.nvim_set_current_win(win)
+      end
+      state.refocus = nil
     end
-    state.refocus = nil
     if cb then
       cb()
     end
   end)
 end
+
+M.follow_frame = follow_frame
 
 local function row_at_cursor()
   local win = vim.api.nvim_get_current_win()
@@ -306,8 +311,9 @@ function M.open(cb)
   -- resumed with the cursor in the view (F5, F10, F11 ...): the next stop keeps it there
   local listeners = require("dap").listeners.before
   for _, command in ipairs({ "continue", "next", "stepIn", "stepOut" }) do
-    listeners[command].xyno_disasm = function()
-      state.refocus = vim.api.nvim_get_current_buf() == view.buf
+    listeners[command].xyno_disasm = function(session)
+      -- the frame the program is leaving: still the session's when the request is answered
+      state.refocus = vim.api.nvim_get_current_buf() == view.buf and session.current_frame or nil
     end
   end
   follow_frame(cb)
