@@ -516,14 +516,14 @@ describe("debugging a test through neotest (strategy dap, real codelldb + rust-a
       bp(s0.lines.IN_TEST)
       local nt = require("neotest")
       local nio = require("nio")
-      -- neotest's ids have the platform's separators: the buffer's own name is spelled that way
-      local id = vim.api.nvim_buf_get_name(s0.buf) .. "::tests::adds"
+      -- what <leader>td runs: the test the cursor is in (a path spelled by hand misses neotest's ids on Windows)
+      vim.api.nvim_win_set_cursor(0, { s0.lines.IN_TEST, 4 })
       -- a run started before the adapter discovered the file's tests finds none: retry until the dap session starts
       local ran
       local s
       for _ = 1, 8 do
         nio.run(function()
-          nt.run.run({ id, strategy = "dap" })
+          nt.run.run({ strategy = "dap" })
           ran = true
         end)
         local ok, got = pcall(stopped, 20000)

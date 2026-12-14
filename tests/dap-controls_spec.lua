@@ -121,8 +121,11 @@ end)
 describe("the debuggee's terminal on Windows (pure)", function()
   -- nvim-dap hands a finished terminal buffer to the next session, and Neovim on Windows dies starting a job
   -- in one (3 runs of 3 on windows-latest, never with a new buffer)
-  it("finished debuggee terminals are dropped before a launch, running and other ones are kept", function()
+  it("the debuggee terminals of ended sessions are dropped before a launch, others are kept", function()
     local DV = require("config.dap_values")
+    H.very_lazy()
+    require("lazy").load({ plugins = { "nvim-dap" } })
+    local dap = require("dap")
     local function terminal(cmd, dap_type)
       local buf = vim.api.nvim_create_buf(false, true)
       local job = vim.api.nvim_buf_call(buf, function()
@@ -131,18 +134,27 @@ describe("the debuggee's terminal on Windows (pure)", function()
       vim.b[buf]["dap-type"] = dap_type
       return buf, job
     end
-    local quick = H.is_win and { "cmd.exe", "/c", "echo hi" } or { "true" }
+    local quick = H.is_win and { "cmd.exe", "/c", "echo done" } or { "true" }
     local slow = H.is_win and { "cmd.exe", "/c", "ping -n 30 127.0.0.1" } or { "sleep", "30" }
     local done, done_job = terminal(quick, "codelldb")
     local other = terminal(quick, nil)
+    -- a session that has ended, its program not seen to exit yet; and one that is still debugging
+    local ending = terminal(slow, "codelldb")
     local running, job = terminal(slow, "codelldb")
     vim.fn.jobwait({ done_job }, 10000)
-    DV.drop_finished_terminals(false)
-    H.ok(vim.api.nvim_buf_is_valid(done), "where reuse works the buffer stays")
-    DV.drop_finished_terminals(true)
-    H.not_ok(vim.api.nvim_buf_is_valid(done), "the finished debuggee terminal")
+    local sessions = dap.sessions
+    dap.sessions = function()
+      return { { term_buf = nil, children = { { term_buf = running, children = {} } } } }
+    end
+    DV.drop_old_terminals(false)
+    local untouched = vim.api.nvim_buf_is_valid(done)
+    DV.drop_old_terminals(true)
+    dap.sessions = sessions
+    H.ok(untouched, "where reuse works the buffer stays")
+    H.not_ok(vim.api.nvim_buf_is_valid(done), "the terminal of an ended session")
+    H.not_ok(vim.api.nvim_buf_is_valid(ending), "the one whose program is still going down")
     H.ok(vim.api.nvim_buf_is_valid(other), "not a debuggee's")
-    H.ok(vim.api.nvim_buf_is_valid(running), "still running")
+    H.ok(vim.api.nvim_buf_is_valid(running), "a live session's")
     vim.fn.jobstop(job)
     vim.fn.jobwait({ job }, 10000)
     vim.api.nvim_buf_delete(running, { force = true })
