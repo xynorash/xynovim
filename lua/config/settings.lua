@@ -269,6 +269,17 @@ local SECTIONS = {
           end,
         },
       },
+      choice({
+        id = "code_lens",
+        var = "code_lens",
+        values = { "gutter", "full", "off" },
+        default = "gutter",
+        label = "Run / debug lenses",
+        help = "Gutter icons, full-line lenses too, or none (:XynoCodeLens).",
+        apply = function(v)
+          quietly("XynoCodeLens " .. v)
+        end,
+      }),
     },
   },
   {
@@ -459,6 +470,55 @@ local SECTIONS = {
         label = "Agent snapshot timeout",
         help = "Milliseconds to wait for the pre-request history snapshot.",
       }),
+      on_unless_false({
+        id = "claude_config",
+        var = "claude_config",
+        label = "Share claude config",
+        help = "The sandboxed claude reads your settings, without secrets.",
+        restart = true,
+      }),
+      {
+        id = "session_agent",
+        var = "session_agent",
+        kind = "string",
+        default = "claude",
+        label = "Session agent",
+        help = "The agent a new session runs (:AgentSessions).",
+        read = function(v)
+          return type(v) == "string" and v ~= "" and v or "claude"
+        end,
+        write = function(v)
+          return v ~= "" and v or nil
+        end,
+      },
+      {
+        id = "agents",
+        var = "agents",
+        kind = "table",
+        default = {},
+        label = "Other agents",
+        help = 'JSON: {"codex": {"cmd": ["codex"]}}.',
+        read = function(v)
+          return type(v) == "table" and v or {}
+        end,
+        write = function(v)
+          return next(v) ~= nil and v or nil
+        end,
+      },
+      {
+        id = "session_worktrees",
+        var = "session_worktrees",
+        kind = "string",
+        default = "",
+        label = "Session worktrees",
+        help = "Folder for worktree sessions (empty: in the data dir).",
+        read = function(v)
+          return type(v) == "string" and v or ""
+        end,
+        write = function(v)
+          return v ~= "" and v or nil
+        end,
+      },
     },
   },
   {
