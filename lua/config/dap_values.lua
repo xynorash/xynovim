@@ -374,6 +374,27 @@ function M.settle_terminal(term_buf)
   end
 end
 
+--- nvim-dap starts the next session's program in the finished terminal buffer of an earlier one. On Windows that
+--- takes Neovim down (access violation: 0.12.5 in 3 runs of 3, 0.13.0 in 1 of 3, on windows-latest, within ten
+--- sessions; never with a new buffer), so the finished ones are deleted before a launch: nvim-dap then makes a
+--- new one. The output stays readable until that next launch, as with the reused buffer.
+function M.drop_finished_terminals(windows)
+  if windows == nil then
+    windows = vim.fn.has("win32") == 1
+  end
+  if not windows then
+    return
+  end
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[buf]["dap-type"] and vim.bo[buf].buftype == "terminal" then
+      local channel = vim.bo[buf].channel
+      if channel == 0 or vim.fn.jobwait({ channel }, 0)[1] ~= -1 then
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      end
+    end
+  end
+end
+
 --- Close nvim-dap-ui when the user ends the session (dap.terminate / <leader>dt). A program that ends by
 --- itself keeps the UI open: its output lives in the Console pane. The UI closes while the session still
 --- lives, and its terminal takes its new size before the program is ended (`settle_terminal` above).
@@ -406,6 +427,10 @@ function M.setup()
     body.scopes = M.calm_scopes(body.scopes)
   end
   M.close_ui_on_terminate()
+  dap.listeners.on_config["xynovim_terminals"] = function(config)
+    M.drop_finished_terminals()
+    return config
+  end
   dap.listeners.before.stackTrace["xynovim_frames"] = function(session, err, body)
     if err or not body or not rust_session(session) then
       return
