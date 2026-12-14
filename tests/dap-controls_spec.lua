@@ -55,6 +55,54 @@ describe("step bar (pure)", function()
   end)
 end)
 
+describe("step over on an MSVC build (pure)", function()
+  local C2 = require("config.dap_controls")
+  local function session(line, reason)
+    local stepped = {}
+    local s = {
+      stopped_thread_id = 1,
+      xyno_stop_reason = reason or "step",
+      current_frame = { name = "a::count", line = line, source = { path = "main.rs" } },
+      _step = function(self, what)
+        stepped[#stepped + 1] = what
+        C2.note_step(self, {}, true) -- what the request wrapper does
+      end,
+    }
+    return s, stepped
+  end
+
+  --- A step from line 6 that ends on `line`: how often it is repeated (the adapter stops there every time).
+  local function repeats(line, reason, arguments, windows)
+    local s, stepped = session(6, reason)
+    C2.note_step(s, arguments or {}, windows ~= false)
+    s.current_frame = { name = "a::count", line = line, source = { path = "main.rs" } }
+    for _ = 1, 500 do
+      local before = #stepped
+      C2.finish_line_step(s)
+      vim.wait(20, function()
+        return #stepped > before
+      end, 1)
+      if #stepped == before then
+        break
+      end
+    end
+    return #stepped, stepped
+  end
+
+  it("goes on while the step ends on the line it started on, and not for ever", function()
+    local n, stepped = repeats(6)
+    H.eq(100, n)
+    H.eq("next", stepped[1])
+  end)
+
+  it("stops on another line, a breakpoint, an instruction step, and where lines are stepped whole", function()
+    H.eq(0, repeats(7))
+    H.eq(0, repeats(6, "breakpoint"))
+    H.eq(0, repeats(6, "step", { granularity = "instruction" }))
+    H.eq(0, repeats(6, "step", {}, false))
+  end)
+end)
+
 local S
 
 local function need()
@@ -75,7 +123,9 @@ local MAIN = table.concat({
   "    let b = double(a);", -- 8
   "    let c = b + 1;", -- 9
   "    let d = c + 1;", -- 10
-  "    std::thread::sleep(std::time::Duration::from_secs(30));", -- 11
+  -- two threads: a pause must not ask which one is meant
+  "    std::thread::spawn(|| std::thread::park());", -- 11
+  "    std::thread::sleep(std::time::Duration::from_secs(30));", -- 12
   '    println!("{d}");',
   "}",
   "",
@@ -197,6 +247,18 @@ describe("debug keys and step bar (real codelldb)", function()
 
   it("F6 pauses a running program, S-F5 stops it and the bar goes", function()
     local dap = start()
+    -- stop once with both threads alive: the session then knows two, and must still not ask which to pause
+    vim.api.nvim_win_set_cursor(0, { 12, 0 })
+    press("<F9>")
+    press("<F5>")
+    at(12)
+    local listed
+    dap.session():update_threads(function()
+      listed = true
+    end) -- what the stack panel does when it lists them
+    H.wait_for(function()
+      return listed and vim.tbl_count(dap.session().threads) > 1
+    end, 10000, "two threads")
     press("<F5>") -- runs into the 30 s sleep
     H.wait_for(function()
       local s = dap.session()
@@ -207,11 +269,20 @@ describe("debug keys and step bar (real codelldb)", function()
       win = bar_windows()[1]
       return win and bar_text(win):find("Running", 1, true)
     end, 5000, "no running bar")
+    vim.wait(500) -- the second thread is up
+    local asked
+    local select = vim.ui.select
+    vim.ui.select = function(_, opts)
+      asked = opts.prompt or true
+    end
     press("<F6>")
-    H.wait_for(function()
+    local ok, err = pcall(H.wait_for, function()
       local s = dap.session()
       return s and s.stopped_thread_id
     end, 20000, "F6 to pause")
+    vim.ui.select = select
+    H.eq(nil, asked, "F6 asked a question")
+    assert(ok, err)
     press("<S-F5>")
     H.wait_for(function()
       return dap.session() == nil
