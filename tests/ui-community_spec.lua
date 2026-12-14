@@ -1734,6 +1734,18 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
             end
             io.stdout:write("PROBE screen " .. table.concat(line) .. "\n")
           end
+          io.stdout:write("PROBE env clip=" .. vim.inspect(vim.g.clipboard and vim.g.clipboard.name) .. " TMUX=" .. tostring(vim.env.TMUX) .. " SSH=" .. tostring(vim.env.SSH_CONNECTION) .. "\n")
+          local t0 = vim.uv.now()
+          local late = pcall(eventually, function()
+            return find("Run")
+          end, 120000, "lens late")
+          io.stdout:write(("PROBE late lens=%s after %d more ms status=%s\n"):format(tostring(late), vim.uv.now() - t0, tostring(require("xyno_rust.lsp_status").component())))
+          local lf = io.open(vim.lsp.log.get_filename and vim.lsp.log.get_filename() or vim.lsp.get_log_path(), "rb")
+          if lf then
+            local text = lf:read("*a")
+            lf:close()
+            io.stdout:write("PROBE lsplog " .. text:sub(-4000):gsub("\n", " | ") .. "\n")
+          end
           error("no lens")
         end
         H.ok(find("▶") and find("⚙"), "nerd mode keeps the symbols")

@@ -14,12 +14,19 @@ function Run-Spec($name, $spec, $secs) {
     if (Select-String -Path "$st\out.log" -Pattern 'XYNO_RESULT' -Quiet) { Start-Sleep -Seconds 5; break }
   }
   if (-not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null }
-  Get-Content "$st\out.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'FAIL|XYNO_RESULT|PROBE (lens|clients|status)|lens above'
+  Get-Content "$st\out.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'FAIL|XYNO_RESULT|PROBE (lens|clients|status|env|late|lsplog)'
 }
-if ($env:VARIANT -ne 'current') {
+if ($env:VARIANT -like 'nextlock*') {
+  Copy-Item .github/probe/next-lock.json lazy-lock.json -Force
+  nvim --headless "+Lazy! restore" +qa
+} elseif ($env:VARIANT -like 'cliponly*') {
+  Copy-Item .github/probe/cliponly-lock.json lazy-lock.json -Force
+  nvim --headless "+Lazy! restore" +qa
+} elseif ($false) {
   Copy-Item ".github/probe/$($env:VARIANT)-lock.json" lazy-lock.json -Force
   nvim --headless "+Lazy! restore" +qa
 }
 Select-String -Path lazy-lock.json -Pattern 'xyno-rust|xyno-clipboard'
-Run-Spec 'lens1' 'tests/ui-community_spec.lua' 420
-Run-Spec 'lens2' 'tests/ui-community_spec.lua' 420
+Run-Spec 'lens1' 'tests/ui-community_spec.lua' 480
+Run-Spec 'lens2' 'tests/ui-community_spec.lua' 480
+Run-Spec 'lens3' 'tests/ui-community_spec.lua' 480
