@@ -666,7 +666,15 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
         )
       end, 5000, "the completion menu for " .. keys)
       if explicit then
-        lua([[require("blink.cmp.completion.list").select(1)]])
+        if explicit == "as the menu redraws" then
+          -- a redraw of the menu (no cursor movement) and the choice within 10 ms of it, the timer of the
+          -- first firing before Neovim looks for CursorMovedI: the menu closed and Enter was a new line
+          lua([[require("blink.cmp.completion.trigger").suppress_events_for_callback(function() end)
+            require("blink.cmp.completion.list").select(1)
+            vim.wait(50)]])
+        else
+          lua([[require("blink.cmp.completion.list").select(1)]])
+        end
         -- the menu is redrawn around the inserted preview (slower on the macOS runner): Enter goes to the
         -- menu only while it is open with the chosen item
         vim.wait(600)
@@ -709,6 +717,10 @@ describe("<CR> and a completion you did not choose (was: a fuzzy preselect was i
 
   it("an item you moved to is taken whatever you typed", function()
     H.eq({ "alphabet_soup", "alphabet_soup" }, typed("abt", true))
+  end)
+
+  it("an item chosen right as the menu redraws is taken too", function()
+    H.eq({ "alphabet_soup", "alphabet_soup" }, typed("abt", "as the menu redraws"))
   end)
 
   it("in a comment or a string only an explicit choice is taken", function()

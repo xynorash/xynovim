@@ -10,6 +10,7 @@ Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust
 
 - Agent sessions could leave a change out of the review: the private git index was a copy with a new time, so git no longer doubted an entry of the same size written in the same second (seen on macOS). The copy keeps the index's time.
 - Agent sessions on Windows: a save in a subdirectory was listed as the agent's, and a worktree session's directory was spelled with both separators.
+- A completion chosen within 10 ms of a redraw of the menu could close the menu, so `<CR>` was a new line (seen on the Windows and macOS runners): a timer of blink.cmp cleared the flag of the next change. `lua/config/blink_events.lua` keeps each timer to its own change.
 - Saving `Cargo.toml` without `cargo-machete` installed raised `Error running cargo-machete: ENOENT`; the linter is now skipped there.
 
 ### Agent sessions

@@ -63,6 +63,18 @@ return {
   -- never inside strings or comments.
   {
     "saghen/blink.cmp",
+    -- a timer of blink's own must not close the menu on the item you just chose (config/blink_events.lua)
+    init = function()
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "LazyLoad",
+        callback = function(ev)
+          if ev.data == "blink.cmp" then
+            require("config.blink_events").install()
+            return true
+          end
+        end,
+      })
+    end,
     opts = {
       -- <CR> takes a completion you chose, or one that starts with what you typed; see config.ux.enter_accepts
       keymap = {
