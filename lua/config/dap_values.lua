@@ -374,23 +374,31 @@ function M.settle_terminal(term_buf)
   end
 end
 
---- nvim-dap starts the next session's program in the finished terminal buffer of an earlier one. On Windows that
---- takes Neovim down (access violation: 0.12.5 in 3 runs of 3, 0.13.0 in 1 of 3, on windows-latest, within ten
---- sessions; never with a new buffer), so the finished ones are deleted before a launch: nvim-dap then makes a
---- new one. The output stays readable until that next launch, as with the reused buffer.
-function M.drop_finished_terminals(windows)
+--- nvim-dap starts the next session's program in the terminal buffer of an earlier one. On Windows that takes
+--- Neovim down (access violation: 0.12.5 in 3 runs of 3, 0.13.0 in 1 of 3, on windows-latest, within ten
+--- sessions; never with a new buffer), so the terminals no live session owns are deleted before a launch:
+--- nvim-dap then makes a new one. The output stays readable until that next launch, as with the reused buffer.
+--- Also one whose program has not been seen to exit yet: it is handed over once it has.
+function M.drop_old_terminals(windows)
   if windows == nil then
     windows = vim.fn.has("win32") == 1
   end
   if not windows then
     return
   end
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.b[buf]["dap-type"] and vim.bo[buf].buftype == "terminal" then
-      local channel = vim.bo[buf].channel
-      if channel == 0 or vim.fn.jobwait({ channel }, 0)[1] ~= -1 then
-        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  local live = {}
+  local function own(sessions)
+    for _, session in pairs(sessions or {}) do
+      if session.term_buf then
+        live[session.term_buf] = true
       end
+      own(session.children)
+    end
+  end
+  own(require("dap").sessions())
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.b[buf]["dap-type"] and vim.bo[buf].buftype == "terminal" and not live[buf] then
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
     end
   end
 end
@@ -428,7 +436,7 @@ function M.setup()
   end
   M.close_ui_on_terminate()
   dap.listeners.on_config["xynovim_terminals"] = function(config)
-    M.drop_finished_terminals()
+    M.drop_old_terminals()
     return config
   end
   dap.listeners.before.stackTrace["xynovim_frames"] = function(session, err, body)

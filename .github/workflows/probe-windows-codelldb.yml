@@ -43,7 +43,7 @@ jobs:
           $env:PROBE_DIR = "$ws/probe"
           $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
-          foreach ($spec in 'logpoint', 'logpoint', 'logpoint', 'restart', 'neotest') {
+          foreach ($spec in 'logpoint', 'logpoint', 'logpoint', 'logpoint', 'restart') {
             $env:XYNO_SPEC = "$ws/probe/$spec.lua"
             $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "s.out" -RedirectStandardError "s.err"
             if (-not $proc.WaitForExit(400000)) { $proc.Kill(); Write-Host "HUNG" }
