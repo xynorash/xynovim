@@ -37,8 +37,13 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
       - name: Bootstrap
         run: scripts\bootstrap.ps1
-      - name: Debugger specs
-        run: scripts\test.ps1 --timeout 400 -v debug-values debug-types dap-controls dap-memory debug-async dap-neotest-coverage layout-narrow
-      - name: Debugger specs again
-        if: always()
-        run: scripts\test.ps1 --timeout 400 -v debug-values dap-controls dap-memory debug-types debug-async
+      - name: Step over, traced
+        run: |
+          $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
+          $env:PROBE_DIR = "$ws/probe"
+          $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
+          New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
+          $env:XYNO_SPEC = "$ws/probe/step.lua"
+          $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "s.out" -RedirectStandardError "s.err"
+          if (-not $proc.WaitForExit(300000)) { $proc.Kill(); Write-Host "HUNG" }
+          Get-Content s.out, s.err | Where-Object { $_ -match 'PROBE|XYNO_RESULT|FAIL' } | ForEach-Object { Write-Host $_ }
