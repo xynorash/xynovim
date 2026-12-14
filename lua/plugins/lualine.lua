@@ -9,6 +9,8 @@ return {
     -- narrow windows: components drop by priority (config/ui.lua PRIORITY); the file name, the
     -- server state and the mode never do
     ui.lualine(opts)
+    -- a line that does not fit is rebuilt with less in it; the file name is never cut
+    require("config.statusline_fit").install()
     if ui.ascii_active() then
       opts.options = opts.options or {}
       opts.options.section_separators = ""

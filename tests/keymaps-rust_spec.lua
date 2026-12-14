@@ -1116,8 +1116,11 @@ describe("rust_assist", function()
     H.eq({}, g)
   end)
 
-  it("20. <leader>rT flips excludeTests, sends didChangeConfiguration and notifies", function()
+  -- Find usages drops nothing: rust-analyzer returns imports and test code too, and <leader>rT only hides the
+  -- usages in tests from the grouped view, which keeps counting them and says so.
+  it("20. <leader>rT hides usages in tests from the view; the server keeps returning them", function()
     H.eq("Toggle tests in find usages", mp("<leader>rT").desc)
+    local nav = require("xyno_rust.rust_nav")
     local n = notifications()
     local sent = {}
     local c = S.client
@@ -1127,21 +1130,22 @@ describe("rust_assist", function()
       return orig_notify(self, method, params)
     end)
     local refs = c.settings["rust-analyzer"].references
-    local start = refs.excludeTests
+    H.not_ok(nav.hidden.tests, "shown by default")
     mp("<leader>rT").callback()
-    H.eq(not start, refs.excludeTests)
-    H.eq("workspace/didChangeConfiguration", sent[1].method)
-    H.eq(c.settings, sent[1].params.settings)
-    H.eq("find usages: tests " .. (refs.excludeTests and "excluded" or "included"), n[1].msg)
+    H.eq(true, nav.hidden.tests)
+    H.eq("find usages: usages in tests are hidden (still counted)", n[1].msg)
+    H.eq(false, refs.excludeTests, "the server is not told to drop them")
     mp("<leader>rT").callback()
-    H.eq(start, refs.excludeTests)
-    H.eq("find usages: tests " .. (start and "excluded" or "included"), n[2].msg)
+    H.not_ok(nav.hidden.tests)
+    H.eq("find usages: usages in tests are shown", n[2].msg)
+    H.eq(0, #sent, "no didChangeConfiguration")
   end)
 
-  it("20. references of `used` go 2 -> 3 when tests are included (import stays excluded)", function()
+  it("20. usages of `used`: the import and the test are returned, grouped and counted, also when hidden", function()
     local c = S.client
     local refs = c.settings["rust-analyzer"].references
-    H.eq(true, refs.excludeTests, "default: tests excluded")
+    H.eq(false, refs.excludeTests, "default: tests included")
+    H.eq(false, refs.excludeImports, "default: imports included")
     local l = find("pub fn used")
     local col = lines()[l]:find("used", 1, true) - 1
     local function count()
@@ -1152,17 +1156,48 @@ describe("rust_assist", function()
       }, 20000, S.buf)
       return res and res.result and #res.result or -1
     end
+    -- the declaration, the call in main, `use super::used;` and the call in the #[test]
     H.wait_for(function()
-      return count() == 2
-    end, 60000, "2 references with tests excluded")
+      return count() == 4
+    end, 60000, "4 references")
+    local nav = require("xyno_rust.rust_nav")
+    local function view()
+      vim.api.nvim_win_set_cursor(0, { l, col })
+      local got
+      nav.all_usages({
+        pick = function(items, popts, summary)
+          got = { items = items, title = popts.title, summary = summary }
+        end,
+      })
+      H.wait_for(function()
+        return got
+      end, 20000, "grouped usages")
+      return got
+    end
+    local all = view()
+    H.eq("3 usage(s) in 1 file(s): code 1, tests 2", all.summary)
+    H.eq(
+      { "code", "tests", "tests" },
+      vim.tbl_map(function(i)
+        return i.group
+      end, all.items)
+    )
     mp("<leader>rT").callback()
-    H.wait_for(function()
-      return count() == 3
-    end, 60000, "3 references with tests included")
+    local some = view()
     mp("<leader>rT").callback()
-    H.wait_for(function()
-      return count() == 2
-    end, 60000, "2 references again")
+    H.eq("3 usage(s) in 1 file(s): code 1; hidden: tests 2", some.summary)
+    H.eq(1, #some.items)
+  end)
+
+  it("20. gr is the grouped view in a Rust buffer, with the declaration first", function()
+    H.eq("References", mp("gr").desc)
+    local nav = require("xyno_rust.rust_nav")
+    local asked
+    stub(nav, "all_usages", function(o)
+      asked = o
+    end)
+    mp("gr").callback()
+    H.eq({ jump_single = true, declaration = true }, asked)
   end)
 end)
 

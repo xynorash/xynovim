@@ -387,7 +387,7 @@ describe("right-click menu PopUp.Rust", function()
       by[it.name:gsub("\\", "")] = it.mappings.n.rhs
     end
     H.match(by["Rename"], "lua vim.lsp.buf.rename()", true)
-    H.match(by["Find Usages"], "lua Snacks.picker.lsp_references()", true)
+    H.match(by["Find Usages"], "lua require('config.rust_assist').references()", true)
     local suffix = {
       ["Actions ..."] = "ra",
       ["Extract Variable"] = "rv",

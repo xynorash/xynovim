@@ -19,6 +19,9 @@ found so far are fixed (listed at the end).
 | Test helpers | `harness` | |
 | Island Dark theme (`colors/`, `lua/island/*`, `plugin/after/*`, `tools/icls2nvim.py`, lualine theme) | `theme-island` | colours written out literally; converter tested on a synthetic `.icls` rebuilt from the palette; load time printed, not asserted |
 | Global keymaps (`config/keymaps.lua`, diffview/coverage/99/harpoon/dap keys, which-key groups, key uniqueness) | `keymaps-global` | |
+| Statusline that keeps the file name (`statusline_fit.lua`) | `statusline-fit` | the real lualine in an embedded child, read from the screen grid; nvim-navic's symbols are stubbed |
+| Run current target and the run terminal keys (`<leader>r.`) | `run-current` | real cargo and terminal; target choice and error parsing are covered in the xyno-rust.nvim repository |
+| Gutter run / debug icons (`gutter_run.lua`) | `gutter-run` | real rust-analyzer, clicked with the mouse; the runnables' commands are stubbed |
 | Rust keymaps (`<leader>r*`, `rust_assist.lua`, the `rust_nav` keys, `after/ftplugin/rust.lua`) | `keymaps-rust` | real rust-analyzer for rv, rh, rw, rT; the rest stubbed; the rust_nav module itself is covered in the xyno-rust.nvim repository |
 | `:RustContext` consumers (`plugins/rustaceanvim.lua` server.settings, `plugins/bacon-ls.lua`) and the live bacon-ls half; the module itself is covered in the xyno-rust.nvim repository | `rust-context` | live apply on one workspace |
 | The `<leader>rN` map of `:RustRoutes`; `routes` is the small hermetic sample spec of the runner specs (the route module is covered in the xyno-rust.nvim repository) | `routes`, `rust-routes` | |

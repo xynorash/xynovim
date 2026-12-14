@@ -89,10 +89,13 @@ describe("second-round Rust IDE features", function()
       vim.wait(2000, function()
         return got ~= nil
       end)
+      -- the call in main sits inside println!: found once the standard library is loaded
+      local complete = got and got.summary:find("code", 1, true) ~= nil
+      got = complete and got or nil
       return got
     end, 90000, "usages")
-    H.ok(#got.items >= 1)
-    H.match(got.summary, "usage(s) in 1 file(s)", true)
+    -- the call in main, and the `use` and the call in the #[cfg(test)] module
+    H.eq("3 usage(s) in 1 file(s): code 1, tests 2", got.summary)
     H.eq("code", got.items[1].group)
   end)
 
@@ -158,6 +161,9 @@ describe("second-round Rust IDE features", function()
   it("rust-analyzer's own code lens offers Run / Debug titles over `fn main` (what the click handler maps)", function()
     need_dev()
     local s = session()
+    -- the Run / Debug lines are optional here (gutter icons are the default, config/gutter_run.lua)
+    vim.g.xynovim_code_lens = "full"
+    vim.cmd("XynoCodeLens full")
     local L = require("xyno_rust.lens_click")
     local entries = H.wait_for(function()
       local e = vim.lsp.codelens.get({ bufnr = s.buf })

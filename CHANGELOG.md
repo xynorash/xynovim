@@ -17,6 +17,15 @@ All notable changes to this config are documented here.
 - Clippy's machine-applicable fixes exist now, in `<leader>ca` and in `:RustFixAll`. With `relatedInformation` bacon-ls sent none. rustc counts columns in characters and bacon-ls passed them on as UTF-16 positions, so a fix on a line with an emoji would have cut into its neighbours: the edit guard converts them.
 - Both need the xyno-rust.nvim with `xyno_rust.live_check`; with an older one the previous settings are used.
 
+### Everyday Rust editing (branch `imp/ux`; needs xyno-rust.nvim `imp/ux`, whose pin has to move with it)
+
+- **Find usages drops nothing.** rust-analyzer ran with `references.excludeImports` / `excludeTests` on, so `gr` and `<leader>rU` silently left out `use` lines and test code and reported too small a count. Both are off now. `gr` in a Rust buffer is the grouped view (declaration first, one usage elsewhere is jumped to); tests are recognised from the syntax tree (`#[cfg(test)]`, `#[test]`, test-only files); `<leader>rT`, `<a-x>` and `<a-o>` hide tests or imports from the view, which keeps counting them and says so.
+- **The statusline never cuts the file name** (`lua/config/statusline_fit.lua`, spec `statusline-fit`): at 93 columns a nested breadcrumb pushed it off.
+- **Targets** (`<leader>rX`): the current file's target first and run before the rest; `<leader>r.` runs it, or repeats the last run; the run terminal has rerun, stop and errors-to-quickfix keys, shown on its window (spec `run-current`).
+- **File tree**: 24 to 40 columns by the editor's width (it was 40 of 93), closes on open below 120 columns, names the project folder instead of its path.
+- **Run / test / debug icons in the gutter** (`lua/config/gutter_run.lua`, spec `gutter-run`), clickable; rust-analyzer's full-line `Run | Debug` lenses are optional (`:XynoCodeLens`).
+- **Line numbers**: the relative distance can count wrapped screen lines (`wrapped`); a mark no longer hides the breakpoint, stopped arrow or diagnostic sign; with relative numbers a `j` / `k` on a 40k-line file cost 1.3 to 1.4 ms more than without, now 0.3 to 0.5 ms (Neovim 0.12.5 and 0.13.0, loaded machine, same script before and after).
+
 ### Known gaps fixed
 
 - The entries of `docs/KNOWN_ISSUES.md` under "Fixed since the last version of this list" that start with Keys, Diagnostics and tests, Rust projects, and Editing and UI; each has a spec in `tests/known-issues_spec.lua`.

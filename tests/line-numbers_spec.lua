@@ -366,7 +366,7 @@ describe("what shares the gutter keeps working", function()
     H.ok(ratio >= 4.5, ("on the stopped band: %.2f:1"):format(ratio))
   end)
 
-  it("a mark on the stopped line (drawn instead of the DapStopped sign): the numbers stay bright", function()
+  it("a mark on the stopped line keeps the DapStopped arrow beside it, and the numbers stay bright", function()
     local c = start()
     c:file(20, 1)
     local r = c:lua([[
@@ -381,7 +381,8 @@ describe("what shares the gutter keeps working", function()
       end
       return { stopped = eval(7), plain = eval(8) }
     ]])
-    H.match(r.stopped.str, "^a ", false)
+    local arrow = c:lua([[return vim.fn.strcharpart(vim.fn.sign_getdefined("DapStopped")[1].text, 0, 1)]])
+    H.eq(arrow .. "a", vim.fn.strcharpart(r.stopped.str, 0, 2), "the arrow and the mark")
     H.has(r.stopped.groups, "XynoLineNrStopped")
     H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrAbs"), "absolute number not dim")
     H.not_ok(vim.tbl_contains(r.stopped.groups, "XynoLineNrBelow"), "distance not dim")
@@ -395,6 +396,36 @@ describe("what shares the gutter keeps working", function()
       return vim.tbl_map(function(h) return h.group end, e.highlights)
     ]])
     H.not_ok(vim.tbl_contains(after, "XynoLineNrStopped"))
+  end)
+
+  it("a mark does not hide the breakpoint or a diagnostic on its line: both are drawn", function()
+    local c = start()
+    c:file(20, 1)
+    c:lua([[
+      require("lazy").load({ plugins = { "nvim-dap" } })
+      vim.api.nvim_win_set_cursor(0, { 4, 0 })
+      require("dap").toggle_breakpoint()
+      vim.api.nvim_buf_set_mark(0, "b", 4, 0, {})
+      local ns = vim.api.nvim_create_namespace("signs_spec")
+      vim.diagnostic.set(ns, 0, { { lnum = 8, col = 0, message = "boom", severity = vim.diagnostic.severity.ERROR } })
+      vim.api.nvim_buf_set_mark(0, "c", 9, 0, {})
+      vim.api.nvim_buf_set_mark(0, "d", 12, 0, {})
+      vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    ]])
+    local dot = c:lua([[return vim.fn.strcharpart(vim.fn.sign_getdefined("DapBreakpoint")[1].text, 0, 1)]])
+    local g
+    H.wait_for(function()
+      g = c:gutter(14)
+      return g[4]:find("b", 1, true) and g[9]:find("c", 1, true) and g[12]:find("d", 1, true)
+    end, 8000, "marks drawn")
+    H.eq(dot .. "b", vim.fn.strcharpart(g[4], 0, 2), "breakpoint and mark")
+    local err = c:lua(
+      [[return vim.fn.strcharpart(
+      vim.api.nvim_buf_get_extmarks(0, -1, { 8, 0 }, { 8, -1 }, { type = "sign", details = true })[1][4].sign_text, 0, 1)]]
+    )
+    H.eq(err .. "c", vim.fn.strcharpart(g[9], 0, 2), "diagnostic and mark")
+    H.eq("d ", vim.fn.strcharpart(g[12], 0, 2), "a mark alone is as before")
+    H.eq(both(9, 8):sub(3, -3), vim.fn.strcharpart(g[9], 2, 10), "the numbers did not move")
   end)
 
   it("coverage signs", function()
@@ -944,7 +975,7 @@ describe("command and keys", function()
     local c = start()
     c:file(200, 6)
     H.eq(
-      { "both", "hybrid", "relative", "absolute", "interval", "off", "cycle", "toggle", "status", "reset" },
+      { "both", "hybrid", "relative", "absolute", "interval", "off", "cycle", "toggle", "wrapped", "status", "reset" },
       c:lua("return vim.fn.getcompletion('XynoLineNumbers ', 'cmdline')")
     )
     H.eq({ "relative", "reset" }, c:lua("return vim.fn.getcompletion('XynoLineNumbers re', 'cmdline')"))
@@ -1146,5 +1177,153 @@ describe("checkhealth", function()
     H.match(text, "mode: both", true)
     H.match(text, "statuscolumn wraps LazyVim's", true)
     vim.cmd("silent! close")
+  end)
+end)
+
+-- Relative distance in screen lines (`wrapped`, as Zed's wrapped relative numbers): every screen row of a
+-- wrapped line has its own distance, and a counted j / k moves that many screen lines.
+describe("wrapped screen lines as the relative distance", function()
+  local long = string.rep("word ", 24) -- 120 cells: three rows beside a 14-cell gutter in 60 columns
+  local lines = { "first", long, "third", "fourth", "fifth" }
+
+  local function wrapped(cmd)
+    local c = start({ cols = 60, cmd = { cmd or "lua vim.g.xynovim_line_numbers = { wrapped = true }" } })
+    c:file(lines, 1)
+    c:cmd("setlocal wrap")
+    return c
+  end
+
+  local function cont(rel)
+    return "  " .. string.rep(" ", 6) .. " " .. padl(rel, 2) .. "   "
+  end
+
+  local function wait_gutter(c, want)
+    local got
+    H.wait_for(function()
+      got = c:gutter(#want)
+      return vim.deep_equal(want, got)
+    end, 4000)
+    H.eq(want, got)
+  end
+
+  it("numbers every screen row from the cursor's, also while it moves inside a wrapped line", function()
+    local c = wrapped()
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), both(3, 4), both(4, 5) })
+    c:input("gj") -- onto line 2
+    wait_gutter(c, { both(1, 1), both(2, "▸"), cont(1), cont(2), both(3, 3) })
+    c:input("gj") -- its second row: the line number of the cursor does not change
+    wait_gutter(c, { both(1, 2), both(2, 1), cont("▸"), cont(1), both(3, 2) })
+    c:input("gj")
+    wait_gutter(c, { both(1, 3), both(2, 2), cont(1), cont("▸"), both(3, 1) })
+    c:input("gk")
+    wait_gutter(c, { both(1, 2), both(2, 1), cont("▸"), cont(1), both(3, 2) })
+  end)
+
+  it("a counted j / k moves that many screen lines; a virtual line is not one", function()
+    local c = wrapped()
+    c:lua([[
+      vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("v"), 1, 0,
+        { virt_lines = { { { "a virtual line" } } } })
+    ]])
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), string.rep(" ", 14), both(3, 4) })
+    c:input("4j")
+    H.wait_for(function()
+      return c:lua("return vim.api.nvim_win_get_cursor(0)[1]") == 3
+    end, 4000, "4j reaches the line numbered 4")
+    c:input("2k")
+    H.wait_for(function()
+      return c:lua("return vim.api.nvim_win_get_cursor(0)[1]") == 2
+    end, 4000, "2k goes back up into the wrapped line")
+    H.eq(1, c:lua("return math.floor((vim.fn.virtcol('.') - 1) / (vim.api.nvim_win_get_width(0) - 14))"))
+  end)
+
+  it("off by default; :XynoLineNumbers wrapped switches it and gives j / k back", function()
+    local c = wrapped("lua vim.g.xynovim_line_numbers = {}")
+    local before = c:lua([[return { vim.fn.maparg("j", "n"), vim.fn.maparg("k", "x") }]])
+    wait_gutter(c, { both(1, "▸"), both(2, 1), string.rep(" ", 14), string.rep(" ", 14), both(3, 2) })
+    c:cmd("XynoLineNumbers wrapped")
+    wait_gutter(c, { both(1, "▸"), both(2, 1), cont(2), cont(3), both(3, 4) })
+    H.eq("gj", c:lua([[return vim.fn.maparg("j", "n")]]))
+    c:cmd("XynoLineNumbers wrapped")
+    wait_gutter(c, { both(1, "▸"), both(2, 1), string.rep(" ", 14), string.rep(" ", 14), both(3, 2) })
+    H.eq(before, c:lua([[return { vim.fn.maparg("j", "n"), vim.fn.maparg("k", "x") }]]))
+  end)
+
+  it("is part of the saved choice, and counts screen lines in hybrid and relative too", function()
+    local c = wrapped("lua vim.g.xynovim_line_numbers = {}")
+    c:cmd("XynoLineNumbers wrapped")
+    c:cmd("XynoLineNumbers hybrid")
+    wait_gutter(c, { one(1), one(1), "  " .. padl(2, 9) .. "   ", "  " .. padl(3, 9) .. "   ", one(4) })
+    c:stop()
+    local d = start({ cols = 60, keep_state = true })
+    d:file(lines, 1)
+    d:cmd("setlocal wrap")
+    wait_gutter(d, { one(1), one(1), "  " .. padl(2, 9) .. "   ", "  " .. padl(3, 9) .. "   ", one(4) })
+  end)
+end)
+
+-- With 'relativenumber' every line is redrawn on j / k, and snacks' column cache (per line and relnum) missed for
+-- each of them: lines with nothing of their own now share one column per redraw.
+describe("redraw cost", function()
+  it("a cursor move asks snacks for one plain column, not one per line; signs, marks and folds still show", function()
+    local c = start()
+    c:file(200, 100)
+    c:gutter(20)
+    local asked = c:lua([[
+      vim.wait(100)
+      local orig, n = LazyVim.statuscolumn, 0
+      LazyVim.statuscolumn = function(...)
+        n = n + 1
+        return orig(...)
+      end
+      vim.cmd("normal! j")
+      vim.cmd("redraw")
+      LazyVim.statuscolumn = orig
+      return { calls = n, lines = vim.api.nvim_win_get_height(0) }
+    ]])
+    H.ok(asked.lines > 15, "a window of " .. asked.lines .. " lines")
+    H.ok(asked.calls >= 1 and asked.calls <= 3, ("asked %d times for %d lines"):format(asked.calls, asked.lines))
+    -- what a line gets of its own after it was plain
+    local top = c:lua("return vim.fn.line('w0')")
+    c:lua(
+      [[
+      local top = ...
+      local ns = vim.api.nvim_create_namespace("cost_spec")
+      vim.api.nvim_buf_set_extmark(0, ns, top + 1, 0, { sign_text = "S", sign_hl_group = "DiagnosticSignError" })
+      vim.api.nvim_buf_set_mark(0, "q", top + 3, 0, {})
+      vim.wo.foldmethod = "manual"
+      vim.cmd((top + 6) .. "," .. (top + 8) .. "fold")
+      vim.cmd("normal! j")
+    ]],
+      top
+    )
+    H.wait_for(function()
+      local g = c:gutter(8)
+      local folded = vim.trim(vim.fn.strcharpart(g[7], vim.fn.strchars(g[7]) - 2, 2)) ~= ""
+      return g[3]:match("^S ") and g[4]:match("^q ") and folded and g[2]:match("^  ")
+    end, 4000, "sign, mark and fold on their lines: " .. vim.inspect(c:gutter(8)))
+  end)
+
+  it("a closed fold and a sign show in a window that does not have the focus", function()
+    local c = start()
+    c:file(200, 1)
+    c:lua([[
+      vim.cmd("vsplit")
+      local other = vim.fn.win_getid(vim.fn.winnr("#"))
+      vim.api.nvim_win_call(other, function()
+        vim.wo.foldmethod = "manual"
+        vim.cmd("5,8fold")
+      end)
+      local ns = vim.api.nvim_create_namespace("cost_spec2")
+      vim.api.nvim_buf_set_extmark(0, ns, 2, 0, { sign_text = "S", sign_hl_group = "DiagnosticSignError" })
+      _G.other = other
+    ]])
+    local other = c:lua("return _G.other")
+    H.wait_for(function()
+      local g = c:gutter(8, other)
+      return g[3]:match("^S ")
+        and vim.trim(vim.fn.strcharpart(g[5], vim.fn.strchars(g[5]) - 2, 2)) ~= ""
+        and vim.trim(vim.fn.strcharpart(g[4], vim.fn.strchars(g[4]) - 2, 2)) == ""
+    end, 4000, "the other window's sign and fold: " .. vim.inspect(c:gutter(8, other)))
   end)
 end)

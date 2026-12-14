@@ -413,8 +413,9 @@ describe("rust-analyzer effective settings", function()
     H.eq("never", ra.inlayHints.lifetimeElisionHints.enable, "lifetime hints are off by default")
     H.eq(true, ra.inlayHints.lifetimeElisionHints.useParameterNames)
     H.eq(true, ra.procMacro.enable)
-    H.eq(true, ra.references.excludeImports)
-    H.eq(true, ra.references.excludeTests)
+    -- find usages drops nothing; the view groups imports and tests and can hide them
+    H.eq(false, ra.references.excludeImports)
+    H.eq(false, ra.references.excludeTests)
   end)
 
   it("5b. diagnostics.experimental off and procMacro.attributes on in the effective settings", function()

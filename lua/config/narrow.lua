@@ -16,6 +16,41 @@ function M.is_narrow()
   return vim.o.columns < M.threshold()
 end
 
+-- The file tree: a bit more than a quarter of the editor, between 24 and 40 columns (neo-tree's fixed 40 was
+-- 43% of a default Ghostty window).
+function M.tree_width()
+  return math.max(24, math.min(40, math.floor(vim.o.columns * 0.28)))
+end
+
+--- neo-tree's `file_opened`: in a narrow editor the tree is for picking a file, so it goes once one is picked.
+function M.tree_file_opened()
+  if M.is_narrow() then
+    require("neo-tree.command").execute({ action = "close" })
+  end
+end
+
+--- Give the open tree windows the width of the resized editor. A width set by hand is kept: only a tree that
+--- still has the width it was given is resized.
+function M.follow_tree()
+  local given = M.tree_width()
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = vim.api.nvim_create_augroup("xynovim_tree_width", { clear = true }),
+    callback = function()
+      local now = M.tree_width()
+      for _, win in ipairs(vim.api.nvim_list_wins()) do
+        if
+          vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "neo-tree"
+          and vim.api.nvim_win_get_config(win).relative == ""
+          and vim.api.nvim_win_get_width(win) == given
+        then
+          vim.api.nvim_win_set_width(win, now)
+        end
+      end
+      given = now
+    end,
+  })
+end
+
 -- neotest `summary.open`: returns the window that gets the summary buffer.
 function M.summary_open()
   if not M.is_narrow() then

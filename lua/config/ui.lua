@@ -1112,7 +1112,7 @@ M.PRIORITY = {
 
 local function wide(name)
   return function()
-    return M.width() >= M.PRIORITY[name]
+    return M.width() >= M.PRIORITY[name] and not require("config.statusline_fit").dropped(name)
   end
 end
 
@@ -1170,21 +1170,38 @@ function M.lualine(opts)
       -- (3 parent folders, then 2, then none: pretty_path's own length=1 drops the name)
       pretty = pretty or {}
       local keep = vim.deepcopy(c)
+      local function name_only(self)
+        local name = vim.fn.expand("%:t")
+        if name == "" then
+          return ""
+        end
+        return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
+          .. (vim.bo.readonly and " RO" or "")
+      end
       keep[1] = function(self)
         local w = M.width()
-        if w < 80 then
-          local name = vim.fn.expand("%:t")
-          if name == "" then
-            return ""
-          end
-          return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
-            .. (vim.bo.readonly and " RO" or "")
+        local bare = name_only(self)
+        if bare == "" then
+          return ""
         end
-        local len = w >= 100 and 3 or 2
-        pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
-        return pretty[len](self)
+        local forms = { full = bare, short = bare, none = bare }
+        if w >= 80 then
+          local len = w >= 100 and 3 or 2
+          pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
+          forms.full = pretty[len](self)
+          forms.short = vim.fn.expand("%:.:h") ~= "." and ("…/" .. bare) or bare
+        end
+        -- config/statusline_fit.lua puts a shorter form in when the line does not fit; and if anything has to be
+        -- cut after that, it is what follows the name
+        return require("config.statusline_fit").path(forms) .. "%<"
       end
       return keep
+    elseif type(c) == "table" and c[1] == "navic" then
+      local crumbs = vim.deepcopy(c)
+      crumbs.fmt = function(str)
+        return require("config.statusline_fit").crumbs(str)
+      end
+      return crumbs
     end
   end)
   each(s.lualine_x, function(c)
@@ -1234,6 +1251,9 @@ function M.lualine_x_components()
         return M.hints_status()
       end,
       cond = function()
+        if require("config.statusline_fit").dropped("hints") then
+          return false
+        end
         return M.hints_status() ~= "" and (M.width() >= M.PRIORITY.hints or not M.hints_enabled(0))
       end,
       color = function()

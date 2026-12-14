@@ -20,6 +20,10 @@
 -- up to 999999 lines. Below `min_width` columns, where "both" cannot show, all modes use the narrower
 -- single column. Diff windows are laid out by the narrowest of them, so both sides match.
 --
+-- Wrapped lines (`wrapped`, off by default; `:XynoLineNumbers wrapped` switches it): the relative distance counts
+-- SCREEN lines instead of buffer lines, as Zed's wrapped relative numbers do. Every row of a wrapped line has its
+-- distance from the cursor's row, and a counted j / k moves that many screen lines (they are mapped to gj / gk).
+--
 -- Smart switching (hybrid and relative): plain absolute numbers in insert mode and in unfocused windows,
 -- relative again afterwards (the same idea as nvim-numbertoggle). Implemented by switching the window's
 -- 'relativenumber', which also makes Neovim redraw the column when the cursor moves. The sides of a diff
@@ -36,6 +40,7 @@
 --     min_width = 50,         -- windows narrower than this show "hybrid" instead of "both" (0 = never)
 --     min_digits = 6,         -- width of the number column (files with more lines get a wider one)
 --     stable_width = true,    -- every mode as wide as "both"; false: each mode as narrow as it can be
+--     wrapped = false,        -- the relative distance counts screen lines, not buffer lines
 --     marker = nil,           -- what marks the current line in the relative column of "both" (default ▸, > in ascii mode)
 --     exclude_filetypes = {}, -- more filetypes to leave alone
 --   }
@@ -71,6 +76,7 @@ local DEFAULTS = {
   min_width = 50,
   min_digits = 6,
   stable_width = true,
+  wrapped = false,
   marker = false,
   exclude_filetypes = {},
 }
@@ -104,6 +110,9 @@ local CHECK = {
     return int(v, 1, 12)
   end,
   stable_width = function(v)
+    return type(v) == "boolean"
+  end,
+  wrapped = function(v)
     return type(v) == "boolean"
   end,
   marker = function(v)
@@ -154,9 +163,12 @@ end
 local cfg = DEFAULTS
 local excluded = {}
 local marker = "▸"
-local state = { mode = "both", last = "both", saved = false }
+local state = { mode = "both", last = "both", saved = false, wrapped = false }
 local focused = true
 local typing_command = false
+--- What is the same for every line of a window: asked once per redraw (`frame`, see the decoration provider
+--- in `setup`), and afresh when the column is evaluated outside a redraw.
+local frame
 M._state = state
 
 local function refresh_config()
@@ -203,7 +215,8 @@ local function save_state()
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     local tmp = path .. ".tmp" .. vim.uv.os_getpid()
     local f = assert(io.open(tmp, "w"))
-    f:write(vim.json.encode({ mode = state.mode, last = state.last }))
+    -- `wrapped` is saved once it was chosen at run time: until then the configuration decides
+    f:write(vim.json.encode({ mode = state.mode, last = state.last, wrapped = state.wrapped_choice }))
     f:close()
     assert(vim.uv.fs_rename(tmp, path))
   end)
@@ -218,6 +231,11 @@ local function init_state()
   local saved = load_state()
   state.saved = saved ~= nil
   state.mode = saved and saved.mode or cfg.mode
+  state.wrapped_choice = nil
+  if saved and type(saved.wrapped) == "boolean" then
+    state.wrapped_choice = saved.wrapped
+  end
+  state.wrapped = state.wrapped_choice == nil and cfg.wrapped or state.wrapped_choice or false
   local last = saved and saved.last
   if not (is_mode(last) and last ~= "off") then
     last = state.mode ~= "off" and state.mode or (cfg.mode ~= "off" and cfg.mode or "both")
@@ -416,6 +434,109 @@ local function stopped(buf, lnum)
   return false
 end
 
+-- one column per redraw for the lines with nothing on them -------------------------------------
+--
+-- With 'relativenumber' a cursor move redraws the number of every line, and every line's 'relnum' is new: the
+-- column snacks caches per (line, relnum) is rebuilt for each of them, only for its number to be replaced by ours.
+-- A line with no sign, no mark and no closed fold has the same column as any other such line, so it is asked of
+-- snacks once per redraw. Nothing is kept between redraws.
+
+local function column_of(f)
+  local lazyvim = _G.LazyVim
+  return lazyvim and lazyvim.statuscolumn() or ""
+end
+
+--- The lines of `buf` with a letter mark (those snacks draws), as a set.
+local function marked_lines(buf)
+  local out = {}
+  for _, list in ipairs({ vim.fn.getmarklist(buf), vim.fn.getmarklist() }) do
+    for _, mark in ipairs(list) do
+      if mark.pos[1] == buf and mark.mark:find("^'%a$") then
+        out[mark.pos[2]] = true
+      end
+    end
+  end
+  return out
+end
+
+--- May the shortcut be used at all? Not when the column is configured to draw something on a plain line.
+local function shareable()
+  local ok, config = pcall(function()
+    return Snacks.config.get("statuscolumn", {})
+  end)
+  return ok
+    and type(config.left) ~= "function"
+    and type(config.right) ~= "function"
+    and not (config.folds and config.folds.open)
+end
+
+--- The lines from `from` to `to` that have a sign or are the line of a closed fold. The folds are asked of the
+--- window being drawn: while its column is evaluated another window may be the current one.
+local function busy_lines(f, from, to)
+  local lines = {}
+  for _, mark in ipairs(api.nvim_buf_get_extmarks(f.buf, -1, { from - 1, 0 }, { to - 1, -1 }, { type = "sign" })) do
+    lines[mark[2] + 1] = true
+  end
+  api.nvim_win_call(f.win, function()
+    local last = math.min(to, vim.fn.line("$"))
+    local lnum = from
+    while lnum <= last do
+      local start = vim.fn.foldclosed(lnum)
+      if start == -1 then
+        lnum = lnum + 1
+      else
+        lines[start] = true
+        lnum = vim.fn.foldclosedend(lnum) + 1
+      end
+    end
+  end)
+  return lines
+end
+
+--- Does line `lnum` of the window have nothing of its own in the column? Signs and folds are asked for a block of
+--- lines at a time: a column is drawn top to bottom.
+local function plain_line(f, lnum)
+  f.marked = f.marked or marked_lines(f.buf)
+  if f.marked[lnum] then
+    return false
+  end
+  local block = f.block
+  if not block or lnum < block.from or lnum > block.to then
+    block = { from = lnum, to = lnum + 127 }
+    block.lines = busy_lines(f, block.from, block.to)
+    f.block = block
+  end
+  return not block.lines[lnum]
+end
+
+--- snacks' column for the screen row being drawn, shared between rows that have nothing of their own.
+---@return string column, boolean plain  whether nothing of the line's own is in it
+local function base_column(f, virtnum, lnum)
+  -- only inside a redraw (the facts are dropped at its end), and only where our number replaces snacks'
+  if not (frame and f.show) then
+    return column_of(f), false
+  end
+  if f.share == nil then
+    f.share = shareable()
+  end
+  if not f.share then
+    return column_of(f), false
+  end
+  local key = virtnum == 0 and "blank" or "blank_wrapped"
+  if virtnum == 0 and not plain_line(f, lnum) then
+    return column_of(f), false
+  end
+  local blank = f[key]
+  if not blank then
+    blank = column_of(f)
+    -- (an icon in it would be a stale one from snacks' own cache: not to be handed to other lines)
+    if blank ~= "" and not blank:find("%#", 1, true) then
+      f[key] = blank
+    end
+  end
+  return blank, true
+end
+
 --- The number segment of one buffer line (no trailing space): statusline syntax.
 ---@param style string  "both"|"hybrid"|"relative"|"absolute"|"interval"
 ---@param relnum integer  distance from the cursor line, 0 on it
@@ -453,17 +574,99 @@ function M.segment(style, lnum, relnum, above, abs_width, rel_width, opts)
   return hl(abs, pad(lnum, abs_width))
 end
 
---- What is the same for every line of a window: asked once per redraw (`frame`, see the decoration provider
---- in `setup`), and afresh when the column is evaluated outside a redraw.
-local frame
+-- screen lines (`wrapped`) ---------------------------------------------------------------------
+
+--- Screen rows of the text of line `lnum` (virtual lines are not counted: gj does not stop on them).
+local function text_rows(win, lnum, end_vcol)
+  local h = api.nvim_win_text_height(win, { start_row = lnum - 1, end_row = lnum - 1, end_vcol = end_vcol })
+  return math.max(1, h.all - (h.fill or 0))
+end
+
+--- The first and last line of the closed fold at `lnum` (both `lnum` when there is none).
+local function fold_of(win, lnum)
+  -- (one table: nvim 0.12 passes only the first return value out of nvim_win_call)
+  local range = api.nvim_win_call(win, function()
+    local first = vim.fn.foldclosed(lnum)
+    if first == -1 then
+      return { lnum, lnum }
+    end
+    return { first, vim.fn.foldclosedend(lnum) }
+  end)
+  return range[1], range[2]
+end
+
+--- The cursor's line and the screen row of that line it is on (1 = the first).
+local function cursor_row(win)
+  local line = api.nvim_win_get_cursor(win)[1]
+  local first = fold_of(win, line)
+  if first ~= line or not get(win, "wrap") then
+    return first, 1
+  end
+  local virtcol = api.nvim_win_call(win, function()
+    return vim.fn.virtcol(".")
+  end)
+  return line, text_rows(win, line, virtcol)
+end
+
+--- Screen rows from the cursor's row to row `virtnum` of line `lnum`: negative above. `f` is the window's facts;
+--- the first rows of the lines walked over are kept in it.
+local function screen_distance(f, lnum, virtnum)
+  local s = f.screen
+  local offset = s.offset[lnum]
+  if not offset then
+    if lnum > s.line then
+      local at, o = s.below, s.offset[s.below]
+      while at < lnum do
+        local first, last = fold_of(f.win, at)
+        o = o + (first ~= last and 1 or text_rows(f.win, at))
+        at = last + 1
+        s.offset[at] = o
+      end
+      s.below = math.max(at, s.below)
+    else
+      local at, o = s.above, s.offset[s.above]
+      while at > lnum do
+        local first, last = fold_of(f.win, at - 1)
+        o = o - (first ~= last and 1 or text_rows(f.win, first))
+        at = first
+        s.offset[at] = o
+      end
+      s.above = math.min(at, s.above)
+    end
+    offset = s.offset[lnum] or 0
+  end
+  return offset + virtnum - (s.row - 1)
+end
+
+--- The number segment of the second and later screen rows of a wrapped line: `distance` screen rows from the
+--- cursor's (0 = the cursor is on this row).
+function M.continuation(style, lnum, distance, above, abs_width, rel_width)
+  if distance == 0 then
+    if style == "both" then
+      return hl("XynoLineNrCurrent", string.rep(" ", abs_width + rel_width) .. marker)
+    end
+    return hl("XynoLineNrCurrent", pad(style == "relative" and 0 or lnum, abs_width))
+  end
+  local side = above and "XynoLineNrAbove" or "XynoLineNrBelow"
+  if style == "both" then
+    return hl(side, string.rep(" ", abs_width + 1) .. pad(distance, rel_width))
+  end
+  return hl(side, pad(distance, abs_width))
+end
 
 local function facts(win)
   local f = frame and frame[win]
   if f then
     return f
   end
-  f = { show = false }
+  f = { show = false, win = win }
   if M.kind(win) == "code" then
+    -- run / debug icons (config/gutter_run.lua), whatever the number mode
+    local gutter = package.loaded["config.gutter_run"]
+    local buf = api.nvim_win_get_buf(win)
+    if gutter and gutter.reserved(buf) then
+      f.icons = gutter.rows(buf)
+    end
     local number, rnu = get(win, "number"), get(win, "relativenumber")
     if number or rnu then
       f.show = true
@@ -478,6 +681,11 @@ local function facts(win)
       f.abs, f.rel = M.widths(win)
       f.column = M.column_width(win)
       f.cursor = api.nvim_win_get_cursor(win)[1]
+      local relative = f.style == "both" or f.style == "hybrid" or f.style == "relative"
+      if state.wrapped and rnu and relative and get(win, "wrap") then
+        local line, row = cursor_row(win)
+        f.screen = { line = line, row = row, offset = { [line] = 0 }, above = line, below = line }
+      end
       f.last = f.style == "interval" and api.nvim_buf_line_count(f.buf) or nil
     end
   end
@@ -487,47 +695,222 @@ local function facts(win)
   return f
 end
 
---- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows.
-function M.statuscolumn()
-  local lazyvim = _G.LazyVim
-  local base = lazyvim and lazyvim.statuscolumn() or ""
-  if base == "" or vim.v.virtnum ~= 0 then
-    return base
-  end
-  local f = facts(vim.g.statusline_winid)
-  if not f.show then
-    return base
-  end
+--- Our number segment for buffer line `lnum`, in the form it takes in the column.
+local function number_part(f, lnum, plain)
   local segment = ""
   if f.style == "off" then
     if cfg.stable_width then
       segment = "%=" .. hl("XynoLineNrAbs", string.rep(" ", f.column)) .. "%* "
     end
   else
-    local lnum, relnum = vim.v.lnum, vim.v.relnum
+    local relnum = vim.v.relnum
+    local above = relnum ~= 0 and lnum < f.cursor
+    if f.screen then
+      local distance = screen_distance(f, lnum, 0)
+      relnum, above = math.abs(distance), distance < 0
+    end
     segment = M.segment(
       f.style,
       lnum,
       relnum,
-      relnum ~= 0 and lnum < f.cursor,
+      above,
       f.style == "both" and f.abs or f.column,
       f.rel,
-      { last = f.last, stopped = stopped(f.buf, lnum) }
+      -- (a line without any sign cannot be the stopped one)
+      { last = f.last, stopped = not plain and stopped(f.buf, lnum) }
     )
     segment = "%=" .. segment .. "%* "
   end
-  -- snacks renders the number as "%=<digits> "
-  local out = base:gsub("%%=%d+ ", function()
-    return segment
+  return segment
+end
+
+--- What is before and after snacks' number ("%=<digits> ") in the column `base`.
+local function around_number(base)
+  local from, to = base:find("%%=%d+ ")
+  if not from then
+    return base, nil
+  end
+  return base:sub(1, from - 1), base:sub(to + 1)
+end
+
+--- The column `base` with our number segment in place of snacks'.
+local function numbered(base, f, lnum, plain)
+  if not f.show then
+    return base
+  end
+  local head, tail
+  if plain then
+    -- one split (and one set of icon cells) for all the plain lines of a redraw
+    local parts = f.parts
+    if not parts or parts[1] ~= base then
+      parts = { base, around_number(base) }
+      f.parts = parts
+    end
+    head, tail = parts[2], parts[3]
+  else
+    head, tail = around_number(base)
+  end
+  if not tail then
+    return base
+  end
+  return head .. number_part(f, lnum, plain) .. tail
+end
+
+--- The sign drawn beside a mark: the one of highest priority on the line that is not a git sign (those have
+--- the right-hand cell) and whose glyph is one cell wide, so that both fit the two cells.
+local function sign_beside_mark(buf, lnum)
+  local best
+  local marks = api.nvim_buf_get_extmarks(buf, -1, { lnum - 1, 0 }, { lnum - 1, -1 }, {
+    type = "sign",
+    details = true,
+  })
+  for _, mark in ipairs(marks) do
+    local d = mark[4]
+    local text = d.sign_text and vim.trim(d.sign_text) or ""
+    local name = d.sign_hl_group or d.sign_name or ""
+    if
+      text ~= ""
+      and api.nvim_strwidth(text) == 1
+      and not name:find("GitSign")
+      and not name:find("MiniDiffSign")
+      and (not best or (d.priority or 0) > (best.priority or 0))
+    then
+      best = { text = text, hl = d.sign_hl_group, priority = d.priority }
+    end
+  end
+  return best
+end
+
+--- snacks draws one thing in the two left cells, and a mark wins over a sign: it hid the breakpoint, the
+--- DapStopped arrow and the diagnostic sign of a marked line. Where it drew a mark and the line has a sign,
+--- both are drawn.
+local function sign_and_mark(base, buf, lnum)
+  local out = base:gsub("%%#SnacksStatusColumnMark#([^ %%]) %%%*", function(letter)
+    local sign = sign_beside_mark(buf, lnum)
+    if not sign then
+      return nil
+    end
+    local glyph = sign.hl and ("%#" .. sign.hl .. "#" .. sign.text .. "%*") or sign.text
+    return glyph .. "%#SnacksStatusColumnMark#" .. letter .. "%*"
   end, 1)
   return out
 end
 
--- ------------------------------------------------------------------ changing the mode
+--- A wrapped row (not the first) with its distance. snacks leaves such a row empty: the two cells of its left
+--- and right columns are filled in to keep the number where the other rows have it.
+local function wrapped_row(base, f)
+  local distance = screen_distance(f, vim.v.lnum, vim.v.virtnum)
+  local width = f.style == "both" and f.abs or f.column
+  local segment = M.continuation(f.style, vim.v.lnum, math.abs(distance), distance < 0, width, f.rel)
+  local signs = get(f.win, "signcolumn") ~= "no"
+  local left = signs and vim.b[f.buf].snacks_statuscolumn_left ~= false and "  " or ""
+  local right = signs and vim.b[f.buf].snacks_statuscolumn_right ~= false and "  " or ""
+  local out = base:gsub("%%T$", function()
+    return left .. "%=" .. segment .. "%* " .. right .. "%T"
+  end)
+  return out
+end
+
+--- The 'statuscolumn' function: LazyVim's (snacks') column with our number segment in code windows, and the
+--- run / debug icons in Rust ones.
+function M.statuscolumn()
+  local f = facts(vim.g.statusline_winid)
+  local virtnum, lnum = vim.v.virtnum, vim.v.lnum
+  local base, plain = base_column(f, virtnum, lnum)
+  if base == "" then
+    return base
+  end
+  local first = virtnum == 0
+  local entry = f.icons and first and f.icons[lnum] or nil
+  -- the empty icon cells of a plain line are the same on all of them: added once per redraw
+  local decorated = false
+  if f.icons and first and plain and not entry then
+    if f.undecorated ~= base then
+      f.undecorated, f.decorated = base, require("config.gutter_run").decorate(base, nil)
+    end
+    base, decorated = f.decorated, true
+  end
+  local out = base
+  if first then
+    out = numbered(base, f, lnum, plain)
+  elseif f.screen and virtnum > 0 then
+    out = wrapped_row(base, f)
+  end
+  if first and not plain and f.buf and base:find("SnacksStatusColumnMark#", 1, true) then
+    out = sign_and_mark(out, f.buf, lnum)
+  end
+  if f.icons and not decorated then
+    out = require("config.gutter_run").decorate(out, entry)
+  end
+  return out
+end
 
 local function redraw()
   pcall(vim.cmd, "redraw!")
 end
+
+-- ------------------------------------------------------------------ j / k with screen-line distances
+
+local MOTIONS = { { "j", "gj" }, { "k", "gk" }, { "<Down>", "gj" }, { "<Up>", "gk" } }
+local saved_maps
+
+--- With the distance in screen lines a count must move screen lines too: j / k / <Down> / <Up> are gj / gk
+--- while `wrapped` is on, and what they were before comes back when it goes off.
+local function motions(on)
+  if on == (saved_maps ~= nil) then
+    return
+  end
+  if on then
+    saved_maps = {}
+    for _, mode in ipairs({ "n", "x" }) do
+      for _, m in ipairs(MOTIONS) do
+        saved_maps[#saved_maps + 1] = { mode = mode, lhs = m[1], map = vim.fn.maparg(m[1], mode, false, true) }
+        vim.keymap.set(mode, m[1], m[2], { desc = "Move by screen lines", silent = true })
+      end
+    end
+    return
+  end
+  for _, old in ipairs(saved_maps) do
+    pcall(vim.keymap.del, old.mode, old.lhs)
+    if next(old.map) then
+      vim.fn.mapset(old.map)
+    end
+  end
+  saved_maps = nil
+end
+
+--- (line, screen row) each window's column was last drawn for
+local drawn_at = {}
+
+--- Neovim redraws the column when the cursor changes lines, not when it moves between the rows of one.
+local function follow_cursor()
+  if not state.wrapped then
+    return
+  end
+  local win = api.nvim_get_current_win()
+  if not (get(win, "wrap") and get(win, "relativenumber") and M.kind(win)) then
+    return
+  end
+  local line, row = cursor_row(win)
+  local at = line .. ":" .. row
+  if drawn_at[win] ~= at then
+    drawn_at[win] = at
+    api.nvim__redraw({ win = win, statuscolumn = true })
+  end
+end
+
+--- Switch the screen-line distances on or off.
+---@param on boolean
+function M.set_wrapped(on)
+  refresh_config()
+  state.wrapped, state.wrapped_choice = on, on
+  save_state()
+  motions(on)
+  drawn_at = {}
+  redraw()
+end
+
+-- ------------------------------------------------------------------ changing the mode
 
 ---@param mode string
 ---@param opts? { persist?: boolean }
@@ -573,6 +956,7 @@ end
 function M.reset()
   os.remove(M.state_file())
   init_state()
+  motions(state.wrapped)
   M.apply_all(true)
   redraw()
   return state.mode
@@ -602,6 +986,7 @@ function M.describe()
   local function onoff(v)
     return v and "on" or "off"
   end
+  lines[#lines + 1] = "relative distance in screen lines (wrapped): " .. onoff(state.wrapped)
   lines[#lines + 1] = ("smart switching (hybrid/relative): insert %s, unfocused %s, command line %s"):format(
     onoff(cfg.smart_insert),
     onoff(cfg.smart_unfocused),
@@ -622,7 +1007,11 @@ local function command(c)
     vim.notify(M.describe())
     return
   end
-  if arg == "cycle" then
+  if arg == "wrapped" then
+    M.set_wrapped(not state.wrapped)
+    vim.notify("Line numbers: relative distance in " .. (state.wrapped and "screen" or "buffer") .. " lines")
+    return
+  elseif arg == "cycle" then
     M.cycle()
   elseif arg == "toggle" then
     M.toggle()
@@ -734,6 +1123,16 @@ local function autocommands()
     end,
   })
   au("ColorScheme", { callback = default_highlights })
+  au({ "CursorMoved" }, { callback = follow_cursor })
+  -- LazyVim maps j / k when it loads its keymaps (VeryLazy): ours go over them, so after
+  au("User", {
+    pattern = "VeryLazy",
+    callback = function()
+      vim.schedule(function()
+        motions(state.wrapped)
+      end)
+    end,
+  })
 end
 
 local setup_done = false
@@ -758,9 +1157,9 @@ function M.setup()
   })
   api.nvim_create_user_command("XynoLineNumbers", command, {
     nargs = "?",
-    desc = "Line numbers: both | hybrid | relative | absolute | interval | off | cycle | toggle | status | reset",
+    desc = "Line numbers: both|hybrid|relative|absolute|interval|off|cycle|toggle|wrapped|status|reset",
     complete = function(lead)
-      local all = vim.list_extend(vim.list_slice(M.MODES), { "cycle", "toggle", "status", "reset" })
+      local all = vim.list_extend(vim.list_slice(M.MODES), { "cycle", "toggle", "wrapped", "status", "reset" })
       return vim.tbl_filter(function(m)
         return vim.startswith(m, lead)
       end, all)
@@ -771,6 +1170,7 @@ end
 --- Re-read vim.g.xynovim_line_numbers and apply (the configured mode only when nothing is saved).
 function M.reload()
   init_state()
+  motions(state.wrapped)
   M.apply_all(true)
   redraw()
 end
