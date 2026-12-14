@@ -4,7 +4,7 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
-Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `5f058ed`, xyno-clipboard `983f00b`, xyno-history `48040ef`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
+Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `f7526e7`, xyno-clipboard `983f00b`, xyno-history `48040ef`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
 
 ### Agent sessions
 
