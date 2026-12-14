@@ -248,16 +248,22 @@ function M.move_item(direction)
   local client = ra.get_active_rustaceanvim_clients(0)[1]
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding or "utf-8")
   params.direction = direction
+  local asked_buf = vim.api.nvim_get_current_buf()
+  local asked = vim.api.nvim_buf_get_lines(asked_buf, 0, -1, false)
   ra.buf_request(0, "experimental/moveItem", params, function(err, edits, ctx)
     if err then
       return vim.notify("move item: " .. tostring(err.message or err), vim.log.levels.WARN)
     end
+    -- the edits are positions in the text the server was asked about, and carry no version
+    if
+      not vim.api.nvim_buf_is_valid(ctx.bufnr)
+      or (ctx.bufnr == asked_buf and not vim.deep_equal(asked, vim.api.nvim_buf_get_lines(asked_buf, 0, -1, false)))
+    then
+      return vim.notify("move item: the text changed while the server worked; press the key again", vim.log.levels.WARN)
+    end
     if not edits or #edits == 0 then
       -- the key did something: say why nothing moved
       return vim.notify("Nothing to move " .. direction:lower() .. " here", vim.log.levels.INFO)
-    end
-    if not vim.api.nvim_buf_is_valid(ctx.bufnr) then
-      return
     end
     local cursor = { edits[1].range.start.line }
     local prev

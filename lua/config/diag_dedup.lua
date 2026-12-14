@@ -39,10 +39,73 @@ function M.dedupe(diagnostics)
   return out, #(diagnostics or {}) - #out
 end
 
---- textDocument/publishDiagnostics handler: the built-in one, fed the de-duplicated list.
+--- A rendered compiler message (the lint itself) points at its source; a help / note of one does not.
+local function rendered(d)
+  return (d.message or ""):find("\n%s*%-%->") ~= nil
+end
+
+--- bacon-ls with `separateChildDiagnostics` sends every help / note of a lint as a diagnostic of its own,
+--- after the lint: the only shape in which its machine-applicable fixes (`data.corrections`) survive.
+--- They are put back where a client with relatedInformation gets them, into the lint whose rendered
+--- message quotes them, so the list shows what it did before and the lint carries the fixes. One that
+--- no lint of the same file quotes stays as it is.
+---@param diagnostics lsp.Diagnostic[]
+---@param uri string
+---@return lsp.Diagnostic[]
+function M.fold(diagnostics, uri)
+  local out, lints = {}, {}
+  for _, d in ipairs(diagnostics or {}) do
+    local child = d.source == "bacon-ls" and (d.severity or 1) >= 3 and not rendered(d)
+    local parent
+    if child then
+      local first = vim.split(d.message or "", "\n", { plain = true })[1]
+      for i = #lints, 1, -1 do
+        if first ~= "" and lints[i].message:find(first, 1, true) then
+          parent = lints[i]
+          break
+        end
+      end
+    end
+    if not parent then
+      d = vim.deepcopy(d)
+      out[#out + 1] = d
+      if d.source == "bacon-ls" and rendered(d) then
+        lints[#lints + 1] = d
+      end
+    else
+      local corrections = type(d.data) == "table" and d.data.corrections or {}
+      local ranges = {}
+      for _, c in ipairs(corrections) do
+        for _, e in ipairs(c.edits or {}) do
+          ranges[#ranges + 1] = e.range
+        end
+      end
+      if #ranges == 0 then
+        ranges = { d.range }
+      end
+      -- one lint with several spans was sent once per span: each of them gets the help
+      for _, lint in ipairs(lints) do
+        if lint.message == parent.message then
+          lint.relatedInformation = lint.relatedInformation or {}
+          for _, r in ipairs(ranges) do
+            table.insert(lint.relatedInformation, { location = { uri = uri, range = r }, message = d.message })
+          end
+          if #corrections > 0 then
+            lint.data = type(lint.data) == "table" and lint.data or { corrections = {} }
+            vim.list_extend(lint.data.corrections, vim.deepcopy(corrections))
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+--- textDocument/publishDiagnostics handler: the built-in one, fed the de-duplicated, folded list.
 function M.publish_handler(err, result, ctx)
   if type(result) == "table" and type(result.diagnostics) == "table" then
-    result = vim.tbl_extend("force", result, { diagnostics = (M.dedupe(result.diagnostics)) })
+    local kept = M.dedupe(result.diagnostics)
+    result = vim.tbl_extend("force", result, { diagnostics = M.fold(kept, result.uri) })
   end
   return vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx)
 end

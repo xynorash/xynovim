@@ -11,6 +11,12 @@ All notable changes to this config are documented here.
 - In your own tree your own writes (`:w`, auto-save) and changes made while the agent was not running go into the baseline: the review does not list them and reject keeps them.
 - With `xyno-sandbox.nvim` `opts.identity`, a session's worktree has the project's approvals, preview, folder trust and agent memory (the pinned commit does not have it yet).
 
+### Clippy: on save, and its fixes
+
+- A save shows clippy's lint at once: 110 and 97 ms from `:w` (two runs of 5 trials, demo crate, Neovim 0.13.0, with a game running, load 5 to 8), against 615 and 583 ms before and 248 and 266 ms for LazyVim's check on save in the same session. While typing nothing changes: the lint comes about 0.57 s after the last key (596 and 584 ms under that load, 598 and 598 before), and a burst of 40 keys still starts one cargo run.
+- Clippy's machine-applicable fixes exist now, in `<leader>ca` and in `:RustFixAll`. With `relatedInformation` bacon-ls sent none. rustc counts columns in characters and bacon-ls passed them on as UTF-16 positions, so a fix on a line with an emoji would have cut into its neighbours: the edit guard converts them.
+- Both need the xyno-rust.nvim with `xyno_rust.live_check`; with an older one the previous settings are used.
+
 ### Known gaps fixed
 
 - The entries of `docs/KNOWN_ISSUES.md` under "Fixed since the last version of this list" that start with Keys, Diagnostics and tests, Rust projects, and Editing and UI; each has a spec in `tests/known-issues_spec.lua`.

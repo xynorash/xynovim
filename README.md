@@ -77,7 +77,7 @@ xynovim still carries its own in-tree copies of this code; the plugins are the s
 
 ### Two-tier diagnostics
 
-rust-analyzer's own diagnostics appear as you type (type errors in about 0.01 to 0.15 s). [bacon-ls](https://github.com/crisidev/bacon-ls) runs clippy against a hardlinked shadow of your workspace on every buffer change (about 0.56 s median), so lints show up before you save. Each message shows its first line plus the source; the full text is one `<leader>cd` away.
+rust-analyzer's own diagnostics appear as you type (type errors in about 0.01 to 0.15 s). [bacon-ls](https://github.com/crisidev/bacon-ls) runs clippy against a hardlinked shadow of your workspace on every buffer change (about 0.56 s median), so lints show up before you save; a save does not wait for the typing pause (about 0.1 s). Each message shows its first line plus the source; the full text is one `<leader>cd` away.
 
 ![a clippy lint shown inline: "length comparison to zero [bacon-ls]"](docs/media/02-diagnostics-clippy.png)
 
@@ -332,7 +332,7 @@ Mode: **[dev]** / `dev` = was on the plugin `dev` branches; all nine plugins are
 | `<leader>rn`, `<leader>rU`, `<leader>rY`, `<leader>ry`, `<leader>rA` | dev | `:RustRename` (review tab: tick each edit and file move, side-by-side diff, one undo step across files), `:RustUsages` (grouped code / imports / tests / docs), `:RustProfile` (`<leader>ry` records a target with Linux `perf`; hot functions and lines, call tree, callers, flame view, per-line heat, jump to source), `:TokioConsole` (project check and launcher). A mouse click on rust-analyzer's Run / Debug lens line runs it. Present with the pinned xyno-rust.nvim; an install older than the lock lacks them until `:Lazy restore` |
 | `<leader>rB`, `:RustRunLast` | dev | run the previous one again |
 | `<leader>ca`, `<leader>ra` (Rust buffers) | dev | code actions / refactorings in a picker; the preview is the diff the highlighted action would make |
-| `<leader>rQ`, `:RustFixAll` | dev | apply rust-analyzer's preferred quick fixes of the buffer as one undo step; fixes from `cargo check` are skipped while the buffer has unsaved changes (they describe the saved text) |
+| `<leader>rQ`, `:RustFixAll` | dev | apply rust-analyzer's preferred quick fixes and clippy's machine-applicable fixes of the buffer as one undo step; fixes from `cargo check` are skipped while the buffer has unsaved changes (they describe the saved text), clippy's wait until clippy has read the text in the buffer |
 | `<leader>xx`, `<leader>xe`, then `e` / `w` / `S` / `a` | pinned and dev | Problems panel (Trouble): all files; `xe` opens it errors-only; inside it `e` errors only, `w` errors and warnings, `S` next source, `a` clear (Trouble's own `s` cycles one severity, `gb` limits to the buffer) |
 | `vim.g.xynovim_organize_on_save = true` | dev (the engine is xyno-imports) | opt-in: organize imports (merge, normalise, remove unused) after `:w` in Rust files, then write again. Off by default; not triggered by auto-save |
 
