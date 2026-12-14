@@ -95,7 +95,13 @@ local function private_index(dir)
     if real:sub(1, 1) ~= "/" and not real:match("^%a:") then
       real = dir .. "/" .. real
     end
+    local st = uv.fs_stat(real)
     uv.fs_copyfile(real, idx)
+    -- git reads a file again when it is not older than the index, whatever size and time say ("racy"):
+    -- the copy keeps the index's time, else a change of the same size in that second would be missed
+    if st then
+      uv.fs_utime(idx, st.mtime.sec, st.mtime.sec)
+    end
   end
   return idx
 end

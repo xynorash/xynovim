@@ -11,11 +11,35 @@ function M.worktree_base()
   return base
 end
 
+--- `path` as the file system spells it, also when its last parts are not there yet: the nearest
+--- directory that exists is resolved (links, the platform's separators), the rest is put behind it.
+function M.resolved(path)
+  local at, rest = vim.fs.normalize(path), ""
+  while true do
+    local real = vim.uv.fs_realpath(at)
+    if real then
+      return vim.fs.normalize(real) .. rest
+    end
+    local up = vim.fs.dirname(at)
+    if up == at then
+      return vim.fs.normalize(path)
+    end
+    at, rest = up, "/" .. vim.fs.basename(at) .. rest
+  end
+end
+
+--- `path` below the directory `dir`, with "/" between its parts; nil when it is not below it. (One side
+--- may spell a path with "\" and the other with "/".)
+function M.below(path, dir)
+  local p, d = vim.fs.normalize(path), vim.fs.normalize(dir)
+  if vim.startswith(p, d .. "/") then
+    return p:sub(#d + 2)
+  end
+end
+
 --- Is `path` inside the worktree of a session?
 function M.in_worktree(path)
-  local base = M.worktree_base()
-  base = vim.uv.fs_realpath(base) or base
-  return vim.startswith(path, base .. "/")
+  return M.below(path, M.resolved(M.worktree_base())) ~= nil
 end
 
 return M

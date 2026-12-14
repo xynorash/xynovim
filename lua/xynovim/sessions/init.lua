@@ -32,7 +32,8 @@ local function changed()
   vim.api.nvim_exec_autocmds("User", { pattern = "XynovimSessionsChanged", modeline = false })
 end
 
-M.worktree_base = require("xynovim.sessions.paths").worktree_base
+local spelled = require("xynovim.sessions.paths")
+M.worktree_base = spelled.worktree_base
 
 --- The repository (or directory) a command acts on: of the current file, else of the working directory.
 function M.here()
@@ -139,15 +140,15 @@ local function in_place(rec)
 end
 
 function M.before_write(path)
-  local dir = uv.fs_realpath(vim.fs.dirname(path))
-  local real = dir and (dir .. "/" .. vim.fs.basename(path)) or path
+  -- the directory, not the file: a link that is the last part stays a link (git.work_state)
+  local real = spelled.resolved(vim.fs.dirname(path)) .. "/" .. vim.fs.basename(path)
   local list
   for _, stored in ipairs(store.list()) do
     local rec = running[stored.id] and running[stored.id].rec or stored
     -- a session that has ended takes it in when it is next looked at (M.absorb): nothing to do now
     local now = running[rec.id] or not rec.final
-    if now and in_place(rec) and M.status(rec) ~= "elsewhere" and vim.startswith(real, rec.dir .. "/") then
-      local rel = real:sub(#rec.dir + 2)
+    local rel = now and in_place(rec) and M.status(rec) ~= "elsewhere" and spelled.below(real, rec.dir)
+    if rel then
       local state = git.work_state(rec.dir, rel)
       if state ~= nil then
         list = list or {}
@@ -696,8 +697,8 @@ function M.create(opts)
         git.delete_refs(root, "refs/xynovim/sessions/" .. id)
         return nil, why
       end
-      rec.dir = dir
-      copy_included(root, dir)
+      rec.dir = uv.fs_realpath(dir) or dir -- one spelling: the one M.root gives for a file of it
+      copy_included(root, rec.dir)
     end
   end
   store.save(rec)
@@ -856,7 +857,7 @@ function M.delete(rec)
   if rec.worktree and rec.dir ~= rec.root and uv.fs_stat(rec.root) then
     if is_worktree_of(rec.root, rec.dir) then
       for _, b in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.startswith(vim.api.nvim_buf_get_name(b), rec.dir .. "/") then
+        if spelled.below(vim.api.nvim_buf_get_name(b), rec.dir) then
           pcall(vim.api.nvim_buf_delete, b, { force = true })
         end
       end
