@@ -10,8 +10,10 @@ local function dap()
   return require("dap")
 end
 
---- dap.pause() picks from session.threads, which codelldb fills only when it stops, so on a running process
---- it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
+--- dap.pause() picks from session.threads: empty on a process that has not stopped yet ("No thread to stop", and
+--- nothing happens), and a "Which thread?" question once it lists several. CodeLLDB stops the whole process
+--- whichever thread is named, so ask it for the threads and name the first (the main one). On macOS it lists
+--- none for a running program: then the lowest id of the last stop.
 function M.pause(tries)
   local session = dap().session()
   if not session then
@@ -25,15 +27,15 @@ function M.pause(tries)
       M.pause(tries + 1)
     end, 25)
   end
-  if next(session.threads or {}) then
-    return dap().pause()
-  end
   session:request("threads", nil, function(err, resp)
-    local t = not err and resp and resp.threads and resp.threads[1]
-    if not t then
+    local listed = not err and resp and resp.threads and resp.threads[1]
+    local known = vim.tbl_keys(session.threads or {})
+    table.sort(known)
+    local id = listed and listed.id or known[1]
+    if not id then
       return vim.notify("no thread to pause", vim.log.levels.WARN, { title = "dap" })
     end
-    dap().pause(t.id)
+    dap().pause(id)
   end)
 end
 
@@ -327,6 +329,44 @@ local function highlights()
   end
 end
 
+-- ------------------------------------------------------------------ line steps on an MSVC build
+
+-- With PDB debug information lldb ends a "step over" at the next entry of the line table, and one Rust line
+-- often has several (a loop body, an overflow check): F10 stopped on the line it started on, up to three times
+-- in a row. DWARF builds step over the whole line; this does the same where it does not happen by itself.
+local MAX_REPEATS = 100
+
+--- Remember where a "step over" starts. `windows` (default: whether this is one) gates it: elsewhere lldb
+--- steps whole lines.
+function M.note_step(session, arguments, windows)
+  if windows == nil then
+    windows = vim.fn.has("win32") == 1
+  end
+  local repeats = session.xyno_step_repeats or 0
+  session.xyno_step_repeats, session.xyno_step_from = nil, nil
+  local f = session.current_frame
+  if windows and f and (arguments or {}).granularity ~= "instruction" then
+    session.xyno_step_from = { name = f.name, line = f.line, path = (f.source or {}).path, repeats = repeats }
+  end
+end
+
+--- After a stop: step again when the "step over" ended on the line it started on, in the same function.
+function M.finish_line_step(session)
+  local from, f = session.xyno_step_from, session.current_frame
+  session.xyno_step_from = nil
+  if not (from and f and session.xyno_stop_reason == "step") or from.repeats >= MAX_REPEATS then
+    return
+  end
+  if f.name == from.name and f.line == from.line and (f.source or {}).path == from.path then
+    vim.schedule(function()
+      if session.stopped_thread_id then
+        session.xyno_step_repeats = from.repeats + 1
+        session:_step("next")
+      end
+    end)
+  end
+end
+
 --- Note a continue from the moment it is sent until the adapter reports the program running again (M.pause).
 local function track_resume()
   local Session = require("dap.session")
@@ -338,6 +378,8 @@ local function track_resume()
   Session.request = function(self, command, arguments, on_result)
     if command == "continue" then
       self.xyno_resuming = true
+    elseif command == "next" then
+      M.note_step(self, arguments)
     end
     return request(self, command, arguments, on_result)
   end
@@ -360,6 +402,7 @@ function M.setup()
       resumed(session)
     end, 300)
   end
+  d.listeners.after.scopes[key .. "_line_step"] = M.finish_line_step -- the new frame is selected by then
   for _, ev in ipairs({ "event_initialized", "event_continued", "event_terminated", "event_exited" }) do
     d.listeners.after[ev][key] = later
   end

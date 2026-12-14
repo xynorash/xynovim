@@ -952,25 +952,31 @@ describe("<leader>dP pause", function()
     end
   )
 
-  it("known threads: plain dap.pause(); no session: a notice", function()
+  -- never dap.pause() without an id: with several known threads it asks "Which thread?"
+  it("known threads and none listed (macOS): pauses the lowest known one; no session: a notice", function()
     local dap = require("dap")
-    local pauses = 0
+    local pauses = {}
     local orig_pause, orig_session = dap.pause, dap.session
-    dap.pause = function()
-      pauses = pauses + 1
+    dap.pause = function(id)
+      pauses[#pauses + 1] = id or "asked"
     end
     dap.session = function()
-      return { threads = { [1] = {} }, request = error }
+      return {
+        threads = { [9] = {}, [4] = {} },
+        request = function(_, _, _, cb)
+          cb(nil, { threads = {} })
+        end,
+      }
     end
     local ok, err = pcall(key_fn())
     H.ok(ok, tostring(err))
-    H.eq(1, pauses)
+    H.eq({ 4 }, pauses)
     dap.session = function() end
     local n = H.capture_notify()
     pcall(key_fn())
     n.restore()
     dap.pause, dap.session = orig_pause, orig_session
-    H.eq(1, pauses)
+    H.eq({ 4 }, pauses)
     H.eq("no debug session", n.list[1].msg)
   end)
 end)
