@@ -284,6 +284,83 @@ describe("results from a nextest run's output", function()
   end)
 end)
 
+-- neotest's positions.merge walks up from one tree until it contains the other; the root of a drive is its own
+-- parent, so a path it can never contain kept Neovim at 100 % for ever (windows-latest: a panic stop opens the
+-- standard library's source, spelled `C:\..` by the buffer and `C:/..` by cargo)
+describe("neotest's position trees (config/neotest_paths.lua)", function()
+  local P = require("config.neotest_paths")
+
+  --- Run `fn` with a bound on the Lua instructions it may take: a loop that never ends is an error here.
+  local function bounded(fn)
+    jit.off()
+    jit.flush()
+    debug.sethook(function()
+      debug.sethook()
+      error("does not end")
+    end, "", 20000000)
+    local ok, res = pcall(fn)
+    debug.sethook()
+    jit.on()
+    H.ok(ok, tostring(res))
+    return res
+  end
+
+  local function tree(type, path, children)
+    local Tree = require("neotest.types").Tree
+    local list = { { id = path, type = type, path = path, name = vim.fs.basename(path), range = { 0, 0, 9, 0 } } }
+    for _, name in ipairs(children or {}) do
+      list[#list + 1] = { id = path .. "::" .. name, type = "test", path = path, name = name, range = { 1, 0, 2, 0 } }
+    end
+    return Tree.from_list(list, function(p)
+      return p.id
+    end)
+  end
+
+  it("Windows: the second path is written the way the first one is", function()
+    local function respell(base, path)
+      return P.respell(base, path, true)
+    end
+    H.eq([[C:\a\std]], respell([[C:\a\std\src]], "C:/a/std"))
+    H.eq([[d:\Ws\alpha\src\lib.rs]], respell([[d:\Ws]], "D:/ws/alpha/src/lib.rs"))
+    H.eq([[C:\ws\beta]], respell([[C:/ws/alpha]], "c:/WS/beta"))
+    H.eq([[\\host\share\ws\a.rs]], respell([[\\Host\share\ws]], "//HOST/share/ws/a.rs"):gsub("Host", "host"))
+    H.eq("/Ws/a.rs", P.respell("/ws", "/Ws/a.rs", false), "elsewhere case and slashes are part of the name")
+  end)
+
+  it("a merge of two spellings of one directory ends, and both are in one tree", function()
+    require("lazy").load({ plugins = { "neotest" } })
+    local positions = require("neotest.lib").positions
+    P.install()
+    P.install() -- twice wraps once
+    local root = H.is_win and [[C:\xyno-merge\std]] or "/xyno-merge/std"
+    local other = H.is_win and "c:/xyno-merge/std" or root
+    local orig = tree("dir", root .. (H.is_win and [[\src]] or "/src"))
+    local new = tree("dir", other)
+    local merged = bounded(function()
+      return positions.merge(orig, new)
+    end)
+    H.eq(root, merged:data().path, "the parent directory, in the first one's spelling")
+    local file = tree("file", other .. "/a.rs", { "tests::x" })
+    merged = bounded(function()
+      return positions.merge(merged, file)
+    end)
+    local spelled = root .. (H.is_win and [[\a.rs]] or "/a.rs")
+    H.ok(merged:get_key(spelled), "the file under the buffer's spelling")
+    H.ok(merged:get_key(spelled .. "::tests::x"), "and its test's id with it")
+  end)
+
+  it("a path the tree can never contain is left out instead of looping", function()
+    require("lazy").load({ plugins = { "neotest" } })
+    local positions = require("neotest.lib").positions
+    P.install()
+    local orig = tree("dir", H.is_win and [[C:\xyno-merge]] or "/xyno-merge")
+    local merged = bounded(function()
+      return positions.merge(orig, tree("file", H.is_win and [[Q:\other\a.rs]] or "elsewhere/a.rs"))
+    end)
+    H.eq(orig, merged)
+  end)
+end)
+
 describe("results of a run in a Windows pseudo console", function()
   it("are read from what the screen showed, and the log is rewritten as text", function()
     local f = assert(io.open(H.fixtures .. "/test-output/conpty-nextest.txt", "rb"))
