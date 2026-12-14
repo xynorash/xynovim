@@ -197,6 +197,36 @@ describe("async view: data and drawing", function()
     vim.api.nvim_buf_delete(buf, { force = true })
   end)
 
+  -- lldb gives line 0 to instructions the compiler made; a spinning thread can be paused on one (macOS)
+  it("a frame on an instruction without a line takes the line of the statement it follows", function()
+    local python = H.is_win and "python" or "python3"
+    if vim.fn.executable(python) == 0 then
+      H.skip_file("no " .. python)
+    end
+    local script = [[
+import sys, types
+sys.path.insert(0, sys.argv[1])
+sys.modules["lldb"] = types.ModuleType("lldb")
+import xyno_async as A
+NS = types.SimpleNamespace
+def entry(line, file="main.rs"):
+    return NS(GetLine=lambda: line, GetFileSpec=lambda: file)
+def frame(table, pc):
+    target = NS(ResolveLoadAddress=lambda a: NS(GetLineEntry=lambda: table.get(a, entry(0))))
+    thread = NS(GetProcess=lambda: NS(GetTarget=lambda: target))
+    start = NS(GetLoadAddress=lambda t: 100)
+    return NS(GetLineEntry=lambda: table.get(pc, entry(0)), GetPC=lambda: pc,
+              GetSymbol=lambda: NS(GetStartAddress=lambda: start), GetThread=lambda: thread)
+print(A.line_of(frame({130: entry(42)}, 130)),
+      A.line_of(frame({120: entry(42), 110: entry(7)}, 130)),
+      A.line_of(frame({125: entry(9, "inlined.rs"), 120: entry(42)}, 130)),
+      A.line_of(frame({90: entry(3)}, 130)))
+]]
+    local o = vim.system({ python, "-I", "-B", "-c", script, H.repo .. "/scripts/lldb" }, { text = true }):wait(60000)
+    H.eq(0, o.code, o.stderr)
+    H.eq("42 42 42 0", vim.trim(o.stdout))
+  end)
+
   it("the command and the key exist", function()
     H.very_lazy()
     H.eq(2, vim.fn.exists(":AsyncTasks"))
