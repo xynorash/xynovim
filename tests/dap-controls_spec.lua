@@ -66,6 +66,7 @@ describe("step over on an MSVC build (pure)", function()
       _step = function(self, what)
         stepped[#stepped + 1] = what
         C2.note_step(self, {}, true) -- what the request wrapper does
+        self.current_frame = vim.deepcopy(self.current_frame) -- the next stop: a new frame, the same line
       end,
     }
     return s, stepped
@@ -93,6 +94,20 @@ describe("step over on an MSVC build (pure)", function()
     local n, stepped = repeats(6)
     H.eq(100, n)
     H.eq("next", stepped[1])
+  end)
+
+  -- F10 pressed again before the last stop's scopes are answered: that answer is not the step's
+  it("waits for the step's own stop when the answer for the one before arrives first", function()
+    local s, stepped = session(6, "breakpoint")
+    C2.note_step(s, {}, true)
+    C2.finish_line_step(s) -- the scopes of the stop the step started from
+    s.xyno_stop_reason = "step"
+    s.current_frame = { name = "a::count", line = 6, source = { path = "main.rs" } }
+    C2.finish_line_step(s)
+    vim.wait(200, function()
+      return #stepped > 0
+    end, 1)
+    H.eq({ "next" }, stepped)
   end)
 
   it("stops on another line, a breakpoint, an instruction step, and where lines are stepped whole", function()
