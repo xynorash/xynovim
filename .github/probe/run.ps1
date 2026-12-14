@@ -1,4 +1,8 @@
 $ErrorActionPreference = 'Continue'
+$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+Write-Host "cdb: $(Test-Path $cdb)"
+$nvimDir = Split-Path (Get-Command nvim).Source
+Get-ChildItem $nvimDir -Filter *.pdb | ForEach-Object { Write-Host "pdb: $($_.Name)" }
 function Run-Spec($name, $spec, $secs) {
   Write-Host "===== $name"
   $st = Join-Path $env:RUNNER_TEMP "st-$name"
@@ -7,15 +11,33 @@ function Run-Spec($name, $spec, $secs) {
   $env:XDG_CACHE_HOME = "$st\cache"
   $env:TEMP = "$st\tmp"; $env:TMP = "$st\tmp"; $env:TMPDIR = "$st\tmp"; $env:XYNO_TEST_TMP = "$st\tmp"
   $env:XYNO_SPEC = $spec
+  $env:XYNO_STEPS = "$st\steps.log"
   $p = Start-Process nvim -ArgumentList '--headless', '-S', 'tests/runner.lua' -PassThru -NoNewWindow -RedirectStandardOutput "$st\out.log" -RedirectStandardError "$st\err.log"
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $secs) {
     Start-Sleep -Seconds 2
-    if (Select-String -Path "$st\out.log" -Pattern 'XYNO_RESULT' -Quiet) { Start-Sleep -Seconds 5; break }
+    if (Select-String -Path "$st\out.log" -Pattern 'XYNO_RESULT' -Quiet) { Start-Sleep -Seconds 3; break }
+  }
+  $done = Select-String -Path "$st\out.log" -Pattern 'XYNO_RESULT' -Quiet
+  Get-Content "$st\out.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'FAIL|XYNO_RESULT'
+  if (-not $done) {
+    Write-Host "PROBE HANG $name"
+    $all = Get-CimInstance Win32_Process
+    $mine = @($p.Id)
+    for ($k = 0; $k -lt 4; $k++) { $mine += @($all | Where-Object { $mine -contains $_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId }) }
+    $mine = $mine | Sort-Object -Unique
+    $all | Where-Object { $mine -contains $_.ProcessId } | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }
+    Get-Process -Id $mine -ErrorAction SilentlyContinue | ForEach-Object { "cpu1 $($_.Id) $($_.ProcessName) $($_.CPU)" }
+    Start-Sleep -Seconds 10
+    Get-Process -Id $mine -ErrorAction SilentlyContinue | ForEach-Object { "cpu2 $($_.Id) $($_.ProcessName) $($_.CPU)" }
+    foreach ($proc in $all | Where-Object { $mine -contains $_.ProcessId -and ($_.Name -eq 'nvim.exe' -or $_.Name -eq 'codelldb.exe') }) {
+      Write-Host "--- stacks of $($proc.ProcessId) $($proc.Name)"
+      & $cdb -pv -p $proc.ProcessId -y $nvimDir -c '~*k 40; qd' 2>&1 | Where-Object { $_ -match '^\s*[0-9a-f]{2} |Id: ' }
+    }
+    Write-Host "--- steps"; Get-Content "$st\steps.log" -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }
   }
   if (-not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null }
-  Get-Content "$st\out.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'FAIL|XYNO_RESULT|PROBE (lens|clients|status|env|late|lsplog)'
 }
 git apply --3way .github/probe/debug.patch
 if ($LASTEXITCODE -ne 0) { throw 'patch' }
-foreach ($i in 1..8) { Run-Spec "dbg$i" 'tests/test-nextest_spec.lua' 240 }
+foreach ($i in 1..8) { Run-Spec "dbg$i" 'tests/test-nextest_spec.lua' 120 }
