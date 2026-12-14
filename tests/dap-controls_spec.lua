@@ -267,12 +267,17 @@ describe("debug keys and step bar (real codelldb)", function()
     press("<F9>")
     press("<F5>")
     at(12)
-    local listed
-    dap.session():update_threads(function()
-      listed = true
-    end) -- what the stack panel does when it lists them
+    local listing
     H.wait_for(function()
-      return listed and vim.tbl_count(dap.session().threads) > 1
+      if vim.tbl_count(dap.session().threads) > 1 then
+        return true
+      end
+      if not listing then
+        listing = true
+        dap.session():update_threads(function() -- what the stack panel does when it lists them
+          listing = false
+        end)
+      end
     end, 10000, "two threads")
     press("<F5>") -- runs into the 30 s sleep
     H.wait_for(function()
