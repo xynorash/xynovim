@@ -31,6 +31,13 @@ it("logpoint sessions that run to their end", function()
   require("dap.breakpoints").set({ log_message = "loop i={i}" }, vim.fn.bufnr(dir .. "/src/main.rs"), line)
   for i = 1, 25 do
     T("cycle", i, "cols", vim.o.columns)
+    if vim.env.PROBE_VARIANT == "wipe" then
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.b[b]["dap-type"] and vim.bo[b].buftype == "terminal" then
+          vim.api.nvim_buf_delete(b, { force = true })
+        end
+      end
+    end
     local cfg = vim.deepcopy(dap.configurations.rust[1])
     cfg.program = dir .. "/target/debug/debug-values.exe"
     dap.run(cfg)

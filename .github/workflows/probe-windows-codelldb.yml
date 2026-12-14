@@ -40,13 +40,15 @@ jobs:
       - name: Neovim alone - a process that ends at once
         run: |
           $ws = "$env:GITHUB_WORKSPACE" -replace '\\','/'
-          foreach ($shown in '0', '1') {
+          foreach ($variant in '00', '10', '01', '11') {
             foreach ($n in 1..3) {
+              $shown = $variant.Substring(0, 1)
               $env:PROBE_SHOWN = $shown
+              $env:PROBE_REUSE = $variant.Substring(1, 1)
               $proc = Start-Process nvim -ArgumentList '--clean','--headless','-S',"$ws/probe/fast.lua" -NoNewWindow -PassThru -RedirectStandardOutput "t.out" -RedirectStandardError "t.err"
               if (-not $proc.WaitForExit(200000)) { $proc.Kill(); Write-Host "TIMEOUT fast" }
               $cycles = (Get-Content t.out,t.err -ErrorAction SilentlyContinue | Select-String 'PROBE cycle' | Measure-Object).Count
-              Write-Host ("FASTPROBE shown={0} run {1} exit 0x{2:X8} cycles {3}" -f $shown, $n, $proc.ExitCode, $cycles)
+              Write-Host ("FASTPROBE shown,reuse={0} run {1} exit 0x{2:X8} cycles {3}" -f $variant, $n, $proc.ExitCode, $cycles)
             }
           }
       - name: Logpoint sessions, traced
@@ -57,7 +59,9 @@ jobs:
           $env:XYNO_TEST_TMP = "$env:RUNNER_TEMP/xt" -replace '\\','/'
           New-Item -ItemType Directory -Force $env:XYNO_TEST_TMP | Out-Null
           $env:XYNO_SPEC = "$ws/probe/logpoint.lua"
-          foreach ($n in 1..3) {
+          foreach ($variant in 'base', 'wipe', 'base', 'wipe', 'base', 'wipe') {
+            $env:PROBE_VARIANT = $variant
+            $n = $variant
             $proc = Start-Process nvim -ArgumentList '--headless','-S',"$ws/tests/runner.lua" -NoNewWindow -PassThru -RedirectStandardOutput "s.out" -RedirectStandardError "s.err"
             if (-not $proc.WaitForExit(400000)) { $proc.Kill(); Write-Host "HUNG" }
             $lines = Get-Content s.out | Where-Object { $_ -match '^PROBE' }
