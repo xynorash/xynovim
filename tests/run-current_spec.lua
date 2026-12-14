@@ -47,6 +47,7 @@ end
 describe("run current (<leader>r.)", function()
   it("runs the current file's target, repeats it from the run terminal, and e lists the panic", function()
     H.need_rust()
+    H.console_for_ptys() -- (headless Windows: the run terminal stayed empty without it)
     H.very_lazy()
     local trust = require("xyno_rust.trust")
     local orig = trust.require

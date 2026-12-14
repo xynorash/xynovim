@@ -12,7 +12,7 @@ local function setup()
   local dir = vim.uv.fs_realpath(H.tmpdir())
   vim.fn.system({ "cp", "-r", H.fixtures .. "/failing-tests/.", dir })
   vim.cmd.cd(vim.fn.fnameescape(dir))
-  vim.cmd.edit(vim.fn.fnameescape(dir .. "/src/lib.rs"))
+  vim.cmd.edit(vim.fn.fnameescape(H.native(dir .. "/src/lib.rs"))) -- as a picker or the tree opens it
   H.very_lazy()
   local buf = vim.api.nvim_get_current_buf()
   H.wait_lsp("rust-analyzer", buf, 120000)

@@ -779,7 +779,14 @@ describe("Guard with a stub provider", function()
     local dir = H.open_fixture("basic", "src/main.rs", { git = true })
     local work = H.tmpdir()
     local flag, args_file, answer = work .. "/started", work .. "/args", work .. "/answer"
-    local script = ('echo "$0 $1" > %s; echo up > %s; sleep 1; printf stubbed > %s'):format(args_file, flag, answer)
+    -- the stub answers when the spec says so: with a fixed `sleep 1` a slow runner saw it finished already
+    local go = work .. "/go"
+    local script = ('echo "$0 $1" > %s; echo up > %s; while [ ! -e %s ]; do sleep 0.05; done; printf stubbed > %s'):format(
+      args_file,
+      flag,
+      go,
+      answer
+    )
     local restore = patch(claude(), {
       _build_command = function()
         return { "bash", "-c", script }
@@ -819,6 +826,7 @@ describe("Guard with a stub provider", function()
     H.is_nil(done, "request already finished")
     H.eq(false, autosave().enabled(), "auto-save on while the request is in flight")
 
+    vim.fn.writefile({ "go" }, go)
     H.wait_for(function()
       return done
     end, 15000, "on_complete")
