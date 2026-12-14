@@ -13,207 +13,16 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Install Neovim (pinned, checksum verified)
-        env:
-          NVIM_SHA256: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
-          Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          if ($hash -ne $env:NVIM_SHA256.ToUpper()) { throw "nvim-win64.zip sha256 mismatch: $hash" }
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
-
-      - name: Use the checkout as the Neovim config (junction)
-        run: |
-          cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
-          nvim --version | Select-Object -First 1
-
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer rust-src clippy
-
-      - name: cargo-nextest (the live nextest specs; pinned, checksum verified)
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-          Invoke-WebRequest -Uri 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-pc-windows-msvc.zip' -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          if ($hash -ne 'CC6BF4B6A7AC18E462CD6C9BAE67E26921B888249C2988C6ACABF3DF387ED9D6') { throw "nextest sha256 mismatch: $hash" }
-          Expand-Archive -LiteralPath $zip -DestinationPath "$env:USERPROFILE\.cargo\bin" -Force
-
-      - name: Restore plugins from the lockfile
-        run: scripts\bootstrap.ps1
-
-      - name: Mason log (what could not be installed here, and why)
-        if: always()
-        run: |
-          $log = Join-Path $env:LOCALAPPDATA 'nvim-data\mason.log'
-          if (Test-Path $log) { Get-Content $log | Select-String -Pattern 'codelldb|ERROR|failed' | Select-Object -Last 60 } else { "no $log" }
-
-      - name: Language client diagnostic (what attaches to a fresh crate)
-        if: always()
-        run: nvim --headless "+luafile .github/ci/diag-lsp.lua"
-
-      - name: Lockfile unchanged
-        run: git diff --exit-code lazy-lock.json
-
-      - name: Startup smoke test
-        run: |
-          # any message on stderr (a failed plugin spec, a Lua error) fails the job
-          $log = Join-Path $env:RUNNER_TEMP 'startup.log'
-          $t = Measure-Command { nvim --headless +qa 2> $log }
-          Write-Host ("headless startup: {0} ms" -f [int]$t.TotalMilliseconds)
-          if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { Get-Content $log; exit 1 }
-
-      - name: Spec suite
-        run: scripts\test.ps1 --timeout 240
-
-      - name: Lockfile still unchanged after the specs
-        run: git diff --exit-code lazy-lock.json
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Install Neovim (pinned, checksum verified)
-        env:
-          NVIM_SHA256: 65fb000099e47ca1b762584c484cc833f40e30851a0ec450d4174e16317c1f9b
-        run: |
-          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-macos-arm64.tar.gz"
-          echo "${NVIM_SHA256}  nvim.tar.gz" | shasum -a 256 -c -
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-
-      - name: Use the checkout as the Neovim config
-        run: |
-          mkdir -p "$HOME/.config"
-          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
-          "$HOME/nvim/bin/nvim" --version | head -1
-
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer rust-src clippy
-
-      - name: tmux (for the specs that drive a real terminal)
-        run: brew install tmux
-
-      - name: Restore plugins from the lockfile
-        run: scripts/bootstrap.sh
-
-      - name: Mason log (what could not be installed here, and why)
-        if: always()
-        run: |
-          log="$HOME/.local/state/nvim/mason.log"
-          if [ -f "$log" ]; then grep -E 'codelldb|ERROR|failed' "$log" | tail -n 60; else echo "no $log"; fi
-
-      - name: Lockfile unchanged
-        run: git diff --exit-code lazy-lock.json
-
-      - name: Startup smoke test
-        run: |
-          nvim --headless +qa 2> "$RUNNER_TEMP/startup.log"
-          if [ -s "$RUNNER_TEMP/startup.log" ]; then cat "$RUNNER_TEMP/startup.log"; exit 1; fi
-
-      - name: Spec suite
-        # the portable runner: macOS has no GNU timeout for scripts/test.sh
-        run: nvim --clean -l scripts/test.lua --timeout 240
-
-      - name: Lockfile still unchanged after the specs
-        run: git diff --exit-code lazy-lock.json
-
-  windows-debug-x8:
-    runs-on: windows-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Install Neovim (pinned, checksum verified)
-        env:
-          NVIM_SHA256: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
-          Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          if ($hash -ne $env:NVIM_SHA256.ToUpper()) { throw "nvim-win64.zip sha256 mismatch: $hash" }
-          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
-
-      - name: Use the checkout as the Neovim config (junction)
-        run: |
-          cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
-          nvim --version | Select-Object -First 1
-
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer rust-src clippy
-
-      - name: cargo-nextest (the live nextest specs; pinned, checksum verified)
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-          Invoke-WebRequest -Uri 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-pc-windows-msvc.zip' -OutFile $zip
-          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-          if ($hash -ne 'CC6BF4B6A7AC18E462CD6C9BAE67E26921B888249C2988C6ACABF3DF387ED9D6') { throw "nextest sha256 mismatch: $hash" }
-          Expand-Archive -LiteralPath $zip -DestinationPath "$env:USERPROFILE\.cargo\bin" -Force
-
-      - name: Restore plugins from the lockfile
-        run: scripts\bootstrap.ps1
-
-      - name: Mason log (what could not be installed here, and why)
-        if: always()
-        run: |
-          $log = Join-Path $env:LOCALAPPDATA 'nvim-data\mason.log'
-          if (Test-Path $log) { Get-Content $log | Select-String -Pattern 'codelldb|ERROR|failed' | Select-Object -Last 60 } else { "no $log" }
-
-      - name: Language client diagnostic (what attaches to a fresh crate)
-        if: always()
-        run: nvim --headless "+luafile .github/ci/diag-lsp.lua"
-
-      - name: Lockfile unchanged
-        run: git diff --exit-code lazy-lock.json
-
-      - name: Startup smoke test
-        run: |
-          # any message on stderr (a failed plugin spec, a Lua error) fails the job
-          $log = Join-Path $env:RUNNER_TEMP 'startup.log'
-          $t = Measure-Command { nvim --headless +qa 2> $log }
-          Write-Host ("headless startup: {0} ms" -f [int]$t.TotalMilliseconds)
-          if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { Get-Content $log; exit 1 }
-
-      - name: the debugged test, eight times
-        run: pwsh -File .github/probe/run.ps1
-
-  smoke:
-    name: ${{ matrix.job }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    name: windows (${{ matrix.tree }})
     strategy:
-      # one release failing does not cancel the other
       fail-fast: false
       matrix:
-        include:
-          # the pinned release of `env` above
-          - job: smoke
-          # the newer release, with its own tag and release asset digest (same source as above)
-          - job: smoke (Neovim 0.13)
-            nvim: v0.13.0
-            sha256: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
+        tree: [this, next]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -221,48 +30,66 @@ jobs:
 
       - name: Install Neovim (pinned, checksum verified)
         env:
-          NVIM_VERSION: ${{ matrix.nvim || env.NVIM_VERSION }}
-          NVIM_LINUX_SHA256: ${{ matrix.sha256 || env.NVIM_LINUX_SHA256 }}
+          NVIM_SHA256: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
         run: |
-          curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
-          echo "${NVIM_LINUX_SHA256}  nvim.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+          $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
+          Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:NVIM_SHA256.ToUpper()) { throw "nvim-win64.zip sha256 mismatch: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'nvim')
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP 'nvim\nvim-win64\bin')
 
-      - name: Use the checkout as the Neovim config
+      - name: Use the checkout as the Neovim config (junction)
         run: |
-          mkdir -p "$HOME/.config"
-          ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
+          cmd /c mklink /J "$env:LOCALAPPDATA\nvim" "$env:GITHUB_WORKSPACE"
+          nvim --version | Select-Object -First 1
 
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks) and cargo-nextest (the live nextest specs)
-        run: rustup component add rust-analyzer rust-src clippy && cargo install cargo-nextest --version 0.9.152 --locked
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
+        run: rustup component add rust-analyzer rust-src clippy
+
+      - name: cargo-nextest (the live nextest specs; pinned, checksum verified)
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
+          Invoke-WebRequest -Uri 'https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-pc-windows-msvc.zip' -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne 'CC6BF4B6A7AC18E462CD6C9BAE67E26921B888249C2988C6ACABF3DF387ED9D6') { throw "nextest sha256 mismatch: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:USERPROFILE\.cargo\bin" -Force
+
+      - name: the tree of next
+        if: matrix.tree == 'next'
+        run: |
+          git fetch --depth=1 origin next
+          git reset --hard FETCH_HEAD
 
       - name: Restore plugins from the lockfile
-        run: scripts/bootstrap.sh
+        run: scripts\bootstrap.ps1
+
+      - name: Mason log (what could not be installed here, and why)
+        if: always()
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA 'nvim-data\mason.log'
+          if (Test-Path $log) { Get-Content $log | Select-String -Pattern 'codelldb|ERROR|failed' | Select-Object -Last 60 } else { "no $log" }
+
+      - name: Language client diagnostic (what attaches to a fresh crate)
+        if: always()
+        run: nvim --headless "+luafile .github/ci/diag-lsp.lua"
 
       - name: Lockfile unchanged
         run: git diff --exit-code lazy-lock.json
 
       - name: Startup smoke test
         run: |
-          # Shared runners are noisy, so the time bound is generous: it only
-          # catches regressions like a blocking network call or a require
-          # loop. Any message on stderr (a failed plugin spec, a Lua error)
-          # fails the job.
-          start=$(date +%s%N)
-          nvim --headless +qa 2> "$RUNNER_TEMP/startup.log"
-          end=$(date +%s%N)
-          ms=$(( (end - start) / 1000000 ))
-          echo "headless startup: ${ms} ms"
-          if [ -s "$RUNNER_TEMP/startup.log" ]; then cat "$RUNNER_TEMP/startup.log"; exit 1; fi
-          if [ "$ms" -gt 3000 ]; then echo "startup slower than 3000 ms"; exit 1; fi
+          # any message on stderr (a failed plugin spec, a Lua error) fails the job
+          $log = Join-Path $env:RUNNER_TEMP 'startup.log'
+          $t = Measure-Command { nvim --headless +qa 2> $log }
+          Write-Host ("headless startup: {0} ms" -f [int]$t.TotalMilliseconds)
+          if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { Get-Content $log; exit 1 }
 
-      - name: Spec suite
-        # tests/*_spec.lua, each file in its own headless nvim with a hard
-        # timeout. Specs whose tool is missing (bwrap cannot create a sandbox
-        # on runners that restrict user namespaces) skip with a message.
-        run: scripts/test.sh
-
-      - name: Lockfile still unchanged after the specs
-        run: git diff --exit-code lazy-lock.json
+      - name: the dependency flow, six times
+        run: |
+          $ErrorActionPreference = 'Continue'
+          foreach ($i in 1..6) {
+            Write-Host "===== run$i"
+            nvim --clean -l scripts/test.lua --timeout 400 macros-deps-flows
+          }
+          exit 0
