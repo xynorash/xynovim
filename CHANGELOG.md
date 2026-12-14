@@ -6,6 +6,12 @@ All notable changes to this config are documented here.
 
 Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `f7526e7`, xyno-clipboard `983f00b`, xyno-history `48040ef`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
 
+### Found by CI on the combined tree
+
+- Agent sessions could leave a change out of the review: the private git index was a copy with a new time, so git no longer doubted an entry of the same size written in the same second (seen on macOS). The copy keeps the index's time.
+- Agent sessions on Windows: a save in a subdirectory was listed as the agent's, and a worktree session's directory was spelled with both separators.
+- Saving `Cargo.toml` without `cargo-machete` installed raised `Error running cargo-machete: ENOENT`; the linter is now skipped there.
+
 ### Agent sessions
 
 - Several coding agents at once (`lua/xynovim/sessions`): `:AgentSessions` panel, new / resume / stop / rename / delete, each in its own terminal and sandbox, optionally in its own git worktree; status from claude's hooks, also in the statusline; messages typed in only when the agent is ready.
