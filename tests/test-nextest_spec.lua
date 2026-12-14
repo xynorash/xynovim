@@ -191,7 +191,7 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
       end, 1000)
     end
     local function step(x)
-      local f = io.open(vim.env.XYNO_STEPS or (vim.fn.tempname()), "a")
+      local f = io.open(os.getenv("XYNO_STEPS") or "steps.log", "a")
       f:write(os.date("%H:%M:%S ") .. x .. "\n")
       f:close()
     end
@@ -209,6 +209,24 @@ describe("nextest through neotest (tests/fixtures/nextest-ws)", function()
     dap.listeners.on_config.xynoprobe = function(c)
       step("config " .. vim.inspect(c, { newline = " ", indent = "" }):sub(1, 1500))
       return c
+    end
+    for _, n in ipairs({ "inputlist", "input", "confirm" }) do
+      local real = vim.fn[n]
+      vim.fn[n] = function(...)
+        step("PROMPT " .. n .. " " .. vim.inspect({ ... }):sub(1, 800) .. debug.traceback())
+        return real(...)
+      end
+    end
+    local real_select = vim.ui.select
+    vim.ui.select = function(items, o, cb)
+      step("SELECT " .. vim.inspect(o):sub(1, 400) .. debug.traceback())
+      return real_select(items, o, cb)
+    end
+    local real_continue = dap.continue
+    dap.continue = function(...)
+      local s = dap.session()
+      step("continue: session=" .. tostring(s ~= nil) .. " stopped_thread=" .. tostring(s and s.stopped_thread_id))
+      return real_continue(...)
     end
     step("run")
     T.state.run = nil

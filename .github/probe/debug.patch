@@ -1,0 +1,2785 @@
+diff --git a/lua/config/dap_async.lua b/lua/config/dap_async.lua
+index 856f4e99..f2ca9053 100644
+--- a/lua/config/dap_async.lua
++++ b/lua/config/dap_async.lua
+@@ -231,7 +231,8 @@ function M.short_path(path)
+   if std then
+     return std
+   end
+-  return vim.fn.fnamemodify(path, ":.")
++  -- one spelling everywhere: Windows' `:.` answers with backslashes (seen with Neovim 0.12)
++  return (vim.fn.fnamemodify(p, ":."):gsub("\\", "/"))
+ end
+ 
+ local function is_library(path)
+diff --git a/lua/config/dap_controls.lua b/lua/config/dap_controls.lua
+new file mode 100644
+index 00000000..e854fb16
+--- /dev/null
++++ b/lua/config/dap_controls.lua
+@@ -0,0 +1,380 @@
++-- Debug controls the way an IDE has them:
++--   * the standard step keys (VS Code: F5 F9 F10 F11 Shift-F11 Shift-F5, F6 pause, Ctrl-Shift-F5 restart) and
++--     JetBrains' F7 / F8 / Shift-F8, which nothing else maps. A terminal without the kitty keyboard protocol
++--     names Shift-F<n> F<n+12>, so both spellings are mapped,
++--   * a step bar in the winbar of the window the debugger shows, while a session is alive: what the program is
++--     doing and every step control with its key, clickable; it shortens to fit a narrow window.
++local M = {}
++
++local function dap()
++  return require("dap")
++end
++
++--- dap.pause() picks from session.threads, which codelldb fills only when it stops, so on a running process
++--- it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
++function M.pause(tries)
++  local session = dap().session()
++  if not session then
++    return vim.notify("no debug session", vim.log.levels.WARN, { title = "dap" })
++  end
++  -- CodeLLDB loses a pause that arrives before a continue took effect (seen: `stopped` for thread 0, then
++  -- `continued`, and the program runs on): let the continue land first
++  tries = type(tries) == "number" and tries or 0
++  if session.xyno_resuming and tries < 40 then
++    return vim.defer_fn(function()
++      M.pause(tries + 1)
++    end, 25)
++  end
++  if next(session.threads or {}) then
++    return dap().pause()
++  end
++  session:request("threads", nil, function(err, resp)
++    local t = not err and resp and resp.threads and resp.threads[1]
++    if not t then
++      return vim.notify("no thread to pause", vim.log.levels.WARN, { title = "dap" })
++    end
++    dap().pause(t.id)
++  end)
++end
++
++M.actions = {
++  continue = function()
++    dap().continue()
++  end,
++  over = function()
++    dap().step_over()
++  end,
++  into = function()
++    dap().step_into()
++  end,
++  out = function()
++    dap().step_out()
++  end,
++  pause = function()
++    M.pause()
++  end,
++  restart = function()
++    if dap().session() then
++      dap().restart()
++    else
++      dap().run_last()
++    end
++  end,
++  stop = function()
++    dap().terminate()
++  end,
++  breakpoint = function()
++    dap().toggle_breakpoint()
++  end,
++}
++
++-- { key, other spelling of the same key in a terminal, action, description }
++M.KEYS = {
++  { "<F5>", nil, "continue", "Debug: start / continue" },
++  { "<S-F5>", "<F17>", "stop", "Debug: stop" },
++  { "<C-S-F5>", "<F41>", "restart", "Debug: restart" },
++  { "<F6>", nil, "pause", "Debug: pause" },
++  { "<F7>", nil, "into", "Debug: step into (JetBrains)" },
++  { "<F8>", nil, "over", "Debug: step over (JetBrains)" },
++  { "<S-F8>", "<F20>", "out", "Debug: step out (JetBrains)" },
++  { "<F9>", nil, "breakpoint", "Debug: toggle breakpoint" },
++  { "<F10>", nil, "over", "Debug: step over" },
++  { "<F11>", nil, "into", "Debug: step into" },
++  { "<S-F11>", "<F23>", "out", "Debug: step out" },
++}
++
++--- lazy.nvim key specs (nvim-dap loads on the first press).
++function M.lazy_keys()
++  local out = {}
++  for _, k in ipairs(M.KEYS) do
++    local action = M.actions[k[3]]
++    for _, lhs in ipairs({ k[1], k[2] }) do
++      out[#out + 1] = { lhs, action, mode = { "n", "i" }, desc = k[4] }
++    end
++  end
++  return out
++end
++
++-- ------------------------------------------------------------------ the step bar
++
++local ICONS = {
++  nerd = {
++    continue = "▶",
++    over = "↷",
++    into = "↓",
++    out = "↑",
++    pause = "⏸",
++    restart = "⟳",
++    stop = "■",
++    stopped = "⏸",
++    running = "▶",
++  },
++  ascii = {
++    continue = ">",
++    over = "->",
++    into = "v",
++    out = "^",
++    pause = "||",
++    restart = "@",
++    stop = "x",
++    stopped = "||",
++    running = ">",
++  },
++}
++
++local BUTTONS = {
++  stopped = {
++    { "continue", "F5", "Continue" },
++    { "over", "F10", "Over" },
++    { "into", "F11", "Into" },
++    { "out", "S-F11", "Out" },
++    { "restart", "C-S-F5", "Restart" },
++    { "stop", "S-F5", "Stop" },
++  },
++  running = {
++    { "pause", "F6", "Pause" },
++    { "restart", "C-S-F5", "Restart" },
++    { "stop", "S-F5", "Stop" },
++  },
++}
++
++local HL = { continue = "XynoDapGo", pause = "XynoDapState", stop = "XynoDapStop", restart = "XynoDapGo" }
++
++local ORDER = { "continue", "over", "into", "out", "pause", "restart", "stop" }
++local INDEX = {}
++for i, a in ipairs(ORDER) do
++  INDEX[a] = i
++end
++
++local function icons()
++  local ok, ui = pcall(require, "config.ui")
++  return ICONS[(ok and ui.ascii_active()) and "ascii" or "nerd"]
++end
++
++--- The bar for `state` ("stopped" or "running") as { text, action?, group? } parts, the longest form that
++--- fits `width` columns: full labels, then keys and icons, then icons only.
++function M.parts(state, reason, width)
++  local ic = icons()
++  local label = state == "stopped" and ("Stopped" .. (reason and (": " .. reason) or "")) or "Running"
++  local forms = {
++    { head = " " .. ic[state] .. " " .. label .. "  ", button = "%s %s %s", gap = "  " },
++    -- a Ghostty-default 93 columns: the reason without "Stopped", the names kept, restart without its chord
++    { head = " " .. ic[state] .. " " .. (state == "stopped" and reason or label) .. " ", button = "named", gap = " " },
++    { head = " " .. ic[state] .. " " .. label .. " ", button = "%s %s", gap = " " },
++    { head = " " .. ic[state] .. " ", button = "%s %s", gap = " " },
++    { head = " ", button = "%s", gap = " " },
++  }
++  for n, form in ipairs(forms) do
++    local parts = { { form.head, nil, "XynoDapState" } }
++    local used = vim.api.nvim_strwidth(form.head)
++    for _, b in ipairs(BUTTONS[state]) do
++      local action, key, name = b[1], b[2], b[3]
++      local text
++      if n == 1 then
++        text = form.button:format(ic[action], key, name)
++      elseif form.button == "named" then
++        text = action == "restart" and (ic[action] .. " " .. name) or ("%s %s %s"):format(ic[action], key, name)
++      elseif form.button == "%s" then
++        text = form.button:format(ic[action])
++      else
++        text = form.button:format(ic[action], key)
++      end
++      parts[#parts + 1] = { text, action, HL[action] or "XynoDapStep" }
++      parts[#parts + 1] = { form.gap }
++      used = used + vim.api.nvim_strwidth(text) + #form.gap
++    end
++    if used <= width or n == #forms then
++      return parts
++    end
++  end
++end
++
++--- `%!` of the winbar.
++function M.winbar()
++  local session = dap().session()
++  if not session then
++    return ""
++  end
++  local state = session.stopped_thread_id and "stopped" or "running"
++  local win = vim.g.statusline_winid or vim.api.nvim_get_current_win()
++  local out = {}
++  for _, p in ipairs(M.parts(state, session.xyno_stop_reason, vim.api.nvim_win_get_width(win))) do
++    local text = p[1]:gsub("%%", "%%%%")
++    if p[3] then
++      text = "%#" .. p[3] .. "#" .. text .. "%*"
++    end
++    if p[2] then
++      text = ("%%%d@v:lua.XynoDapClick@%s%%X"):format(INDEX[p[2]], text)
++    end
++    out[#out + 1] = text
++  end
++  return table.concat(out)
++end
++
++function M.click(index, _, button)
++  local action = ORDER[index]
++  if action and (button == nil or button == "l") then
++    M.actions[action]()
++  end
++end
++
++_G.XynoDapClick = function(...)
++  require("config.dap_controls").click(...)
++end
++
++local BAR = "%!v:lua.require'config.dap_controls'.winbar()"
++
++local function code_window(win)
++  if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_config(win).relative ~= "" then
++    return false
++  end
++  local buf = vim.api.nvim_win_get_buf(win)
++  return vim.bo[buf].buftype == ""
++end
++
++--- The window the bar belongs to: the one showing the current frame, else the one that has it, else the first
++--- code window.
++local function target(session, has)
++  local frame = session.current_frame
++  local path = frame and frame.source and frame.source.path
++  local wins = vim.api.nvim_tabpage_list_wins(0)
++  table.insert(wins, 1, vim.api.nvim_get_current_win())
++  if path then
++    local real = vim.uv.fs_realpath(path) or path
++    for _, w in ipairs(wins) do
++      if code_window(w) then
++        local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
++        if name == path or (vim.uv.fs_realpath(name) or name) == real then
++          return w
++        end
++      end
++    end
++  end
++  if has and code_window(has) then
++    return has
++  end
++  for _, w in ipairs(wins) do
++    if code_window(w) then
++      return w
++    end
++  end
++  return nil
++end
++
++local function local_winbar(win)
++  return vim.api.nvim_get_option_value("winbar", { win = win, scope = "local" })
++end
++
++local function set_winbar(win, value)
++  pcall(vim.api.nvim_set_option_value, "winbar", value, { win = win, scope = "local" })
++end
++
++--- Take the bar off every window that has it, but `keep`, and give those their own winbar back.
++local function clear(keep)
++  for _, w in ipairs(vim.api.nvim_list_wins()) do
++    if w ~= keep and local_winbar(w) == BAR then
++      set_winbar(w, vim.w[w].xyno_dap_winbar or "")
++      vim.w[w].xyno_dap_winbar = nil
++    end
++  end
++end
++
++function M.has_bar(win)
++  return vim.api.nvim_win_is_valid(win) and local_winbar(win) == BAR
++end
++
++function M.refresh()
++  local ok, d = pcall(require, "dap")
++  local session = ok and d.session()
++  if not session or not session.initialized then
++    return clear()
++  end
++  local has
++  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
++    if M.has_bar(w) then
++      has = w
++      break
++    end
++  end
++  local win = target(session, has)
++  clear(win)
++  if win and not M.has_bar(win) then
++    vim.w[win].xyno_dap_winbar = local_winbar(win)
++    set_winbar(win, BAR)
++  end
++  vim.cmd("redrawstatus!")
++end
++
++local pending
++local function later()
++  if not pending then
++    pending = true
++    vim.schedule(function()
++      pending = false
++      M.refresh()
++    end)
++  end
++end
++
++local function highlights()
++  for name, link in pairs({
++    XynoDapState = "DiagnosticWarn",
++    XynoDapGo = "DiagnosticOk",
++    XynoDapStep = "DiagnosticInfo",
++    XynoDapStop = "DiagnosticError",
++  }) do
++    vim.api.nvim_set_hl(0, name, { default = true, link = link })
++  end
++end
++
++--- Note a continue from the moment it is sent until the adapter reports the program running again (M.pause).
++local function track_resume()
++  local Session = require("dap.session")
++  if Session.xyno_resume_tracked then
++    return
++  end
++  Session.xyno_resume_tracked = true
++  local request = Session.request
++  Session.request = function(self, command, arguments, on_result)
++    if command == "continue" then
++      self.xyno_resuming = true
++    end
++    return request(self, command, arguments, on_result)
++  end
++end
++
++--- Idempotent: the listeners are keyed, the autocmds in their own group.
++function M.setup()
++  highlights()
++  local d = dap()
++  local key = "xynovim_controls"
++  track_resume()
++  local function resumed(session)
++    session.xyno_resuming = nil
++  end
++  d.listeners.after.event_continued[key .. "_resumed"] = resumed
++  d.listeners.after.event_stopped[key .. "_resumed"] = resumed
++  -- not every continue is followed by a `continued` event: by then the response has long arrived
++  d.listeners.after.continue[key .. "_resumed"] = function(session)
++    vim.defer_fn(function()
++      resumed(session)
++    end, 300)
++  end
++  for _, ev in ipairs({ "event_initialized", "event_continued", "event_terminated", "event_exited" }) do
++    d.listeners.after[ev][key] = later
++  end
++  d.listeners.after.event_stopped[key] = function(session, body)
++    session.xyno_stop_reason = body and body.reason
++    later()
++  end
++  -- the frame changes (dap.up / down, a click in the stack): its scopes are asked for
++  for _, command in ipairs({ "scopes", "continue", "next", "stepIn", "stepOut", "disconnect", "terminate" }) do
++    d.listeners.after[command][key] = later
++  end
++  d.listeners.on_session[key] = later
++  local group = vim.api.nvim_create_augroup("xynovim_dap_controls", { clear = true })
++  vim.api.nvim_create_autocmd({ "BufWinEnter", "WinClosed" }, { group = group, callback = later })
++  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = highlights })
++end
++
++return M
+diff --git a/lua/config/dap_disasm.lua b/lua/config/dap_disasm.lua
+new file mode 100644
+index 00000000..387aaaa3
+--- /dev/null
++++ b/lua/config/dap_disasm.lua
+@@ -0,0 +1,316 @@
++-- The disassembly view (`:Disassembly`, <leader>dA) over DAP disassemble: the instructions around the current
++-- frame with their source lines, the current one marked. With the cursor in it F10 / F11 step one
++-- instruction, `b` puts a breakpoint on one, <CR> goes to its source line and `m` shows the memory at the
++-- address it names.
++local V = require("config.dap_view")
++
++local M = {}
++
++local ns = vim.api.nvim_create_namespace("xyno_disasm")
++local view = { name = "xyno://disassembly", filetype = "xynodisasm" }
++
++local CHUNK = 60
++local BEFORE = 16
++
++local state = { ref = nil, before = BEFORE, count = CHUNK, rows = {}, breakpoints = {}, ip = nil, session = nil }
++M.view = view
++
++local function short_path(p)
++  return vim.fn.fnamemodify((p or ""):gsub("\\", "/"), ":t")
++end
++
++--- Lines, marks and per-line rows ({ address, path, line }) for the instructions of a disassemble response.
++--- `ip` is the current instruction, `breaks` the instruction breakpoints (set of addresses), `bytes` whether
++--- there is room for the encoding.
++function M.render(instructions, ip, breaks, bytes)
++  local lines, marks, rows = {}, {}, {}
++  local path, last_line, symbol
++  local function add(text, row, mark)
++    lines[#lines + 1] = text
++    rows[#lines] = row
++    if mark then
++      mark.line = #lines - 1
++      marks[#marks + 1] = mark
++    end
++  end
++  local current
++  for _, ins in ipairs(instructions or {}) do
++    if ins.location and ins.location.path then
++      path = ins.location.path
++    end
++    if ins.symbol and ins.symbol ~= symbol then
++      symbol = ins.symbol
++      add(symbol .. ":", nil, { col = 0, end_col = #symbol + 1, group = "Function" })
++    end
++    local line = ins.line and ins.line > 0 and ins.line or nil
++    if line and path and line ~= last_line then
++      last_line = line
++      local text = ("; %s:%d"):format(short_path(path), line)
++      local ok, src = pcall(vim.fn.readfile, path, "", line)
++      if ok and src[line] then
++        text = text .. "  " .. vim.trim(src[line])
++      end
++      add(text, { path = path, line = line }, { col = 0, end_col = #text, group = "Comment" })
++    end
++    local here = ins.address and ip and ins.address:lower() == ip:lower()
++    local mark = breaks and breaks[ins.address] and "●" or " "
++    local head = (here and "▶" or " ") .. mark .. " " .. ins.address .. "  "
++    local code = bytes and ins.instructionBytes and (("%-22s "):format(vim.trim(ins.instructionBytes):sub(1, 22))) or ""
++    local text = head .. code .. (ins.instruction or "??")
++    add(text, {
++      address = ins.address,
++      path = path,
++      line = line or last_line,
++      instruction = ins.instruction,
++    }, here and { col = 0, end_col = #text, line_group = "XynoDisasmCurrent" } or nil)
++    if here then
++      current = #lines
++    end
++    if mark == "●" then
++      marks[#marks + 1] = {
++        line = #lines - 1,
++        col = head:find("●", 1, true) - 1,
++        end_col = head:find("●", 1, true) + 2,
++        group = "DapBreakpoint",
++      }
++    end
++  end
++  return lines, marks, rows, current
++end
++
++local function highlights()
++  vim.api.nvim_set_hl(0, "XynoDisasmCurrent", { default = true, link = "DapStoppedLine" })
++end
++
++local function message(text)
++  state.rows = {}
++  V.paint(view, ns, { text }, { { line = 0, col = 0, end_col = #text, group = "Comment" } })
++end
++
++--- Ask for the instructions around state.ref and draw them, keeping the cursor on `keep` (an address) or on
++--- the current instruction.
++function M.read(keep, cb)
++  local session = V.session("supportsDisassembleRequest", "disassemble")
++  if not session or not state.ref then
++    return
++  end
++  session:request("disassemble", {
++    memoryReference = state.ref,
++    offset = 0,
++    instructionOffset = -state.before,
++    instructionCount = state.count,
++    resolveSymbols = true,
++  }, function(err, body)
++    vim.schedule(function()
++      if err or not body then
++        message("cannot disassemble " .. state.ref .. ": " .. (err and err.message or "no answer"))
++      else
++        local win = V.win(view)
++        local width = win and vim.api.nvim_win_get_width(win) or 100
++        local lines, marks, rows, current = M.render(body.instructions, state.ip, state.breakpoints, width >= 90)
++        state.rows = rows
++        V.paint(view, ns, lines, marks)
++        if win then
++          local at = current
++          if keep then
++            for i, row in pairs(rows) do
++              if row.address == keep then
++                at = i
++              end
++            end
++          end
++          if at then
++            pcall(vim.api.nvim_win_set_cursor, win, { at, 0 })
++            vim.api.nvim_win_call(win, function()
++              vim.cmd("normal! zz")
++            end)
++          end
++        end
++      end
++      if cb then
++        cb()
++      end
++    end)
++  end)
++end
++
++local function follow_frame(cb)
++  local session = require("dap").session()
++  local frame = session and session.current_frame
++  if not frame or not frame.instructionPointerReference then
++    return message("The current frame has no instruction address.")
++  end
++  if session ~= state.session then
++    state.session, state.breakpoints = session, {}
++  end
++  state.ref, state.ip = frame.instructionPointerReference, frame.instructionPointerReference
++  state.before, state.count = BEFORE, CHUNK
++  M.read(nil, function()
++    -- a step taken in the view keeps the cursor there (nvim-dap moved it to the source line of the stop)
++    local win = V.win(view)
++    if state.refocus and win then
++      vim.api.nvim_set_current_win(win)
++    end
++    state.refocus = nil
++    if cb then
++      cb()
++    end
++  end)
++end
++
++local function row_at_cursor()
++  local win = vim.api.nvim_get_current_win()
++  return state.rows[vim.api.nvim_win_get_cursor(win)[1]]
++end
++
++--- Step one instruction ("over" or "into").
++function M.step(kind)
++  local dap = require("dap")
++  if not dap.session() then
++    return V.notify("no debug session", vim.log.levels.WARN)
++  end
++  local opts = { granularity = "instruction", steppingGranularity = "instruction" }
++  if kind == "into" then
++    dap.step_into(opts)
++  elseif kind == "out" then
++    dap.step_out()
++  else
++    dap.step_over(opts)
++  end
++end
++
++--- Toggle an instruction breakpoint on the cursor line.
++function M.toggle_breakpoint()
++  local session = V.session("supportsInstructionBreakpoints", "break on an instruction")
++  local row = row_at_cursor()
++  if not session or not (row and row.address) then
++    return
++  end
++  state.breakpoints[row.address] = not state.breakpoints[row.address] or nil
++  local list = {}
++  for address in pairs(state.breakpoints) do
++    list[#list + 1] = { instructionReference = address }
++  end
++  session:request("setInstructionBreakpoints", { breakpoints = list }, function(err)
++    vim.schedule(function()
++      if err then
++        state.breakpoints[row.address] = nil
++        V.notify("breakpoint refused: " .. (err.message or "?"), vim.log.levels.WARN)
++      end
++      M.read(row.address)
++    end)
++  end)
++end
++
++local function jump()
++  local row = row_at_cursor()
++  if not row or not row.path or not vim.uv.fs_stat(row.path) then
++    return V.notify("no source for this instruction", vim.log.levels.WARN)
++  end
++  local panel = vim.api.nvim_get_current_win()
++  local code
++  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
++    local b = vim.api.nvim_win_get_buf(w)
++    if w ~= panel and vim.bo[b].buftype == "" and vim.api.nvim_win_get_config(w).relative == "" then
++      code = w
++      break
++    end
++  end
++  if code then
++    vim.api.nvim_set_current_win(code)
++  else
++    vim.cmd("aboveleft split")
++  end
++  vim.cmd.edit(vim.fn.fnameescape(row.path))
++  vim.api.nvim_win_set_cursor(0, { math.min(row.line or 1, vim.api.nvim_buf_line_count(0)), 0 })
++  vim.cmd("normal! zz^")
++end
++
++--- The memory at the address the instruction on the cursor line names, else at its own address.
++local function memory()
++  local row = row_at_cursor()
++  if not row or not row.address then
++    return
++  end
++  local named = row.instruction and row.instruction:match("<?(0x%x%x%x%x%x%x+)")
++  require("config.dap_memory").open(named or row.address)
++end
++
++local function more(direction)
++  local row = row_at_cursor()
++  if direction < 0 then
++    state.before, state.count = state.before + CHUNK, state.count + CHUNK
++  else
++    state.count = state.count + CHUNK
++  end
++  M.read(row and row.address)
++end
++
++--- Open (or refresh) the view; the cursor goes into it, so F10 / F11 step by instruction.
++function M.open(cb)
++  local session = V.session("supportsDisassembleRequest", "disassemble")
++  if not session then
++    return
++  end
++  if not session.stopped_thread_id then
++    return V.notify("the program is running: pause it first (F6)", vim.log.levels.WARN)
++  end
++  highlights()
++  local function step(kind)
++    return function()
++      M.step(kind)
++    end
++  end
++  V.open(view, {
++    q = {
++      function()
++        V.close(view)
++      end,
++      "Close the disassembly",
++    },
++    r = {
++      function()
++        follow_frame()
++      end,
++      "Read again",
++    },
++    ["<F10>"] = { step("over"), "Step one instruction, over calls" },
++    ["<F8>"] = { step("over"), "Step one instruction, over calls" },
++    ["<F11>"] = { step("into"), "Step one instruction, into calls" },
++    ["<F7>"] = { step("into"), "Step one instruction, into calls" },
++    b = {
++      function()
++        M.toggle_breakpoint()
++      end,
++      "Breakpoint on this instruction",
++    },
++    ["<CR>"] = { jump, "Go to the source line" },
++    ["<2-LeftMouse>"] = { jump, "Go to the source line" },
++    m = { memory, "Memory at this instruction's address" },
++    ["]]"] = {
++      function()
++        more(1)
++      end,
++      "More instructions below",
++    },
++    ["[["] = {
++      function()
++        more(-1)
++      end,
++      "More instructions above",
++    },
++  }, 90)
++  V.follow(view, "xyno_disasm", follow_frame, function()
++    message("The debug session ended.")
++  end)
++  -- resumed with the cursor in the view (F5, F10, F11 ...): the next stop keeps it there
++  local listeners = require("dap").listeners.before
++  for _, command in ipairs({ "continue", "next", "stepIn", "stepOut" }) do
++    listeners[command].xyno_disasm = function()
++      state.refocus = vim.api.nvim_get_current_buf() == view.buf
++    end
++  end
++  follow_frame(cb)
++end
++
++return M
+diff --git a/lua/config/dap_memory.lua b/lua/config/dap_memory.lua
+new file mode 100644
+index 00000000..c71b452f
+--- /dev/null
++++ b/lua/config/dap_memory.lua
+@@ -0,0 +1,286 @@
++-- The memory view (`:Memory [expr|0xADDR]`, <leader>dm on the value under the cursor) over DAP readMemory:
++-- address, hex and ASCII, the value's own bytes highlighted and what changed since the last stop marked. A
++-- reference, box, Vec, String or slice shows the data it points at (config/dap_types.lua reads where that is
++-- from the program's DWARF); a computed expression whose value is an address shows that address.
++local V = require("config.dap_view")
++
++local M = {}
++
++local ns = vim.api.nvim_create_namespace("xyno_memory")
++local view = { name = "xyno://memory", filetype = "xynomemory" }
++
++local PAGE_ROWS = 24
++
++local state = { address = nil, offset = 0, size = 0, label = "", per_row = 16, previous = {}, data = nil }
++
++-- ------------------------------------------------------------------ pure
++
++--- Addresses are 64-bit: Lua numbers are not, so they travel as hex strings and are added digit-wise.
++---@param hex string "0x..."
++---@param delta integer
++function M.add(hex, delta)
++  local high, low = 0, 0
++  local digits = hex:gsub("^0[xX]", "")
++  digits = string.rep("0", 16 - #digits) .. digits
++  high, low = tonumber(digits:sub(1, 8), 16), tonumber(digits:sub(9, 16), 16)
++  low = low + delta
++  high = (high + math.floor(low / 0x100000000)) % 0x100000000
++  low = low % 0x100000000
++  return ("0x%08x%08x"):format(high, low)
++end
++
++--- The rows for `bytes` (a string) starting at `address`. `mark` = { from, to } (0-based byte indexes of the
++--- value), `changed` = set of byte indexes that differ from the last read, `missing` = unreadable bytes at the
++--- end.
++---@return string[] lines, table[] marks
++function M.render(address, bytes, per_row, mark, changed, missing)
++  local lines, marks = {}, {}
++  local total = #bytes + (missing or 0)
++  for row = 0, math.ceil(total / per_row) - 1 do
++    local at = M.add(address, row * per_row)
++    local text = at .. "  "
++    local ascii = {}
++    local hex_cols, ascii_cols = {}, {}
++    for i = 0, per_row - 1 do
++      local n = row * per_row + i
++      if i == per_row / 2 then
++        text = text .. " "
++      end
++      if n < #bytes then
++        local b = bytes:byte(n + 1)
++        hex_cols[n] = #text
++        text = text .. ("%02x "):format(b)
++        ascii[#ascii + 1] = (b >= 32 and b < 127) and string.char(b) or "."
++      elseif n < total then
++        text = text .. "?? "
++        ascii[#ascii + 1] = "?"
++      else
++        text = text .. "   "
++        ascii[#ascii + 1] = " "
++      end
++    end
++    local start = #text + 1
++    text = text .. " " .. table.concat(ascii)
++    lines[#lines + 1] = text
++    marks[#marks + 1] = { line = row, col = 0, end_col = #at, group = "Comment" }
++    for i = 0, per_row - 1 do
++      local n = row * per_row + i
++      if n < #bytes then
++        ascii_cols[n] = start + i
++        local group
++        if changed and changed[n] then
++          group = "XynoMemoryChanged"
++        elseif mark and n >= mark[1] and n < mark[2] then
++          group = "XynoMemoryValue"
++        end
++        if group then
++          marks[#marks + 1] = { line = row, col = hex_cols[n], end_col = hex_cols[n] + 2, group = group }
++          marks[#marks + 1] = { line = row, col = ascii_cols[n], end_col = ascii_cols[n] + 1, group = group }
++        end
++      end
++    end
++  end
++  return lines, marks
++end
++
++--- The address inside what an evaluation answered (`0x000055..`, `0x55.. "text"`, `{...} @ 0x..`), or nil.
++function M.address_in(result)
++  return result and result:match("^%s*(0x%x+)") or nil
++end
++
++-- ------------------------------------------------------------------ view
++
++local function header()
++  local size = state.size > 0 and (", " .. state.size .. " bytes") or ""
++  return ("%s  %s%s"):format(state.label, state.address or "", size)
++end
++
++local function highlights()
++  vim.api.nvim_set_hl(0, "XynoMemoryValue", { default = true, link = "Visual" })
++  vim.api.nvim_set_hl(0, "XynoMemoryChanged", { default = true, link = "DiffText" })
++end
++
++local function draw()
++  local d = state.data
++  if not d then
++    return
++  end
++  local per_row = state.per_row
++  local mark
++  if state.size > 0 then
++    mark = { -state.offset, -state.offset + state.size }
++  end
++  local lines, marks = M.render(d.address, d.bytes, per_row, mark, d.changed, d.missing)
++  table.insert(lines, 1, header())
++  table.insert(lines, 2, "]] [[ page   g go to   r refresh   q close")
++  for _, m in ipairs(marks) do
++    m.line = m.line + 2
++  end
++  marks[#marks + 1] = { line = 0, col = 0, end_col = #lines[1], group = "Title" }
++  marks[#marks + 1] = { line = 1, col = 0, end_col = #lines[2], group = "Comment" }
++  V.paint(view, ns, lines, marks)
++end
++
++local function message(text)
++  state.data = nil
++  V.paint(view, ns, { text }, { { line = 0, col = 0, end_col = #text, group = "Comment" } })
++end
++
++--- Read the page at state.address + state.offset and draw it.
++function M.read(cb)
++  local session = V.session("supportsReadMemoryRequest", "read memory")
++  if not session or not state.address then
++    return
++  end
++  local start = M.add(state.address, state.offset)
++  local count = PAGE_ROWS * state.per_row
++  session:request("readMemory", { memoryReference = start, offset = 0, count = count }, function(err, body)
++    vim.schedule(function()
++      if err or not body then
++        message(("cannot read %s: %s"):format(start, err and err.message or "no answer"))
++      else
++        local bytes = body.data and vim.base64.decode(body.data) or ""
++        local changed = {}
++        local before = state.previous[start]
++        if before then
++          for i = 1, #bytes do
++            if before:byte(i) ~= bytes:byte(i) then
++              changed[i - 1] = true
++            end
++          end
++        end
++        state.previous[start] = bytes
++        state.data = { address = start, bytes = bytes, changed = changed, missing = count - #bytes }
++        draw()
++      end
++      if cb then
++        cb()
++      end
++    end)
++  end)
++end
++
++local function show(address, size, label, cb)
++  if address ~= state.address then
++    state.previous = {}
++  end
++  -- a row starts at a multiple of 16, so the same memory reads the same from any value
++  local low = tonumber(address:sub(-1), 16)
++  state.address, state.size, state.label = address, size or 0, label
++  state.offset = -low
++  M.read(cb)
++end
++
++--- Open the view at `expr`: a hex address, or an expression of the current frame.
++---@param expr string
++function M.open(expr, cb)
++  local session = V.session("supportsReadMemoryRequest", "read memory")
++  if not session then
++    return
++  end
++  if not expr or expr == "" then
++    return V.notify("no expression or address", vim.log.levels.WARN)
++  end
++  highlights()
++  local function go(address, size, label)
++    local back = vim.api.nvim_get_current_win()
++    local _, win = V.open(view, {
++      q = {
++        function()
++          V.close(view)
++        end,
++        "Close the memory view",
++      },
++      r = {
++        function()
++          M.read()
++        end,
++        "Read again",
++      },
++      ["]]"] = {
++        function()
++          state.offset = state.offset + PAGE_ROWS * state.per_row
++          M.read()
++        end,
++        "Next page",
++      },
++      ["[["] = {
++        function()
++          state.offset = state.offset - PAGE_ROWS * state.per_row
++          M.read()
++        end,
++        "Previous page",
++      },
++      g = {
++        function()
++          vim.ui.input({ prompt = "Address or expression: " }, function(to)
++            if to and to ~= "" then
++              M.open(to)
++            end
++          end)
++        end,
++        "Go to an address or expression",
++      },
++    }, 76)
++    state.per_row = vim.api.nvim_win_get_width(win) >= 78 and 16 or 8
++    if vim.api.nvim_win_is_valid(back) and back ~= win then
++      vim.api.nvim_set_current_win(back)
++    end
++    V.follow(view, "xyno_memory", function()
++      M.read()
++    end, function()
++      message("The debug session ended.")
++    end)
++    show(address, size, label, cb)
++  end
++  if expr:match("^0[xX]%x+$") then
++    return go(expr:lower(), 0, "memory")
++  end
++  require("config.dap_types").address(session, expr, function(where)
++    vim.schedule(function()
++      if where then
++        return go(
++          where.address,
++          where.size,
++          expr .. " : " .. require("config.dap_values").type_short(where.type or "?")
++        )
++      end
++      -- not a path the debug info names: the adapter evaluates it, and an address is an address
++      local frame = session.current_frame
++      session:request(
++        "evaluate",
++        { expression = expr, context = "watch", frameId = frame and frame.id },
++        function(err, r)
++          vim.schedule(function()
++            local address = not err and r and (r.memoryReference or M.address_in(r.result))
++            if not address then
++              return V.notify(
++                ("%s has no address to show%s"):format(expr, err and (": " .. (err.message or "")) or ""),
++                vim.log.levels.WARN
++              )
++            end
++            go(address, 0, expr)
++          end)
++        end
++      )
++    end)
++  end)
++end
++
++--- The value under the cursor (or the visual selection).
++function M.open_at_cursor()
++  local mode = vim.fn.mode()
++  local expr
++  if mode == "v" or mode == "V" then
++    expr = table.concat(vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode }), " ")
++    vim.cmd("normal! \27")
++  else
++    local word = vim.fn.expand("<cexpr>")
++    expr = word ~= "" and word or vim.fn.expand("<cword>")
++  end
++  M.open(expr)
++end
++
++M.view = view
++
++return M
+diff --git a/lua/config/dap_panel.lua b/lua/config/dap_panel.lua
+new file mode 100644
+index 00000000..a317edc3
+--- /dev/null
++++ b/lua/config/dap_panel.lua
+@@ -0,0 +1,272 @@
++-- The narrow debugger layout's tabbed pane (config/narrow.lua): below 120 columns there is room for two
++-- panes side by side, not five, and a stack column a fifth of the window wide broke frame names mid-word.
++-- The variables get one pane; the stack, watches, breakpoints, console and REPL share the other, one tab at a
++-- time, named in its winbar (clickable, <Tab> / <S-Tab>) with the number of watches and breakpoints and a
++-- mark for console output not seen yet.
++local M = {}
++
++M.NAME = "xyno_panel"
++
++local TABS = {
++  { id = "stacks", label = "Stack", short = "Stack" },
++  { id = "watches", label = "Watches", short = "Watch" },
++  { id = "breakpoints", label = "Breakpoints", short = "Brk" },
++  { id = "console", label = "Console", short = "Out" },
++  { id = "repl", label = "REPL", short = "REPL" },
++}
++M.TABS = TABS
++
++local current = "stacks"
++local seen_lines = 0
++local registered = false
++
++function M.current()
++  return current
++end
++
++local function element(id)
++  return require("dapui").elements[id]
++end
++
++--- The buffer of the selected tab (dap-ui asks for it to fill the pane).
++local function buffer()
++  return element(current).buffer()
++end
++
++--- Register the pane as a dap-ui element (once; a later dapui.setup() keeps custom elements).
++function M.register()
++  if registered then
++    return
++  end
++  registered = true
++  require("dapui").register_element(M.NAME, {
++    render = function() end,
++    buffer = buffer,
++    allow_without_session = true,
++  })
++end
++
++--- The windows showing the pane.
++function M.windows()
++  local ok, windows = pcall(require, "dapui.windows")
++  local out = {}
++  for _, layout in ipairs(ok and windows.layouts or {}) do
++    for win, get in pairs(layout.win_bufs) do
++      if get == buffer and vim.api.nvim_win_is_valid(win) then
++        out[#out + 1] = win
++      end
++    end
++  end
++  return out
++end
++
++local function console_lines()
++  local ok, buf = pcall(function()
++    return element("console").buffer()
++  end)
++  if not ok or not vim.api.nvim_buf_is_valid(buf) then
++    return 0
++  end
++  -- a terminal buffer is as tall as its window: count the lines that have text
++  local n = 0
++  for _, l in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
++    if l ~= "" then
++      n = n + 1
++    end
++  end
++  return n
++end
++
++local function count(id)
++  if id == "watches" then
++    local ok, list = pcall(function()
++      return element("watches").get()
++    end)
++    return ok and #list or 0
++  elseif id == "breakpoints" then
++    local n = 0
++    for _, list in pairs(require("dap.breakpoints").get()) do
++      n = n + #list
++    end
++    return n
++  end
++  return 0
++end
++
++--- The tab names, as long as `width` columns allow.
++function M.labels(width)
++  local forms = {
++    function(t, n)
++      return " " .. t.label .. (n > 0 and (" " .. n) or "") .. " "
++    end,
++    function(t, n)
++      return (t.id == "stacks" and " " or "") .. t.label .. (n > 0 and (" " .. n) or "") .. " "
++    end,
++    function(t, n)
++      return " " .. t.short .. (n > 0 and (" " .. n) or "") .. " "
++    end,
++    function(t, n)
++      return t.short .. (n > 0 and tostring(n) or "") .. " "
++    end,
++    function(t)
++      return t.short:sub(1, 1) .. " "
++    end,
++  }
++  local counts = {}
++  for _, t in ipairs(TABS) do
++    counts[t.id] = count(t.id)
++  end
++  local new_output = current ~= "console" and console_lines() > seen_lines
++  for i, form in ipairs(forms) do
++    local out, used = {}, 0
++    for _, t in ipairs(TABS) do
++      local text = form(t, counts[t.id])
++      if t.id == "console" and new_output then
++        text = text:gsub(" $", "") .. "• "
++      end
++      used = used + vim.api.nvim_strwidth(text)
++      out[#out + 1] = { id = t.id, text = text }
++    end
++    if used <= width or i == #forms then
++      return out
++    end
++  end
++end
++
++function M.winbar()
++  local win = vim.g.statusline_winid or vim.api.nvim_get_current_win()
++  local out = {}
++  for i, l in ipairs(M.labels(vim.api.nvim_win_get_width(win))) do
++    local group = l.id == current and "XynoDapTabActive" or "XynoDapTab"
++    out[#out + 1] = ("%%%d@v:lua.XynoDapTabClick@%%#%s#%s%%*%%X"):format(i, group, (l.text:gsub("%%", "%%%%")))
++  end
++  return table.concat(out)
++end
++
++local BAR = "%!v:lua.require'config.dap_panel'.winbar()"
++
++local function map_keys(buf)
++  if vim.b[buf].xyno_panel_keys then
++    return
++  end
++  vim.b[buf].xyno_panel_keys = true
++  vim.keymap.set("n", "<Tab>", function()
++    M.cycle(1)
++  end, { buffer = buf, desc = "Next debugger tab" })
++  vim.keymap.set("n", "<S-Tab>", function()
++    M.cycle(-1)
++  end, { buffer = buf, desc = "Previous debugger tab" })
++end
++
++--- Frame names and paths break between their parts, not inside a word, in every debugger window.
++local function tidy(win)
++  vim.wo[win][0].linebreak = true
++  vim.wo[win][0].breakindent = true
++end
++
++--- Winbar, keys and wrapping for the pane (and wrapping for the other debugger windows), after dap-ui drew.
++function M.attach()
++  vim.api.nvim_set_hl(0, "XynoDapTab", { default = true, link = "WinBarNC" })
++  vim.api.nvim_set_hl(0, "XynoDapTabActive", { default = true, link = "TabLineSel" })
++  local ok, windows = pcall(require, "dapui.windows")
++  for _, layout in ipairs(ok and windows.layouts or {}) do
++    for win in pairs(layout.win_bufs) do
++      if vim.api.nvim_win_is_valid(win) then
++        tidy(win)
++      end
++    end
++  end
++  for _, win in ipairs(M.windows()) do
++    vim.api.nvim_set_option_value("winbar", BAR, { win = win, scope = "local" })
++    map_keys(vim.api.nvim_win_get_buf(win))
++  end
++  if current == "console" then
++    seen_lines = console_lines()
++  end
++end
++
++--- Show tab `id` in the pane.
++function M.show(id)
++  if current == "console" then
++    seen_lines = console_lines()
++  end
++  current = id
++  local buf = buffer()
++  for _, win in ipairs(M.windows()) do
++    vim.api.nvim_win_set_buf(win, buf)
++    tidy(win)
++  end
++  M.attach()
++  local e = element(id)
++  if e and e.render then
++    pcall(e.render)
++  end
++  vim.cmd("redrawstatus!")
++end
++
++function M.cycle(step)
++  for i, t in ipairs(TABS) do
++    if t.id == current then
++      return M.show(TABS[(i - 1 + step) % #TABS + 1].id)
++    end
++  end
++end
++
++_G.XynoDapTabClick = function(index, _, button)
++  local t = TABS[index]
++  if t and (button == nil or button == "l") then
++    require("config.dap_panel").show(t.id)
++  end
++end
++
++local function show_output()
++  if current == "stacks" and #M.windows() > 0 and console_lines() > 0 then
++    M.show("console")
++  end
++  vim.cmd("redrawstatus!")
++end
++
++--- `fn` once the debuggee's terminal is done. Putting a terminal whose process has just exited into a window
++--- takes Neovim down on Windows (see config/dap_values.lua, `settle_terminal`); after TermClose it is safe.
++local function after_exit(term_buf, fn)
++  if vim.fn.has("win32") ~= 1 or not term_buf or not vim.api.nvim_buf_is_valid(term_buf) then
++    return vim.defer_fn(fn, 100)
++  end
++  if vim.b[term_buf].xyno_exited then
++    return vim.schedule(fn)
++  end
++  vim.api.nvim_create_autocmd("TermClose", { buffer = term_buf, once = true, callback = vim.schedule_wrap(fn) })
++end
++
++--- A new session starts on the stack; one that ended shows what the program printed.
++function M.listen()
++  local dap = require("dap")
++  local key = "xynovim_panel"
++  dap.listeners.before.event_initialized[key] = function()
++    seen_lines = 0
++    current = "stacks"
++    vim.schedule(function()
++      if #M.windows() > 0 then
++        M.show("stacks")
++      end
++    end)
++  end
++  vim.api.nvim_create_autocmd("TermClose", {
++    group = vim.api.nvim_create_augroup("xynovim_dap_panel", { clear = true }),
++    callback = function(ev)
++      vim.b[ev.buf].xyno_exited = true
++    end,
++  })
++  local function ended(session)
++    after_exit(session and session.term_buf, show_output)
++  end
++  dap.listeners.after.event_terminated[key] = ended
++  dap.listeners.after.event_exited[key] = ended
++  dap.listeners.after.event_output[key] = function()
++    vim.schedule(function()
++      vim.cmd("redrawstatus!")
++    end)
++  end
++end
++
++return M
+diff --git a/lua/config/dap_types.lua b/lua/config/dap_types.lua
+new file mode 100644
+index 00000000..42d8b53e
+--- /dev/null
++++ b/lua/config/dap_types.lua
+@@ -0,0 +1,364 @@
++-- Rust type names in every variables and evaluate reply of a Rust codelldb session (variables pane, watches,
++-- hover, the value float, dap-ui's eval). lldb names types in C (`unsigned short`, `T *`), so before a reply
++-- reaches nvim-dap the names are read from the program's DWARF (scripts/lldb/xyno_types.py) and put into it.
++--
++-- The reply is held (and whatever arrives after it, so nothing overtakes it) until the names are there; a
++-- debugger that does not answer in time gets its reply back unchanged. `vim.g.xynovim_dap_full_types = true`
++-- leaves the adapter's names alone.
++local M = {}
++
++local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))))
++local TIMEOUT_MS = 5000
++
++function M.script()
++  local p = root .. "/scripts/lldb/xyno_types.py"
++  return vim.uv.fs_stat(p) and p or nil
++end
++
++-- ------------------------------------------------------------------ C names (where the DWARF has no answer)
++
++local C_WORDS = {
++  { "unsigned __int128", "u128" },
++  { "__int128", "i128" },
++  { "unsigned long long", "u64" },
++  { "unsigned long", "u64" },
++  { "unsigned int", "u32" },
++  { "unsigned short", "u16" },
++  { "unsigned char", "u8" },
++  { "signed char", "i8" },
++  { "long long", "i64" },
++  { "long double", "f64" },
++  { "long", "i64" },
++  { "short", "i16" },
++  { "int", "i32" },
++  { "char32_t", "\1" }, -- kept apart from C's `char`, which is i8
++  { "char", "i8" },
++  { "float", "f32" },
++  { "double", "f64" },
++}
++
++-- Windows' C is LLP64: `long` is 32 bits there (CodeLLDB reads an MSVC build's i32 as `long`, its u64 as
++-- `unsigned long long`). MSVC builds carry no DWARF, so these words are all there is for them.
++local LLP64 = { ["unsigned long"] = "u32", ["long"] = "i32" }
++
++local function words(t, llp64)
++  for _, w in ipairs(C_WORDS) do
++    t = t:gsub("%f[%w_]" .. w[1] .. "%f[^%w_]", llp64 and LLP64[w[1]] or w[2])
++  end
++  return (t:gsub("\1", "char"))
++end
++
++--- A type as lldb's C view prints it -> Rust spelling. Names that are not C's are left as they are.
++---@param t string?
++---@param llp64 boolean? Windows' `long` (32 bits); default: whether this is Windows
++function M.from_c(t, llp64)
++  if llp64 == nil then
++    llp64 = vim.fn.has("win32") == 1
++  end
++  if not t or t == "" then
++    return t
++  end
++  -- function pointer: `ret (*)(a, b)`
++  local ret, args = t:match("^(.-) %(%*%)%((.*)%)$")
++  if ret then
++    local list = {}
++    for _, a in ipairs(vim.split(args, ",%s*", { trimempty = true })) do
++      list[#list + 1] = M.from_c(a, llp64)
++    end
++    local r = ret == "void" and "" or (" -> " .. M.from_c(ret, llp64))
++    return ("fn(%s)%s"):format(table.concat(list, ", "), r)
++  end
++  -- array: `elem[n]`
++  local elem, n = t:match("^(.-)%s*%[(%d+)%]$")
++  if elem and elem ~= "" then
++    return ("[%s; %s]"):format(M.from_c(elem, llp64), n)
++  end
++  -- pointer: whether it was a reference or a box is not in C's type: a raw pointer says only the address
++  local base, stars = t:match("^(.-) (%*+)$")
++  if base then
++    return string.rep("*const ", #stars) .. M.from_c(base, llp64)
++  end
++  return words(t, llp64)
++end
++
++-- ------------------------------------------------------------------ expressions
++
++--- `&p.a[0]` -> { path = { "p", "a", "[0]" }, ref = 1, deref = 0 }, nil for anything computed.
++function M.parse_expression(expr)
++  local s = vim.trim(expr or "")
++  local refs, derefs = 0, 0
++  while true do
++    local head = s:sub(1, 1)
++    if head == "&" then
++      refs, s = refs + 1, vim.trim(s:sub(2))
++    elseif head == "*" then
++      derefs, s = derefs + 1, vim.trim(s:sub(2))
++    else
++      break
++    end
++  end
++  local name, rest = s:match("^([%a_][%w_]*)(.*)$")
++  if not name then
++    return nil
++  end
++  local path = { name }
++  while rest ~= "" do
++    local field, after = rest:match("^%.([%w_]+)(.*)$")
++    if not field then
++      field, after = rest:match("^(%[%d+%])(.*)$")
++    end
++    if not field then
++      return nil
++    end
++    path[#path + 1], rest = field, after
++  end
++  return { path = path, ref = refs, deref = derefs }
++end
++
++-- ------------------------------------------------------------------ the session
++
++local function rust_session(session)
++  local c = session and session.config
++  return c and c.type == "codelldb" and vim.tbl_contains(c.sourceLanguages or {}, "rust")
++end
++
++--- The lldb command line of a repl evaluate: codelldb takes it as is, or behind a backtick when the console
++--- is an expression console (plugins/dap.lua sets that).
++local function command_line(session, command)
++  local settings = session.config._adapterSettings or {}
++  local mode = settings.consoleMode or session.config.consoleMode
++  return (mode == "evaluate" and "`" or "") .. command
++end
++
++local function state(session)
++  local s = session.xyno_types
++  if not s then
++    s = { refs = {}, ips = {}, own = {}, names = {}, queue = {}, wanted_refs = {} }
++    session.xyno_types = s
++  end
++  return s
++end
++
++local function forward(p)
++  return (p:gsub("\\", "/")) -- the command line is split like a shell's: a backslash would be eaten
++end
++
++--- A repl request of our own: its reply is never held.
++local function own_request(session, command, cb)
++  local s = state(session)
++  s.own[session.seq] = true
++  session:request("evaluate", { expression = command_line(session, command), context = "repl" }, cb)
++end
++
++--- Rust names for `items` of the frame at `ip`: done(list) (a list with holes, or nil).
++local function lookup(session, ip, items, done)
++  local script = M.script()
++  local s = state(session)
++  if not script or s.broken then
++    return done(nil)
++  end
++  local function query()
++    local input, output = vim.fn.tempname(), vim.fn.tempname()
++    local fd = io.open(input, "wb")
++    if not fd then
++      return done(nil)
++    end
++    fd:write(vim.json.encode({ ip = ip, items = items }))
++    fd:close()
++    own_request(session, ('xyno-types --in "%s" --out "%s"'):format(forward(input), forward(output)), function()
++      local out = io.open(output, "rb")
++      local text = out and out:read("*a")
++      if out then
++        out:close()
++      end
++      os.remove(input)
++      os.remove(output)
++      local ok, names = pcall(vim.json.decode, text or "", { luanil = { array = true } })
++      done(ok and type(names) == "table" and names or nil)
++    end)
++  end
++  if s.loaded then
++    return query()
++  end
++  own_request(session, ('command script import "%s"'):format(forward(script)), function(err)
++    if err then
++      s.broken = true
++      return done(nil)
++    end
++    s.loaded = true
++    query()
++  end)
++end
++
++--- Where the bytes of `expression` (in the current frame) are, for the memory view: cb({ address, size, type }),
++--- or cb(nil) when the debug info cannot say.
++function M.address(session, expression, cb)
++  local item = M.parse_expression(expression)
++  local frame = session.current_frame
++  if not item or not frame or item.ref > 0 then
++    return cb(nil)
++  end
++  item.address = true
++  lookup(session, frame.instructionPointerReference, { item }, function(names)
++    local where = names and names[1]
++    if type(where) ~= "table" then
++      return cb(nil)
++    end
++    if where.c then -- an MSVC build: the name is in C's words
++      where.type = M.from_c(where.type)
++    end
++    cb(where)
++  end)
++end
++
++--- What to ask about a reply, and how to note where its children come from.
++---@return { ip: string?, items: table[] }|nil
++local function plan(session, decoded)
++  local s = state(session)
++  local args = session.message_requests[decoded.request_seq] or {}
++  local body = decoded.body
++  if not decoded.success or type(body) ~= "table" then
++    return nil
++  end
++  if decoded.command == "stackTrace" then
++    for _, f in ipairs(body.stackFrames or {}) do
++      s.ips[f.id] = f.instructionPointerReference
++    end
++  elseif decoded.command == "scopes" then
++    for _, sc in ipairs(body.scopes or {}) do
++      s.refs[sc.variablesReference] = { ip = s.ips[args.frameId], path = {} }
++    end
++  elseif decoded.command == "variables" then
++    local from = s.refs[args.variablesReference]
++    local items = {}
++    for i, v in ipairs(body.variables or {}) do
++      local path
++      if from then
++        path = vim.list_slice(from.path)
++        if v.name ~= "[raw]" then
++          path[#path + 1] = v.name
++        end
++        if (v.variablesReference or 0) > 0 then
++          s.refs[v.variablesReference] = { ip = from.ip, path = path, ref = from.ref, deref = from.deref }
++        end
++      end
++      items[i] = { path = path, ref = from and from.ref, deref = from and from.deref }
++    end
++    if from and #items > 0 then
++      return { ip = from.ip, items = items }
++    end
++  elseif decoded.command == "evaluate" then
++    local parsed = M.parse_expression(args.expression)
++    if not parsed then
++      return nil
++    end
++    s.wanted_refs[decoded.request_seq] = parsed.ref > 0 or nil
++    local ip = args.frameId and s.ips[args.frameId]
++    if (body.variablesReference or 0) > 0 then
++      s.refs[body.variablesReference] = { ip = ip, path = parsed.path, deref = parsed.deref }
++    end
++    return { ip = ip, items = { parsed } }
++  end
++  return nil
++end
++
++--- Put the names into a decoded reply (the listeners nvim-dap runs before its own callback).
++local function apply(session, body, request_seq)
++  if not body or vim.g.xynovim_dap_full_types or not rust_session(session) then
++    return
++  end
++  local s = state(session)
++  local names, refs = s.names[request_seq] or {}, s.wanted_refs[request_seq]
++  s.names[request_seq], s.wanted_refs[request_seq] = nil, nil
++  local short = require("config.dap_values").type_short
++  local function set(holder, i)
++    local name = names[i]
++    if type(name) == "string" then
++      holder.type = short(name)
++    elseif holder.type then
++      local t = short(holder.type)
++      -- `&x` is a reference even where only C's `T *` says so (an MSVC build has no DWARF)
++      local target = refs and i == 1 and t:match("^(.-) %*$")
++      holder.type = short(target and ("&" .. M.from_c(target)) or M.from_c(t))
++    end
++  end
++  if body.variables then
++    for i, v in ipairs(body.variables) do
++      set(v, i)
++    end
++  elseif body.type then
++    set(body, 1)
++  end
++end
++
++local function install_handle_body()
++  local Session = require("dap.session")
++  if Session.xyno_types_wrapped then
++    return
++  end
++  Session.xyno_types_wrapped = true
++  local orig = Session.handle_body
++
++  local function handle(session, body)
++    if not rust_session(session) then
++      return orig(session, body)
++    end
++    local s = state(session)
++    local ok, decoded = pcall(vim.json.decode, body, { luanil = { object = true, array = true } })
++    if not ok or type(decoded) ~= "table" then
++      return orig(session, body)
++    end
++    if decoded.request_seq and s.own[decoded.request_seq] then
++      s.own[decoded.request_seq] = nil
++      return orig(session, body)
++    end
++    if s.holding then
++      s.queue[#s.queue + 1] = body
++      return
++    end
++    if not decoded.request_seq or vim.g.xynovim_dap_full_types then
++      return orig(session, body)
++    end
++    local planned, what = pcall(plan, session, decoded)
++    if not planned or not what then
++      return orig(session, body)
++    end
++    s.holding = true
++    local released = false
++    local function release(names)
++      if released then
++        return
++      end
++      released = true
++      s.holding = false
++      s.names[decoded.request_seq] = names
++      orig(session, body)
++      while not s.holding and #s.queue > 0 do
++        handle(session, table.remove(s.queue, 1))
++      end
++    end
++    vim.defer_fn(function()
++      release(nil)
++    end, TIMEOUT_MS)
++    if not pcall(lookup, session, what.ip, what.items, release) then
++      release(nil)
++    end
++  end
++
++  Session.handle_body = handle
++end
++
++--- Idempotent.
++function M.setup()
++  local dap = require("dap")
++  install_handle_body()
++  for _, command in ipairs({ "variables", "evaluate" }) do
++    dap.listeners.before[command]["xynovim_types"] = function(session, err, body, _, request_seq)
++      if not err then
++        apply(session, body, request_seq)
++      end
++    end
++  end
++end
++
++return M
+diff --git a/lua/config/dap_values.lua b/lua/config/dap_values.lua
+index 45b8af50..83452ac4 100644
+--- a/lua/config/dap_values.lua
++++ b/lua/config/dap_values.lua
+@@ -14,15 +14,20 @@ local function notify(msg, level)
+   vim.notify(msg, level or vim.log.levels.INFO, { title = "dap" })
+ end
+ 
++--- Absolute path of one of scripts/lldb's files, nil when the checkout lacks it.
++function M.script(name)
++  local p = root .. "/scripts/lldb/" .. name
++  return vim.uv.fs_stat(p) and p or nil
++end
++
+ --- Absolute path of the preview script, nil when the checkout lacks it.
+ function M.preview_script()
+-  local p = root .. "/scripts/lldb/xyno_rust_preview.py"
+-  return vim.uv.fs_stat(p) and p or nil
++  return M.script("xyno_rust_preview.py")
+ end
+ 
+ -- ------------------------------------------------------------------ names
+ 
+---- `alloc::vec::Vec<int, alloc::alloc::Global>` -> `Vec<int>`: module paths and the default
++--- `alloc::vec::Vec<i32, alloc::alloc::Global>` -> `Vec<i32>`: module paths and the default
+ --- allocator / hasher parameters are noise in a variables pane.
+ function M.type_short(t)
+   if not t then
+@@ -356,10 +361,22 @@ function M.calm_scopes(scopes)
+   return #keep > 0 and keep or scopes
+ end
+ 
++--- Windows, Neovim 0.12 and 0.13 (upstream): a window change that shows or resizes a terminal is applied to its
++--- ConPTY by a timer a few milliseconds later. When the process has exited by then, Neovim resizes a pseudo
++--- console it has already freed and dies with an access violation (os/pty_proc_win.c: pty_proc_close_console
++--- runs the event loop between freeing it and closing the terminal). Closing the debugger's windows resizes its
++--- terminal, so that resize has to happen while the debuggee is still running: wait it out before ending it.
++local RESIZE_SETTLE_MS = 50
++
++function M.settle_terminal(term_buf)
++  if vim.fn.has("win32") == 1 and term_buf and vim.api.nvim_buf_is_valid(term_buf) then
++    vim.wait(RESIZE_SETTLE_MS)
++  end
++end
++
+ --- Close nvim-dap-ui when the user ends the session (dap.terminate / <leader>dt). A program that ends by
+ --- itself keeps the UI open: its output lives in the Console pane. The UI closes while the session still
+---- lives: closing it from the `terminated` event, with dap-ui's own listeners running on behind it, took
+---- nvim 0.12.5 down on Windows (access violation, seen with the debuggee in a terminal buffer).
++--- lives, and its terminal takes its new size before the program is ended (`settle_terminal` above).
+ function M.close_ui_on_terminate()
+   local dap = require("dap")
+   if dap._xynovim_terminate_wrapped then
+@@ -368,10 +385,12 @@ function M.close_ui_on_terminate()
+   dap._xynovim_terminate_wrapped = true
+   local orig = dap.terminate
+   dap.terminate = function(...)
+-    if dap.session() then
++    local session = dap.session()
++    if session then
+       local ok, ui = pcall(require, "dapui")
+       if ok then
+         pcall(ui.close)
++        M.settle_terminal(session.term_buf)
+       end
+     end
+     return orig(...)
+@@ -394,17 +413,8 @@ function M.setup()
+     local n = M.process_frames(body.stackFrames)
+     session.xyno_async_frames = n
+   end
+-  -- variables pane: `alloc::vec::Vec<int, alloc::alloc::Global>` -> `Vec<int>` (vim.g.xynovim_dap_full_types = true keeps them)
+-  dap.listeners.before.variables["xynovim_types"] = function(session, err, body)
+-    if err or not body or vim.g.xynovim_dap_full_types or not rust_session(session) then
+-      return
+-    end
+-    for _, v in ipairs(body.variables or {}) do
+-      if v.type then
+-        v.type = M.type_short(v.type)
+-      end
+-    end
+-  end
++  -- Rust type names in variables and evaluate replies (vim.g.xynovim_dap_full_types = true keeps the adapter's)
++  require("config.dap_types").setup()
+   -- codelldb prints "Loading Rust formatters from ..." when the lldb_lookup.py import worked
+   dap.listeners.after.event_output["xynovim_formatters"] = function(session, body)
+     if body and body.output and body.output:find("Loading Rust formatters", 1, true) then
+diff --git a/lua/config/dap_view.lua b/lua/config/dap_view.lua
+new file mode 100644
+index 00000000..b14a431e
+--- /dev/null
++++ b/lua/config/dap_view.lua
+@@ -0,0 +1,159 @@
++-- What the memory and disassembly views share: a scratch buffer in its own window (beside the code, below it
++-- when the window is narrow), refreshed while the program is stopped and saying so when the session ends.
++local M = {}
++
++function M.notify(msg, level)
++  vim.notify(msg, level or vim.log.levels.INFO, { title = "debugger" })
++end
++
++--- The stopped session a view reads, or nil with the reason shown.
++function M.session(capability, what)
++  local ok, dap = pcall(require, "dap")
++  local session = ok and dap.session()
++  if not session then
++    M.notify("no debug session (start one with F5)", vim.log.levels.WARN)
++    return nil
++  end
++  if capability and not (session.capabilities or {})[capability] then
++    M.notify("this debug adapter cannot " .. what, vim.log.levels.WARN)
++    return nil
++  end
++  return session
++end
++
++---@class xyno.View
++---@field buf integer?
++---@field name string
++---@field filetype string
++
++--- The window showing the view, in this tab.
++function M.win(view)
++  if not (view.buf and vim.api.nvim_buf_is_valid(view.buf)) then
++    return nil
++  end
++  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
++    if vim.api.nvim_win_get_buf(w) == view.buf then
++      return w
++    end
++  end
++  return nil
++end
++
++function M.close(view)
++  local w = M.win(view)
++  if not w then
++    return
++  end
++  if #vim.api.nvim_tabpage_list_wins(0) > 1 then
++    vim.api.nvim_win_close(w, true)
++  else
++    vim.api.nvim_win_set_buf(w, vim.api.nvim_create_buf(true, false))
++  end
++end
++
++--- In a narrow window a split under the debugger's panes left a line or two: the view is a float over the code
++--- area instead, above the debugger's panes (they stay readable).
++function M.float(view)
++  local bottom = vim.o.lines - vim.o.cmdheight - 1
++  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
++    local ft = vim.bo[vim.api.nvim_win_get_buf(w)].filetype
++    if (ft:find("^dapui_") or ft == "dap-repl") and vim.api.nvim_win_get_config(w).relative == "" then
++      local row = vim.api.nvim_win_get_position(w)[1]
++      if row > vim.o.lines / 3 then
++        bottom = math.min(bottom, row - 1)
++      end
++    end
++  end
++  return vim.api.nvim_open_win(view.buf, true, {
++    relative = "editor",
++    row = 1,
++    col = 0,
++    width = vim.o.columns - 2,
++    height = math.max(5, bottom - 3),
++    border = "rounded",
++    title = " " .. view.name:gsub("^xyno://", "") .. " (q: close) ",
++    title_pos = "center",
++    zindex = 40,
++  })
++end
++
++--- Create the buffer once (`maps` = { lhs = { rhs, desc } }) and show it; returns buffer, window, created.
++function M.open(view, maps, width)
++  local created = false
++  if not (view.buf and vim.api.nvim_buf_is_valid(view.buf)) then
++    view.buf = vim.api.nvim_create_buf(false, true)
++    vim.api.nvim_buf_set_name(view.buf, view.name)
++    vim.bo[view.buf].bufhidden = "hide"
++    vim.bo[view.buf].filetype = view.filetype
++    vim.bo[view.buf].modifiable = false
++    for lhs, map in pairs(maps) do
++      vim.keymap.set("n", lhs, map[1], { buffer = view.buf, silent = true, nowait = true, desc = map[2] })
++    end
++    created = true
++  end
++  local win = M.win(view)
++  if not win then
++    if require("config.narrow").is_narrow() then
++      win = M.float(view)
++    else
++      vim.cmd(("botright %dvsplit"):format(math.max(width or 70, math.floor(vim.o.columns * 0.4))))
++      win = vim.api.nvim_get_current_win()
++      vim.api.nvim_win_set_buf(win, view.buf)
++    end
++    local wo = vim.wo[win][0]
++    wo.number, wo.relativenumber, wo.wrap, wo.spell, wo.list = false, false, false, false, false
++    wo.signcolumn, wo.foldcolumn, wo.statuscolumn, wo.cursorline = "no", "0", "", true
++  end
++  vim.api.nvim_set_current_win(win)
++  return view.buf, win, created
++end
++
++function M.paint(view, ns, lines, marks)
++  if not (view.buf and vim.api.nvim_buf_is_valid(view.buf)) then
++    return
++  end
++  vim.bo[view.buf].modifiable = true
++  vim.api.nvim_buf_set_lines(view.buf, 0, -1, false, lines)
++  vim.bo[view.buf].modifiable = false
++  vim.api.nvim_buf_clear_namespace(view.buf, ns, 0, -1)
++  for _, m in ipairs(marks or {}) do
++    pcall(vim.api.nvim_buf_set_extmark, view.buf, ns, m.line, m.col, {
++      end_col = m.end_col,
++      hl_group = m.group,
++      line_hl_group = m.line_group,
++      virt_text = m.virt and { { m.virt, m.virt_group or "Comment" } } or nil,
++    })
++  end
++end
++
++--- Call `refresh` after every stop and frame change while the view is shown; `over` when the session ends.
++function M.follow(view, key, refresh, over)
++  local dap = require("dap")
++  local pending = false
++  local function later()
++    if pending then
++      return
++    end
++    pending = true
++    vim.defer_fn(function()
++      pending = false
++      local session = dap.session()
++      if M.win(view) and session and session.stopped_thread_id and session.current_frame then
++        refresh()
++      end
++    end, 30)
++  end
++  dap.listeners.after.scopes[key] = later
++  local function ended()
++    vim.schedule(function()
++      if M.win(view) then
++        over()
++      end
++    end)
++  end
++  dap.listeners.after.event_terminated[key] = ended
++  dap.listeners.after.event_exited[key] = ended
++  dap.listeners.after.disconnect[key] = ended
++end
++
++return M
+diff --git a/lua/config/keymaps.lua b/lua/config/keymaps.lua
+index f8b03537..c240f3ac 100755
+--- a/lua/config/keymaps.lua
++++ b/lua/config/keymaps.lua
+@@ -309,6 +309,21 @@ if vim.fn.has("nvim-0.13") == 1 then
+   end, { expr = true, desc = "Escape, clear hlsearch and multicursors" })
+ end
+ 
++-- memory and disassembly of the program being debugged (config/dap_memory.lua, config/dap_disasm.lua; also
++-- <leader>dm / <leader>dA).
++vim.api.nvim_create_user_command("Memory", function(opts)
++  require("lazy").load({ plugins = { "nvim-dap" } })
++  if opts.args == "" then
++    require("config.dap_memory").open_at_cursor()
++  else
++    require("config.dap_memory").open(opts.args)
++  end
++end, { nargs = "?", desc = "Memory view: an address or an expression of the current frame" })
++vim.api.nvim_create_user_command("Disassembly", function()
++  require("lazy").load({ plugins = { "nvim-dap" } })
++  require("config.dap_disasm").open()
++end, { desc = "Disassembly of the current frame" })
++
+ -- every tokio task with its await chain, from the debugger (config/dap_async.lua; also <leader>dT).
+ vim.api.nvim_create_user_command("AsyncTasks", function()
+   require("config.dap_async").open()
+diff --git a/lua/config/narrow.lua b/lua/config/narrow.lua
+index ba1fbf0b..25df9d36 100644
+--- a/lua/config/narrow.lua
++++ b/lua/config/narrow.lua
+@@ -75,16 +75,19 @@ end
+ 
+ -- dap-ui layouts for the current width.
+ function M.dapui_layouts()
+-  if M.is_narrow() then
++  M.applied = M.is_narrow() -- the class of the layouts dap-ui is being set up with
++  if M.applied then
++    -- two panes, not five columns: the variables, and a tabbed pane (config/dap_panel.lua) with the stack,
++    -- watches, breakpoints, console and REPL
++    require("config.dap_panel").register()
+     return {
+       {
+         elements = {
+-          { id = "scopes", size = 0.4 },
+-          { id = "console", size = 0.4 },
+-          { id = "stacks", size = 0.2 },
++          { id = "scopes", size = 0.5 },
++          { id = require("config.dap_panel").NAME, size = 0.5 },
+         },
+         position = "bottom",
+-        size = 12,
++        size = math.max(8, math.min(16, math.floor(vim.o.lines * 0.35))),
+       },
+     }
+   end
+@@ -111,6 +114,12 @@ function M.dapui_layouts()
+   }
+ end
+ 
++--- The options dap-ui takes for the current width: the narrow layout has no controls row in the REPL (the step
++--- bar of config/dap_controls.lua has them).
++function M.dapui_opts()
++  return { wrap = true, layouts = M.dapui_layouts(), controls = { enabled = not M.is_narrow() } }
++end
++
+ -- dap-ui reads its layouts at setup(). The window may have been resized (or a session started in a
+ -- tmux pane of another size) since: set the layouts up again, while closed, before open/toggle when the
+ -- narrow/wide class changed.
+@@ -120,7 +129,6 @@ function M.follow_dapui()
+     return
+   end
+   dapui._xyno_narrow = true
+-  local applied = M.is_narrow()
+   local function any_open()
+     local okw, windows = pcall(require, "dapui.windows")
+     for _, l in ipairs(okw and windows.layouts or {}) do
+@@ -131,26 +139,44 @@ function M.follow_dapui()
+     return false
+   end
+   local function refresh()
+-    if M.is_narrow() == applied then
++    -- not the width now: it may have changed between dap-ui's setup and this wrapper being installed
++    if M.is_narrow() == M.applied then
+       return false
+     end
+-    applied = M.is_narrow()
+     local was_open = any_open()
+     pcall(dapui.close, {})
+-    pcall(dapui.setup, { wrap = true, layouts = M.dapui_layouts() })
++    pcall(dapui.setup, M.dapui_opts())
+     return was_open
+   end
+   local open, toggle = dapui.open, dapui.toggle
++  local function attach()
++    require("config.dap_panel").attach()
++  end
+   dapui.open = function(...)
+     refresh()
+-    return open(...)
++    open(...)
++    attach()
+   end
+   dapui.toggle = function(...)
+     if refresh() then
+       return -- it was open: this press closes it (done above), the next one opens the new layout
+     end
+-    return toggle(...)
++    toggle(...)
++    attach()
+   end
++  require("config.dap_panel").listen()
++  -- a window resized across the threshold while the debugger is open gets the other layout right away
++  vim.api.nvim_create_autocmd("VimResized", {
++    group = vim.api.nvim_create_augroup("xynovim_dap_narrow", { clear = true }),
++    callback = function()
++      vim.schedule(function()
++        if M.is_narrow() ~= M.applied and any_open() then
++          refresh()
++          dapui.open({})
++        end
++      end)
++    end,
++  })
+ end
+ 
+ return M
+diff --git a/lua/config/test_ui.lua b/lua/config/test_ui.lua
+index 982c1ac7..3df69d1f 100644
+--- a/lua/config/test_ui.lua
++++ b/lua/config/test_ui.lua
+@@ -796,7 +796,9 @@ function M.render(run)
+   if run.rerun_wall then
+     bits[#bits + 1] = "last rerun " .. secs(run.rerun_wall)
+   elseif s.time or run.wall then
+-    bits[#bits + 1] = secs(s.time or run.wall) .. (s.time and run.wall and (" (wall " .. secs(run.wall) .. ")") or "")
++    -- one duration, what was waited for (build and run); the runner's own time when nobody timed the run. The
++    -- tests' own times are on their rows
++    bits[#bits + 1] = "took " .. secs(run.wall or s.time)
+   end
+   local profile = p.profile or run.profile
+   if profile then
+diff --git a/lua/plugins/dap.lua b/lua/plugins/dap.lua
+index 6dfc3072..43dd67b6 100644
+--- a/lua/plugins/dap.lua
++++ b/lua/plugins/dap.lua
+@@ -2,6 +2,7 @@
+ --   * Rust launch configs that default to the package binary under
+ --     <target dir>/debug/ instead of the project root,
+ --   * a wider dap-ui sidebar (long Rust type names) with wrapping on,
++--   * F5 / F9 / F10 / F11 / Shift-F11 / Shift-F5 and a clickable step bar (config/dap_controls.lua),
+ --   * <leader>dR: debuggables for the WHOLE workspace (binaries, examples and
+ --     the current file's rust-analyzer runnables) - <leader>dr only offers
+ --     what rust-analyzer returns for the current file (lib.rs: just tests).
+@@ -230,6 +231,16 @@ local function rust_lldb_init(config)
+     cmds[#cmds + 1] = panic_breakpoint
+   end
+   config.initCommands = cmds
++  -- MSVC builds: a watch or hover on a name that is not there hung the adapter for good (scripts/lldb/xyno_windows.py)
++  local guard = vim.fn.has("win32") == 1 and require("config.dap_values").script("xyno_windows.py")
++  if guard then
++    local pre = vim.deepcopy(type(config.preRunCommands) == "table" and config.preRunCommands or {})
++    local line = 'command script import "' .. guard .. '"'
++    if not vim.tbl_contains(pre, line) then
++      pre[#pre + 1] = line
++    end
++    config.preRunCommands = pre
++  end
+   return config
+ end
+ 
+@@ -343,32 +354,18 @@ local function pick_workspace_debuggable()
+   end)
+ end
+ 
+---- <leader>dP: dap.pause() picks from session.threads, which codelldb fills only when it stops, so
+---- on a running process it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
+-local function pause()
+-  local dap = require("dap")
+-  local session = dap.session()
+-  if not session then
+-    return notify("no debug session", vim.log.levels.WARN)
+-  end
+-  if next(session.threads or {}) then
+-    return dap.pause()
+-  end
+-  session:request("threads", nil, function(err, resp)
+-    local t = not err and resp and resp.threads and resp.threads[1]
+-    if not t then
+-      return notify("no thread to pause", vim.log.levels.WARN)
+-    end
+-    dap.pause(t.id)
+-  end)
+-end
+-
+ return {
+   {
+     "mfussenegger/nvim-dap",
+-    keys = {
++    keys = vim.list_extend({
+       { "<leader>dR", pick_workspace_debuggable, desc = "Rust Debuggables (whole workspace)" },
+-      { "<leader>dP", pause, desc = "Pause" },
++      {
++        "<leader>dP",
++        function()
++          require("config.dap_controls").pause()
++        end,
++        desc = "Pause",
++      },
+       {
+         "<leader>dv",
+         function()
+@@ -405,6 +402,21 @@ return {
+         end,
+         desc = "Async tasks (tokio): await chains",
+       },
++      {
++        "<leader>dm",
++        function()
++          require("config.dap_memory").open_at_cursor()
++        end,
++        mode = { "n", "x" },
++        desc = "Memory of the value under cursor",
++      },
++      {
++        "<leader>dA",
++        function()
++          require("config.dap_disasm").open()
++        end,
++        desc = "Disassembly of the current frame",
++      },
+       {
+         "<leader>dQ",
+         function()
+@@ -413,7 +425,8 @@ return {
+         end,
+         desc = "Breakpoints to quickfix",
+       },
+-    },
++      -- F5 F9 F10 F11 Shift-F11 Shift-F5 (and F6 F7 F8), see config/dap_controls.lua
++    }, require("config.dap_controls").lazy_keys()),
+   },
+   {
+     "jay-babu/mason-nvim-dap.nvim",
+@@ -455,6 +468,7 @@ return {
+           require("config.dap_panic").setup()
+           require("config.dap_values").setup()
+           require("config.dap_async").setup()
++          require("config.dap_controls").setup()
+           -- once per project: stack frames are threads; the tasks are in the async view (config/dap_async.lua)
+           require("dap").listeners.after.event_initialized["xynovim_tokio_hint"] = function()
+             require("config.dap_async").hint()
+@@ -516,15 +530,12 @@ return {
+         end,
+       })
+     end,
+-    opts = function()
++    opts = function(_, opts)
+       -- the sidebar is wide enough for `alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>`
+       -- on a normal terminal, but never more than a third of it.
+-      return {
+-        wrap = true,
+-        -- a side bar plus a bottom strip on a wide window, one bottom strip below 120 columns
+-        -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
+-        layouts = require("config.narrow").dapui_layouts(),
+-      }
++      -- a side bar plus a bottom strip on a wide window, one bottom strip with a tabbed pane below 120 columns
++      -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
++      return vim.tbl_deep_extend("force", opts or {}, require("config.narrow").dapui_opts())
+     end,
+   },
+   {
+diff --git a/lua/plugins/neotest.lua b/lua/plugins/neotest.lua
+index 6c31b62d..983fded7 100644
+--- a/lua/plugins/neotest.lua
++++ b/lua/plugins/neotest.lua
+@@ -25,7 +25,8 @@ return {
+       },
+       -- LazyVim opens Trouble's quickfix on a failed run; the results panel already lists the failures
+       quickfix = { enabled = true, open = false },
+-      status = { enabled = true, virtual_text = true, signs = true },
++      -- one mark per test: the gutter sign. LazyVim also prints the same icon at the end of the line
++      status = { enabled = true, virtual_text = false, signs = true },
+       diagnostic = { enabled = true, severity = vim.diagnostic.severity.ERROR },
+       floating = { border = "rounded", max_height = 0.6, max_width = 0.8 },
+       consumers = {
+diff --git a/scripts/lldb/xyno_async.py b/scripts/lldb/xyno_async.py
+index b1da1f64..71485d52 100644
+--- a/scripts/lldb/xyno_async.py
++++ b/scripts/lldb/xyno_async.py
+@@ -195,8 +195,8 @@ class Module:
+             sections = self._from_dsym(path)
+         if "info" not in sections:
+             raise NoDebugInfo(
+-                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files; a release build needs "
+-                "debug = true)" % os.path.basename(path)
++                "%s carries no DWARF debug info (the MSVC toolchain writes PDB files: build for "
++                "x86_64-pc-windows-gnu to use this view; a release build needs debug = true)" % os.path.basename(path)
+             )
+         self.dwarf = D.Dwarf(sections)
+         self.types = D.Types(self.dwarf)
+diff --git a/scripts/lldb/xyno_rust_preview.py b/scripts/lldb/xyno_rust_preview.py
+index 2593acd4..d784e7d5 100644
+--- a/scripts/lldb/xyno_rust_preview.py
++++ b/scripts/lldb/xyno_rust_preview.py
+@@ -147,6 +147,36 @@ def _bound_stock_loops():
+         lldb_providers.unwrap_scalar_wrappers = _unwrap_scalar_wrappers
+ 
+ 
++_ESCAPES = {0x09: "\\t", 0x0A: "\\n", 0x0D: "\\r", 0x27: "\\'", 0x5C: "\\\\", 0: "\\0"}
++
++
++def char_summary(valobj, _dict):
++    """A Rust `char` as its literal (`'é'`), not lldb's `U+00E9 'é'`."""
++    code = valobj.GetValueAsUnsigned()
++    if code in _ESCAPES:
++        return "'%s'" % _ESCAPES[code]
++    ch = chr(code) if code < 0x110000 and not 0xD800 <= code <= 0xDFFF else None
++    return "'%s'" % (ch if ch and ch.isprintable() else "\\u{%x}" % code)
++
++
++def bytes_summary(valobj, _dict):
++    """`[u8; N]` / `[i8; N]` are numbers to Rust; lldb prints C's char arrays as a string."""
++    element = valobj.GetType().GetArrayElementType().GetCanonicalType().GetBasicType()
++    signed = element in (lldb.eBasicTypeChar, lldb.eBasicTypeSignedChar)
++    n = valobj.GetNumChildren()
++    out = []
++    for i in range(min(n, MAX_ITEMS)):
++        c = valobj.GetChildAtIndex(i)
++        v = c.GetValueAsUnsigned()
++        out.append(str(v - 256 if signed and v > 127 else v))
++    return _clip("[%s%s]" % (", ".join(out), ", …" if n > MAX_ITEMS else ""))
++
++
++def address_summary(valobj, _dict):
++    """`*const u8` / `&i8` are addresses; lldb follows them as C strings into whatever comes after."""
++    return "0x%x" % valobj.GetValueAsUnsigned()
++
++
+ def __lldb_init_module(debugger, _dict):
+     _bound_stock_loops()
+     # Own category, enabled after "Rust": lldb consults the most recently enabled category first.
+@@ -166,6 +196,10 @@ def __lldb_init_module(debugger, _dict):
+         (r"^(alloc::([a-z_]+::)+)Rc<.+>$", "rc_summary"),
+         (r"^(alloc::([a-z_]+::)+)Arc<.+>$", "rc_summary"),
+         (r"^(core::([a-z_]+::)+)Ref(Cell|Mut)?<.+>$", "refcell_summary"),
++        # the builtin types C's formatters render as C (a string, a code point)
++        (r"^char32_t$", "char_summary"),
++        (r"^(unsigned |signed )?char ?\[[0-9]+\]$", "bytes_summary"),
++        (r"^(unsigned |signed )?char \*$", "address_summary"),
+     ]
+     for rx, fn in table:
+         spec = lldb.SBTypeNameSpecifier(rx, lldb.eFormatterMatchRegex)
+diff --git a/scripts/lldb/xyno_types.py b/scripts/lldb/xyno_types.py
+new file mode 100644
+index 00000000..860666e8
+--- /dev/null
++++ b/scripts/lldb/xyno_types.py
+@@ -0,0 +1,458 @@
++"""Rust type names for the debugger (used by lua/config/dap_types.lua).
++
++lldb reads DWARF into its clang type system, which has no Rust names for the builtin types: `u16` becomes
++`unsigned short`, `usize` and `u64` both become `unsigned long`, and every reference, box and raw pointer is
++a C `T *`. The names rustc wrote are still in `.debug_info`, so this command reads the type of each value
++there: the local's declaration, then the member / element / pointee types along the path of the value.
++
++    xyno-types --in FILE --out FILE
++
++FILE in: {"ip": "0x..", "items": [{"path": ["p", "f"], "deref": 0, "ref": 0}, ...]}; `path` is the local's
++name followed by the child names CodeLLDB shows ("a", "[0]", "*x", "0"). FILE out: a list with the Rust name
++of each item, or null where the debug info does not say (a computed expression, a PDB build).
++
++An item with "address": true answers where the value's bytes are instead (lua/config/dap_memory.lua):
++{"address": "0x..", "size": n, "type": name}: what a reference, box or raw pointer points at, the buffer of
++a Vec, String or slice, else the local itself. Without DWARF (an MSVC build) the answer comes from lldb's own
++view of the value and "c" is true: the name is in C's words.
++"""
++
++import json
++import os
++import re
++import shlex
++import sys
++
++import lldb
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import xyno_async as A  # noqa: E402  (the DWARF sections of a module, ELF, Mach-O dSYM)
++import xyno_dwarf as D  # noqa: E402
++
++_modules = {}
++_variables = {}
++
++_INDEX = re.compile(r"^\[(\d+)\]$")
++
++
++def _module(sbmodule):
++    key = str(sbmodule.GetFileSpec())
++    if key not in _modules:
++        try:
++            _modules[key] = A.Module(sbmodule)
++        except A.NoDebugInfo:
++            _modules[key] = None
++    return _modules[key]
++
++
++def _function_variables(module, function):
++    """{name: [(type offset, declaration line)]} of the parameters and locals of a subprogram."""
++    key = (id(module), function)
++    if key not in _variables:
++        dw = module.dwarf
++        out = {}
++
++        def walk(d):
++            for c in dw.children(d):
++                if c.tag in (D.T_FORMAL_PARAMETER, D.T_VARIABLE):
++                    name, type_, line = c.name, c.get(D.A_TYPE), c.get(D.A_DECL_LINE)
++                    origin = c.get(D.A_ABSTRACT_ORIGIN)
++                    if origin is not None:
++                        o = dw.die(origin)
++                        name = name or o.name
++                        type_ = type_ if type_ is not None else o.get(D.A_TYPE)
++                        line = line if line is not None else o.get(D.A_DECL_LINE)
++                    out.setdefault(name, []).append((type_, line))
++                elif c.has_children:
++                    walk(c)
++
++        walk(dw.die(function))
++        _variables[key] = out
++    return _variables[key]
++
++
++class Node:
++    """A Rust type on the way down a path: a DIE offset (or a name we build), and where the value is."""
++
++    __slots__ = ("offset", "name", "address")
++
++    def __init__(self, offset=None, address=None, name=None):
++        self.offset, self.address, self.name = offset, address, name
++
++
++class Frame:
++    def __init__(self, target, frame):
++        self.process = target.GetProcess()
++        self.frame = frame
++        symbol = frame.GetSymbol()
++        if not symbol.IsValid():
++            raise LookupError("no symbol")
++        start = symbol.GetStartAddress()
++        self.module = _module(start.GetModule())
++        if self.module is None:
++            raise LookupError("no DWARF")
++        self.function = self.module.function(start.GetFileAddress())
++        if self.function is None:
++            raise LookupError("no subprogram")
++        self.types = self.module.types
++
++    # ------------------------------------------------------------ values
++
++    def _read(self, addr, size):
++        err = lldb.SBError()
++        data = self.process.ReadMemory(addr, size, err) if size else b""
++        return data if err.Success() else None
++
++    def _uint(self, addr, size=8):
++        if addr is None:
++            return None
++        data = self._read(addr, size)
++        return None if data is None else int.from_bytes(data, "little")
++
++    def root(self, name):
++        """The local the debugger means by `name` here: the innermost one, told apart from a shadowed one by
++        the line it is declared on."""
++        candidates = _function_variables(self.module, self.function).get(name)
++        if not candidates:
++            return None
++        value = self.frame.FindVariable(name)
++        address = None
++        if value.IsValid():
++            raw = value.GetNonSyntheticValue()
++            at = raw.GetLoadAddress()
++            if at != lldb.LLDB_INVALID_ADDRESS:
++                address = at
++            line = value.GetDeclaration().GetLine()
++            declared = [c for c in candidates if c[1] == line]
++            candidates = declared or candidates
++        kinds = {c[0] for c in candidates}
++        return Node(kinds.pop(), address) if len(kinds) == 1 else None
++
++    # ------------------------------------------------------------ walking
++
++    def _type(self, node):
++        return None if node.offset is None else self.types.get(node.offset)
++
++    def deref(self, node):
++        t = self._type(node)
++        if t is None or t.kind != "pointer" or t.target is None:
++            return None
++        return Node(t.target, self._uint(node.address, t.size or 8) or None)
++
++    def child(self, node, name):
++        if name == "[raw]":
++            return node
++        if name.startswith("*"):
++            return self.deref(node)
++        t = self._type(node)
++        for _ in range(8):  # through references and boxes, as the debugger shows their fields directly
++            if t is None or t.kind != "pointer":
++                break
++            node = self.deref(node)
++            t = None if node is None else self._type(node)
++        if t is None:
++            return None
++        index = _INDEX.match(name)
++        if index:
++            return self.element(node, t, int(index.group(1)))
++        return self.field(node, t, name)
++
++    def _at(self, node, member):
++        address = None if node.address is None else node.address + member.offset
++        return Node(member.type, address)
++
++    def field(self, node, t, name):
++        names = (name, "__" + name) if name.isdigit() else (name,)
++        if t.variants is not None:
++            held = []
++            for _, variant in t.variants:
++                inner = self.types.get(variant.type)
++                for n in names:
++                    member = inner.member(n)
++                    if member is not None:
++                        held.append((variant, member))
++            if len({m.type for _, m in held}) > 1 and node.address is not None:
++                live = D.Value(D.Memory(self.types, self._read), t, node.address).variant()
++                held = [(v, m) for v, m in held if live and v.offset == live[1].offset and v.type == live[1].type]
++            if len({m.type for _, m in held}) != 1:
++                return None
++            variant, member = held[0]
++            return self._at(self._at(node, variant), member)
++        for n in names:
++            member = t.member(n)
++            if member is not None:
++                return self._at(node, member)
++        # what a pretty printer adds for the content of a smart pointer or cell (`Rc` shows `value`)
++        if name in ("value", "data") and t.templates.get("T") is not None:
++            return Node(t.templates["T"])
++        return None
++
++    def element(self, node, t, i):
++        if t.kind == "array":
++            et = self.types.get(t.target)
++            address = None if node.address is None else node.address + i * et.size
++            return Node(t.target, address)
++        name = t.name or ""
++        if name == "String":
++            return Node(name="u8")
++        if name.startswith("HashMap<") or name.startswith("BTreeMap<"):
++            k, v = t.templates.get("K"), t.templates.get("V")
++            if k is None or v is None:
++                return None
++            return Node(name="(%s, %s)" % (self.name(Node(k)), self.name(Node(v))), offset=None)
++        data = t.member("data_ptr")  # a slice
++        if data is not None:
++            pointer = self.types.get(data.type)
++            if pointer.kind != "pointer":
++                return None
++            base = None if node.address is None else self._uint(node.address + data.offset, 8)
++            et = Node(pointer.target)
++            return Node(pointer.target, None if not base else base + i * self.size_of(et))
++        element = t.templates.get("T")
++        if element is None:
++            return None
++        address = None
++        if name.startswith("Vec<"):
++            where = self.bytes_of(node)
++            address = None if where is None else where[0] + i * self.size_of(Node(element))
++        return Node(element, address)
++
++    # ------------------------------------------------------------ names
++
++    def name(self, node, depth=0):
++        if node is None:
++            return None
++        if node.offset is None:
++            return node.name
++        t = self.types.get(node.offset)
++        if t.kind == "array":
++            inner = self.name(Node(t.target), depth + 1)
++            return None if inner is None else "[%s; %d]" % (inner, t.count)
++        if t.kind == "pointer" and t.name in (None, "?"):
++            inner = self.name(Node(t.target), depth + 1) if depth < 8 and t.target is not None else None
++            return None if inner is None else "*const " + inner
++        return None if t.name in (None, "", "?") else t.name
++
++    # ------------------------------------------------------------ addresses
++
++    def size_of(self, node):
++        if node.offset is None:
++            return 1 if node.name == "u8" else 0
++        t = self.types.get(node.offset)
++        if t.kind == "array":
++            return t.count * self.size_of(Node(t.target))
++        return t.size or 0
++
++    def _first_pointer(self, node, depth=0):
++        """The buffer pointer inside a Vec or String (`buf.inner.ptr.pointer.pointer`, whatever std calls it)."""
++        t = self.types.get(node.offset)
++        if t.kind == "pointer":
++            return self._uint(node.address, t.size or 8)
++        if t.kind == "struct" and depth < 8:
++            for member in t.members:
++                if member.name == "len":
++                    continue
++                found = self._first_pointer(self._at(node, member), depth + 1)
++                if found:
++                    return found
++        return None
++
++    def bytes_of(self, node):
++        """(address, size) of the bytes a memory view of this value shows."""
++        if node is None or node.offset is None or node.address is None:
++            return None
++        t = self.types.get(node.offset)
++        name = t.name or ""
++        if t.kind == "pointer":
++            target = self.deref(node)
++            if target is None or target.address is None:
++                return None
++            return self.bytes_of(target) or (target.address, self.size_of(target))
++        data, length = t.member("data_ptr"), t.member("length")
++        if data is not None and length is not None:  # &[T], &str, Box<[T]>
++            pointer = self.types.get(data.type)
++            address = self._uint(node.address + data.offset, 8)
++            n = self._uint(node.address + length.offset, 8)
++            unit = self.size_of(Node(pointer.target)) if pointer.kind == "pointer" else 1
++            return None if not address or n is None else (address, n * unit)
++        if name == "String" or name.startswith("Vec<"):
++            vec = self.field(node, t, "vec") if name == "String" else node
++            vt = None if vec is None else self.types.get(vec.offset)
++            buf = None if vt is None else vt.member("buf")
++            length = None if vt is None else vt.member("len")
++            if buf is None or length is None:
++                return None
++            address = self._first_pointer(self._at(vec, buf))
++            n = self._uint(vec.address + length.offset, 8)
++            element = vt.templates.get("T")
++            unit = self.size_of(Node(element)) if element is not None else 1
++            return None if not address or n is None else (address, n * unit)
++        return node.address, self.size_of(node)
++
++    def resolve(self, item):
++        node = self.walk(item)
++        if item.get("address"):
++            where = self.bytes_of(node)
++            if where is None:
++                return None
++            return {"address": "0x%x" % where[0], "size": where[1], "type": self.name(node)}
++        name = self.name(node)
++        if name is None:
++            return None
++        return "&" * item.get("ref", 0) + name
++
++    def walk(self, item):
++        path = item.get("path") or []
++        if not path:
++            return None
++        node = self.root(path[0])
++        # children of a map entry: (key, value) built from the map's parameters
++        entry = None
++        for part in path[1:]:
++            if node is None:
++                return None
++            if entry is not None:
++                k, v = entry
++                node, entry = (Node(k) if part == "0" else Node(v) if part == "1" else None), None
++                continue
++            t = self._type(node)
++            if t is not None and _INDEX.match(part) and (t.name or "").startswith(("HashMap<", "BTreeMap<")):
++                entry = (t.templates.get("K"), t.templates.get("V"))
++                node = self.element(node, t, 0)
++                continue
++            node = self.child(node, part)
++        for _ in range(item.get("deref", 0)):
++            node = None if node is None else self.deref(node)
++        return node
++
++
++# ---------------------------------------------------------------- bytes without DWARF (an MSVC build)
++# PDB has no Rust names, but lldb knows the layout: addresses and sizes come from its own view of the value.
++
++
++def _sb_child(value, name):
++    if name == "[raw]":
++        return value
++    if name.startswith("*"):
++        return value.Dereference()
++    index = _INDEX.match(name)
++    if index:
++        return value.GetChildAtIndex(int(index.group(1)))
++    for n in (name, "__" + name) if name.isdigit() else (name,):
++        child = value.GetChildMemberWithName(n)
++        if child.IsValid():
++            return child
++    return value.GetNonSyntheticValue().GetChildMemberWithName(name)
++
++
++def _sb_pointer(value, depth=0):
++    """The buffer pointer inside a Vec or String, as the DWARF walk's _first_pointer."""
++    if value.GetType().GetCanonicalType().IsPointerType():
++        return value.GetValueAsUnsigned()
++    if depth < 8:
++        for i in range(value.GetNumChildren()):
++            child = value.GetChildAtIndex(i)
++            if child.GetName() != "len":
++                found = _sb_pointer(child, depth + 1)
++                if found:
++                    return found
++    return None
++
++
++def _sb_bytes(value, depth=0):
++    """(address, size) of the bytes a memory view of this SBValue shows."""
++    if value is None or not value.IsValid() or depth > 4:
++        return None
++    raw = value.GetNonSyntheticValue()
++    kind = raw.GetType().GetCanonicalType()
++    if kind.IsPointerType() or kind.IsReferenceType():
++        target = raw.Dereference()
++        address = raw.GetValueAsUnsigned()
++        if not target.IsValid() or not address:
++            return None
++        return _sb_bytes(target, depth + 1) or (address, target.GetByteSize())
++    data, length = raw.GetChildMemberWithName("data_ptr"), raw.GetChildMemberWithName("length")
++    if data.IsValid() and length.IsValid():  # &[T], &str, Box<[T]>
++        address = data.GetValueAsUnsigned()
++        unit = data.GetType().GetPointeeType().GetByteSize()
++        return (address, length.GetValueAsUnsigned() * unit) if address else None
++    name = raw.GetTypeName() or ""
++    name = name.split("<", 1)[0].rsplit("::", 1)[-1]
++    if name in ("String", "Vec"):
++        vec = raw.GetChildMemberWithName("vec") if name == "String" else raw
++        buf, length = vec.GetChildMemberWithName("buf"), vec.GetChildMemberWithName("len")
++        if not buf.IsValid() or not length.IsValid():
++            return None
++        address, n, unit = _sb_pointer(buf), length.GetValueAsUnsigned(), 1
++        if name == "Vec" and n:
++            # the pointer in a RawVec is to bytes: the element's size is the formatter's first child's
++            unit = value.GetChildAtIndex(0).GetByteSize()
++        return (address, n * unit) if address and unit else None
++    address = raw.GetLoadAddress()
++    if address == lldb.LLDB_INVALID_ADDRESS:
++        return None
++    return address, raw.GetByteSize()
++
++
++def _sb_address(frame, item):
++    path = item.get("path") or []
++    if not path:
++        return None
++    value = frame.FindVariable(path[0])
++    for part in path[1:]:
++        if not value.IsValid():
++            return None
++        value = _sb_child(value, part)
++    for _ in range(item.get("deref", 0)):
++        value = value.Dereference()
++    where = _sb_bytes(value)
++    if where is None:
++        return None
++    return {"address": "0x%x" % where[0], "size": where[1], "type": value.GetTypeName(), "c": True}
++
++
++def _frame_at(target, ip):
++    process = target.GetProcess()
++    selected = process.GetSelectedThread().GetSelectedFrame()
++    if ip is None or selected.GetPC() == ip:
++        return selected
++    for thread in process:
++        for frame in thread:
++            if frame.GetPC() == ip:
++                return frame
++    return None
++
++
++def command(debugger, args, result, internal_dict):
++    options = shlex.split(args or "")
++    source = options[options.index("--in") + 1]
++    out = options[options.index("--out") + 1]
++    with open(source, encoding="utf-8") as f:
++        query = json.load(f)
++    items = query.get("items") or []
++    names = [None] * len(items)
++    try:
++        ip = query.get("ip")
++        target = debugger.GetSelectedTarget()
++        frame = _frame_at(target, None if ip is None else int(ip, 16))
++        if frame is not None and frame.IsValid():
++            try:
++                context = Frame(target, frame)
++            except LookupError:  # no DWARF: addresses still have an answer, names do not
++                context = None
++            for i, item in enumerate(items):
++                try:
++                    if context is not None:
++                        names[i] = context.resolve(item)
++                    elif item.get("address"):
++                        names[i] = _sb_address(frame, item)
++                except (D.DwarfError, IndexError, KeyError, AttributeError, TypeError):
++                    names[i] = None
++    except ValueError:  # an instruction pointer that is not a number
++        pass
++    with open(out, "w", encoding="utf-8") as f:
++        json.dump(names, f)
++
++
++def __lldb_init_module(debugger, internal_dict):
++    debugger.HandleCommand("command script add -o -f %s.command xyno-types" % __name__)
+diff --git a/scripts/lldb/xyno_windows.py b/scripts/lldb/xyno_windows.py
+new file mode 100644
+index 00000000..188e81c9
+--- /dev/null
++++ b/scripts/lldb/xyno_windows.py
+@@ -0,0 +1,49 @@
++"""CodeLLDB on an MSVC (PDB) build: a name that is not there must be an error, not a hang.
++
++CodeLLDB evaluates every name of a simple expression (hover, watch, the debug console) with `nat_eval`:
++the frame's variables, then globals, statics, registers and constants, and for a name found nowhere lldb's
++expression evaluator. With PDB debug information that last step never returns (seen on windows-latest with
++codelldb 1.12.3 / lldb 22: more than 240 s, its own 5 s timeout ignored), and the adapter answers no other
++request after it: one misspelled watch ends the debug session. Imported as an initCommand (plugins/dap.lua);
++for DWARF builds (the gnu toolchain) nothing changes.
++"""
++
++import re
++
++import lldb
++
++_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$")
++
++
++def _found(sbframe, name):
++    value = sbframe.FindVariable(name)
++    if value.IsValid():
++        return True
++    for kind in (
++        lldb.eValueTypeVariableGlobal,
++        lldb.eValueTypeVariableStatic,
++        lldb.eValueTypeRegister,
++        lldb.eValueTypeConstResult,
++    ):
++        if sbframe.FindValue(name, kind).IsValid():
++            return True
++    return False
++
++
++def guard(nat_eval):
++    def guarded(sbframe, expr):
++        triple = sbframe.GetThread().GetProcess().GetTarget().GetTriple() or ""
++        if "msvc" in triple and _NAME.match(expr) and not _found(sbframe, expr):
++            raise Exception("no variable named '%s' in this frame" % expr)
++        return nat_eval(sbframe, expr)
++
++    guarded.xyno_guarded = True
++    return guarded
++
++
++def __lldb_init_module(debugger, internal_dict):
++    import codelldb.interface as interface
++
++    nat_eval = getattr(interface, "nat_eval", None)
++    if nat_eval is not None and not getattr(nat_eval, "xyno_guarded", False):
++        interface.nat_eval = guard(nat_eval)

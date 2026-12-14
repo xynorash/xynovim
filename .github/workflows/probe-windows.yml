@@ -13,6 +13,11 @@ env:
 
 jobs:
   windows:
+    name: windows (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [current, debugfix, nextlock]
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -64,4 +69,6 @@ jobs:
         run: nvim --headless "+luafile .github/ci/diag-lsp.lua"
 
       - name: probe
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: pwsh -File .github/probe/run.ps1
