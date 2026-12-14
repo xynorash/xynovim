@@ -71,10 +71,11 @@ end
 
 local function wait_row(lua, pred, msg)
   local last
-  H.wait_for(function()
+  local ok, err = pcall(H.wait_for, function()
     last = row(lua)
     return pred(last)
   end, 8000, msg)
+  H.ok(ok, tostring(err) .. "\n the row was: [" .. tostring(last) .. "]")
   return last
 end
 
