@@ -63,7 +63,7 @@
   "xyno-clipboard.nvim": { "branch": "main", "commit": "983f00b2fe05f376f22a201008132d07cf25ec4c" },
   "xyno-crates.nvim": { "branch": "main", "commit": "6b43f96b80a687ba61cd36ceb87ad50cee24946f" },
   "xyno-guard.nvim": { "branch": "main", "commit": "9651688104e0137435c6b75a2bd5bbabf340e1e7" },
-  "xyno-history.nvim": { "branch": "main", "commit": "48040efb02275a0fba334d8f7d95a87c77d4652d" },
+  "xyno-history.nvim": { "branch": "main", "commit": "0b3cad6097fa735c2bc8fe926cab641eb6067a10" },
   "xyno-imports.nvim": { "branch": "main", "commit": "74ed4f2c8d196c90d9f2ecb8919db78c029b9702" },
   "xyno-macros.nvim": { "branch": "main", "commit": "e4a140de1af360361717c26f3a247ccc206ada44" },
   "xyno-new.nvim": { "branch": "main", "commit": "2297630e8bbec3c197d035e66ebbe5815e3aa0e8" },

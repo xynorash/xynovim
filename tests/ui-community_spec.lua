@@ -205,12 +205,18 @@ end
 local shared_project
 
 --- Open src/main.rs of the one "basic" crate this file's server tests share. Returns dir, bufnr.
+local shared_buf
 local function open_shared_basic()
+  if shared_buf and vim.api.nvim_buf_is_valid(shared_buf) and vim.api.nvim_buf_is_loaded(shared_buf) then
+    vim.api.nvim_set_current_buf(shared_buf)
+    return shared_project, shared_buf
+  end
   if not shared_project or vim.fn.isdirectory(shared_project) ~= 1 then
     shared_project = H.fixture("basic", { git = true })
   end
   vim.cmd.cd(vim.fn.fnameescape(shared_project))
-  return shared_project, H.open(shared_project .. "/src/main.rs")
+  shared_buf = H.open(shared_project .. "/src/main.rs")
+  return shared_project, shared_buf
 end
 
 local auto_attach_saved
@@ -530,155 +536,6 @@ describe("ui-community 1: per-kind inlay hints", function()
     end
   )
 
-  describe("on the real grid, with rust-analyzer", function()
-    local buf
-    local LT = "'self" -- the lifetime hint rust-analyzer draws on `&self` (useParameterNames)
-    local SRC = {
-      "use basic::{answer, Shape, Square};",
-      "fn add(a: i32, b: i32) -> i32 { a + b }",
-      "fn two(a: &str, b: &str) { let _ = (a, b); }",
-      "struct Holder(String);",
-      "impl Holder { fn pick(&self, other: &str) -> &str { if other.is_empty() { &self.0 } else { other } } }",
-      "fn main() {",
-      "    let n = answer();",
-      "    let s = add(1, 2);",
-      '    two("x", "y");',
-      '    let _ = Holder(String::new()).pick("z");',
-      '    println!("{} {} {}", n, s, Square(2.0).area());',
-      "}",
-    }
-
-    local function start()
-      H.need_rust()
-      -- lifetime hints are off by default; this block checks all three kinds
-      local was_default = vim.g.xynovim_hints == nil
-      vim.g.xynovim_hints = { types = true, params = true, lifetimes = true }
-      if buf and vim.api.nvim_buf_is_valid(buf) then
-        vim.api.nvim_set_current_buf(buf)
-        if was_default then
-          ui.apply_hints()
-        end
-        return buf
-      end
-      local _, b = open_shared_basic()
-      buf = b
-      H.wait_lsp("rust-analyzer", buf)
-      ui.apply_hints()
-      vim.api.nvim_buf_set_lines(buf, 0, -1, false, SRC)
-      vim.lsp.inlay_hint.enable(true, { bufnr = buf })
-      vim.o.laststatus = 0
-      size(120, 20)
-      H.wait_for(function()
-        vim.cmd("redraw!")
-        return find("let n: i32")
-      end, 90000, "type hints on the screen")
-      return buf
-    end
-
-    it("all kinds show: type, parameter and lifetime hints, and the hint chip is >= 4.5:1 as drawn", function()
-      start()
-      eventually(function()
-        return find(LT) and find("add(a: 1") and find("let n: i32")
-      end, 30000, "all three kinds of hints")
-      local r, c = find("n: i32")
-      local fg, bg = colors_at(r, c + 1) -- the colon: part of the hint chip
-      H.ok(ratio(fg, bg) >= 6.0, ("drawn hint %s on %s = %.2f:1"):format(fg, bg, ratio(fg, bg)))
-    end)
-
-    --- wait until the screen shows exactly these kinds (and keeps showing them 0.4 s later:
-    --- a refresh clears the hints for a moment, which must not count as "removed")
-    local function shows(t, p, l, what)
-      local function now()
-        vim.cmd("redraw!")
-        return (find("let n: i32") ~= nil) == t and (find("add(a: 1") ~= nil) == p and (find(LT) ~= nil) == l
-      end
-      H.wait_for(function()
-        if now() then
-          vim.wait(400)
-          return now()
-        end
-      end, 40000, what)
-    end
-
-    it(":Hints types / params / lifetimes remove exactly their own kind", function()
-      start()
-      shows(true, true, true, "all kinds at the start")
-      ui.hints("types")
-      shows(false, true, true, "type hints gone, the rest stays")
-      H.match(ui.hints("status"), "types off, params on, lifetimes on", true)
-      ui.hints("types")
-      shows(true, true, true, "type hints back")
-
-      ui.hints("params")
-      shows(true, false, true, "parameter hints gone, the rest stays")
-      ui.hints("params")
-      shows(true, true, true, "parameter hints back")
-
-      ui.hints("lifetimes")
-      shows(true, true, false, "lifetime hints gone, the rest stays")
-      ui.hints("lifetimes")
-      shows(true, true, true, "lifetime hints back")
-    end)
-
-    it(
-      "#16 :Hints eol: the code does not move, the hints sit at the end of the line, :Hints inline restores",
-      function()
-        start()
-        shows(true, true, true, "inline hints first")
-        local inline_r, inline_c = find("let n: i32")
-        H.ok(inline_r ~= nil, "inline mode shifts `answer()`: the hint is inside the line")
-        local code_inline = select(2, find("= answer()"))
-        ui.hints("eol")
-        H.eq("eol", ui.hint_style())
-        H.match(ui.hints("status"), "end of line", true)
-        H.eq("hints TPL eol", ui.hints_status(120))
-        H.wait_for(function()
-          vim.cmd("redraw!")
-          return find("let n = answer();") ~= nil and find("n: i32") ~= nil
-        end, 40000, "type hint moved to the end of the line")
-        local r1, c1 = find("let n = answer();")
-        H.ok(r1 ~= nil, "the code is whole again on the screen: `let n = answer();`")
-        local code_eol = select(2, find("= answer()"))
-        H.ok(code_eol < code_inline, "answer() moved left by the width of the hint")
-        -- the add(a: 1 style parameter hint is now name=arg at the end of that line
-        H.ok(find("a=1") ~= nil and find("b=2") ~= nil, "parameter hints read a=1  b=2 at the end")
-        H.ok(find("add(1, 2)") ~= nil, "call arguments are not displaced")
-        -- hint colour as drawn is the same legible chip text (>= 4.5:1 against the editor)
-        local r2, c2 = find("n: i32")
-        local fg, bg = colors_at(r2, c2)
-        H.ok(ratio(fg, bg) >= 4.5, ("eol hint %s on %s = %.2f:1"):format(fg, bg, ratio(fg, bg)))
-        ui.hints("params")
-        H.wait_for(function()
-          vim.cmd("redraw!")
-          return find("a=1") == nil and find("n: i32") ~= nil and find("let s = add(1, 2);") ~= nil
-        end, 40000, "params removed in eol mode")
-        ui.hints("params")
-        ui.hints("off")
-        H.wait_for(function()
-          vim.cmd("redraw!")
-          return find("n: i32") == nil and find("let n = answer();") ~= nil
-        end, 10000, "off removes eol hints")
-        H.eq("hints off", ui.hints_status(120))
-        ui.hints("on")
-        H.wait_for(function()
-          vim.cmd("redraw!")
-          return find("n: i32") ~= nil
-        end, 40000, "on restores eol hints")
-        ui.hints("inline")
-        H.eq("inline", ui.hint_style())
-        shows(true, true, true, "inline hints back")
-        vim.g.xynovim_hints_style = nil
-      end
-    )
-
-    it(":Hints off hides everything in this buffer, :Hints on restores all kinds", function()
-      start()
-      ui.hints("off")
-      shows(false, false, false, "no hints")
-      ui.hints("on")
-      shows(true, true, true, "all hints back")
-    end)
-  end)
 end)
 
 describe("ui-community 16: end-of-line hints (pure formatting)", function()
@@ -1751,40 +1608,6 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
     H.eq({ "> Run", "* Debug" }, titles, "ascii mode: rewritten")
   end)
 
-  describe("with rust-analyzer", function()
-    it(
-      "the lens above `fn main` shows ▶︎ Run | ⚙︎ Debug in nerd mode and > Run | * Debug in ascii, on the grid",
-      function()
-        H.need_rust()
-        -- the full-line Run | Debug lenses are optional (gutter icons are the default, config/gutter_run.lua)
-        vim.g.xynovim_code_lens = "full"
-        local _, buf = open_shared_basic()
-        H.wait_lsp("rust-analyzer", buf)
-        vim.cmd("XynoCodeLens full")
-        vim.o.laststatus = 0
-        size(120, 20)
-        eventually(function()
-          return find("Run")
-        end, 90000, "code lens on the screen")
-        H.ok(find("▶") and find("⚙"), "nerd mode keeps the symbols")
-        vim.g.xynovim_icons = "ascii"
-        ui.apply_icons()
-        chrome.refresh()
-        eventually(function()
-          return find("> Run") and not find("▶")
-        end, 30000, "ascii lens")
-        H.ok(find("* Debug"), "the Debug lens is plain too")
-        H.ok(not find("⚙"), "no gear left")
-        vim.g.xynovim_icons = "nerd"
-        ui.apply_icons()
-        chrome.refresh()
-        eventually(function()
-          return find("▶")
-        end, 30000, "nerd lens back")
-        vim.g.xynovim_code_lens = nil
-      end
-    )
-  end)
 
   it("a child nvim with XYNOVIM_ICONS=ascii: file icons, dap-ui and tree diagnostics are plain too", function()
     local script = [[
@@ -2429,6 +2252,245 @@ local function text_cells_ratio(cells)
   return worst, at
 end
 
+-- Everything that needs the language server, together, in ONE session and ONE buffer (open_shared_basic): no file is
+-- closed and opened again while rust-analyzer is still answering the load (docs/KNOWN_ISSUES.md).
+describe("ui round 2: rust-analyzer on the real grid", function()
+  describe("on the real grid, with rust-analyzer", function()
+    local buf
+    local LT = "'self" -- the lifetime hint rust-analyzer draws on `&self` (useParameterNames)
+    local SRC = {
+      "use basic::{answer, Shape, Square};",
+      "fn add(a: i32, b: i32) -> i32 { a + b }",
+      "fn two(a: &str, b: &str) { let _ = (a, b); }",
+      "struct Holder(String);",
+      "impl Holder { fn pick(&self, other: &str) -> &str { if other.is_empty() { &self.0 } else { other } } }",
+      "fn main() {",
+      "    let n = answer();",
+      "    let s = add(1, 2);",
+      '    two("x", "y");',
+      '    let _ = Holder(String::new()).pick("z");',
+      '    println!("{} {} {}", n, s, Square(2.0).area());',
+      "}",
+    }
+
+    local function start()
+      H.need_rust()
+      -- lifetime hints are off by default; this block checks all three kinds
+      local was_default = vim.g.xynovim_hints == nil
+      vim.g.xynovim_hints = { types = true, params = true, lifetimes = true }
+      if buf and vim.api.nvim_buf_is_valid(buf) then
+        vim.api.nvim_set_current_buf(buf)
+        if was_default then
+          ui.apply_hints()
+        end
+        return buf
+      end
+      local _, b = open_shared_basic()
+      buf = b
+      H.wait_lsp("rust-analyzer", buf)
+      ui.apply_hints()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, SRC)
+      vim.lsp.inlay_hint.enable(true, { bufnr = buf })
+      vim.o.laststatus = 0
+      size(120, 20)
+      H.wait_for(function()
+        vim.cmd("redraw!")
+        return find("let n: i32")
+      end, 90000, "type hints on the screen")
+      return buf
+    end
+
+    it("all kinds show: type, parameter and lifetime hints, and the hint chip is >= 4.5:1 as drawn", function()
+      start()
+      eventually(function()
+        return find(LT) and find("add(a: 1") and find("let n: i32")
+      end, 30000, "all three kinds of hints")
+      local r, c = find("n: i32")
+      local fg, bg = colors_at(r, c + 1) -- the colon: part of the hint chip
+      H.ok(ratio(fg, bg) >= 6.0, ("drawn hint %s on %s = %.2f:1"):format(fg, bg, ratio(fg, bg)))
+    end)
+
+    --- wait until the screen shows exactly these kinds (and keeps showing them 0.4 s later:
+    --- a refresh clears the hints for a moment, which must not count as "removed")
+    local function shows(t, p, l, what)
+      local function now()
+        vim.cmd("redraw!")
+        return (find("let n: i32") ~= nil) == t and (find("add(a: 1") ~= nil) == p and (find(LT) ~= nil) == l
+      end
+      H.wait_for(function()
+        if now() then
+          vim.wait(400)
+          return now()
+        end
+      end, 40000, what)
+    end
+
+    it(":Hints types / params / lifetimes remove exactly their own kind", function()
+      start()
+      shows(true, true, true, "all kinds at the start")
+      ui.hints("types")
+      shows(false, true, true, "type hints gone, the rest stays")
+      H.match(ui.hints("status"), "types off, params on, lifetimes on", true)
+      ui.hints("types")
+      shows(true, true, true, "type hints back")
+
+      ui.hints("params")
+      shows(true, false, true, "parameter hints gone, the rest stays")
+      ui.hints("params")
+      shows(true, true, true, "parameter hints back")
+
+      ui.hints("lifetimes")
+      shows(true, true, false, "lifetime hints gone, the rest stays")
+      ui.hints("lifetimes")
+      shows(true, true, true, "lifetime hints back")
+    end)
+
+    it(
+      "#16 :Hints eol: the code does not move, the hints sit at the end of the line, :Hints inline restores",
+      function()
+        start()
+        shows(true, true, true, "inline hints first")
+        local inline_r, inline_c = find("let n: i32")
+        H.ok(inline_r ~= nil, "inline mode shifts `answer()`: the hint is inside the line")
+        local code_inline = select(2, find("= answer()"))
+        ui.hints("eol")
+        H.eq("eol", ui.hint_style())
+        H.match(ui.hints("status"), "end of line", true)
+        H.eq("hints TPL eol", ui.hints_status(120))
+        H.wait_for(function()
+          vim.cmd("redraw!")
+          return find("let n = answer();") ~= nil and find("n: i32") ~= nil
+        end, 40000, "type hint moved to the end of the line")
+        local r1, c1 = find("let n = answer();")
+        H.ok(r1 ~= nil, "the code is whole again on the screen: `let n = answer();`")
+        local code_eol = select(2, find("= answer()"))
+        H.ok(code_eol < code_inline, "answer() moved left by the width of the hint")
+        -- the add(a: 1 style parameter hint is now name=arg at the end of that line
+        H.ok(find("a=1") ~= nil and find("b=2") ~= nil, "parameter hints read a=1  b=2 at the end")
+        H.ok(find("add(1, 2)") ~= nil, "call arguments are not displaced")
+        -- hint colour as drawn is the same legible chip text (>= 4.5:1 against the editor)
+        local r2, c2 = find("n: i32")
+        local fg, bg = colors_at(r2, c2)
+        H.ok(ratio(fg, bg) >= 4.5, ("eol hint %s on %s = %.2f:1"):format(fg, bg, ratio(fg, bg)))
+        ui.hints("params")
+        H.wait_for(function()
+          vim.cmd("redraw!")
+          return find("a=1") == nil and find("n: i32") ~= nil and find("let s = add(1, 2);") ~= nil
+        end, 40000, "params removed in eol mode")
+        ui.hints("params")
+        ui.hints("off")
+        H.wait_for(function()
+          vim.cmd("redraw!")
+          return find("n: i32") == nil and find("let n = answer();") ~= nil
+        end, 10000, "off removes eol hints")
+        H.eq("hints off", ui.hints_status(120))
+        ui.hints("on")
+        H.wait_for(function()
+          vim.cmd("redraw!")
+          return find("n: i32") ~= nil
+        end, 40000, "on restores eol hints")
+        ui.hints("inline")
+        H.eq("inline", ui.hint_style())
+        shows(true, true, true, "inline hints back")
+        vim.g.xynovim_hints_style = nil
+      end
+    )
+
+    it(":Hints off hides everything in this buffer, :Hints on restores all kinds", function()
+      start()
+      ui.hints("off")
+      shows(false, false, false, "no hints")
+      ui.hints("on")
+      shows(true, true, true, "all hints back")
+    end)
+  end)
+
+  describe("with rust-analyzer", function()
+    it(
+      "the lens above `fn main` shows ▶︎ Run | ⚙︎ Debug in nerd mode and > Run | * Debug in ascii, on the grid",
+      function()
+        H.need_rust()
+        -- the full-line Run | Debug lenses are optional (gutter icons are the default, config/gutter_run.lua)
+        vim.g.xynovim_code_lens = "full"
+        local _, buf = open_shared_basic()
+        H.wait_lsp("rust-analyzer", buf)
+        vim.cmd("XynoCodeLens full")
+        vim.o.laststatus = 0
+        size(120, 20)
+        eventually(function()
+          return find("Run")
+        end, 90000, "code lens on the screen")
+        H.ok(find("▶") and find("⚙"), "nerd mode keeps the symbols")
+        vim.g.xynovim_icons = "ascii"
+        ui.apply_icons()
+        chrome.refresh()
+        eventually(function()
+          return find("> Run") and not find("▶")
+        end, 30000, "ascii lens")
+        H.ok(find("* Debug"), "the Debug lens is plain too")
+        H.ok(not find("⚙"), "no gear left")
+        vim.g.xynovim_icons = "nerd"
+        ui.apply_icons()
+        chrome.refresh()
+        eventually(function()
+          return find("▶")
+        end, 30000, "nerd lens back")
+        vim.g.xynovim_code_lens = nil
+      end
+    )
+  end)
+
+  it("macros: :ProcMacroStatus opens a report window whose text is all >= 4.5:1", function()
+    if not pcall(require, "xyno_macros.tools.status") then
+      skip("this xyno-macros.nvim has no proc-macro status report")
+    end
+    H.need_rust()
+    local _, buf = open_shared_basic()
+    H.wait_lsp("rust-analyzer", buf)
+    size(120, 40)
+    vim.cmd("ProcMacroStatus")
+    -- wait for the window itself (its text can be on the screen earlier through a message or a notification,
+    -- which is not the report), and drawn
+    local function report_win()
+      for _, w in ipairs(vim.api.nvim_list_wins()) do
+        if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):find("proc-macro-status", 1, true) then
+          return w
+        end
+      end
+    end
+    local ok = pcall(eventually, function()
+      return report_win() and (find("proc-macro") or find("Proc-macro") or find("proc macro"))
+    end, 40000, "report")
+    if not ok then
+      skip("no report window within 40 s on this machine")
+    end
+    local worst, at, n = 99, nil, 0
+    local rwin = report_win()
+    H.ok(rwin, "the report window")
+    -- the report's own text, cell by cell through screenpos (not the whole window: the cursor cell and other
+    -- plugins' virtual text are not the report)
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(rwin), 0, -1, false)
+    local sp = { row = vim.fn.screenrow(), col = vim.fn.screencol() }
+    for i, line in ipairs(lines) do
+      for j = 1, #line do
+        if line:sub(j, j):match("[%w%p]") then
+          local pos = vim.fn.screenpos(rwin, i, j)
+          if pos.row > 0 and not (pos.row == sp.row and pos.col == sp.col) then
+            local fg, bg = colors_at(pos.row, pos.col)
+            n = n + 1
+            if ratio(fg, bg) < worst then
+              worst, at = ratio(fg, bg), ("%s@%d:%d %s/%s"):format(line:sub(j, j), pos.row, pos.col, fg, bg)
+            end
+          end
+        end
+      end
+    end
+    H.ok(n > 30, "report cells: " .. n)
+    H.ok(worst >= 4.5, ("worst report cell %.2f:1 %s"):format(worst, tostring(at)))
+    pcall(vim.api.nvim_win_close, rwin, true) -- the report is a float: it must not still be there for the next test
+  end)
+end)
+
 describe("ui round 2: the real popups of the xyno plugins on the grid", function()
   before_each(clean_slate)
 
@@ -2574,54 +2636,6 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
     H.ok(ratio(hex(hl("PmenuSel").fg), hex(hl("PmenuSel").bg)) >= 4.5, "the best arm is drawn with PmenuSel")
   end)
 
-  it("macros: :ProcMacroStatus opens a report window whose text is all >= 4.5:1", function()
-    if not pcall(require, "xyno_macros.tools.status") then
-      skip("this xyno-macros.nvim has no proc-macro status report")
-    end
-    H.need_rust()
-    local _, buf = open_shared_basic()
-    H.wait_lsp("rust-analyzer", buf)
-    size(120, 40)
-    vim.cmd("ProcMacroStatus")
-    -- wait for the window itself (its text can be on the screen earlier through a message or a notification,
-    -- which is not the report), and drawn
-    local function report_win()
-      for _, w in ipairs(vim.api.nvim_list_wins()) do
-        if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):find("proc-macro-status", 1, true) then
-          return w
-        end
-      end
-    end
-    local ok = pcall(eventually, function()
-      return report_win() and (find("proc-macro") or find("Proc-macro") or find("proc macro"))
-    end, 40000, "report")
-    if not ok then
-      skip("no report window within 40 s on this machine")
-    end
-    local worst, at, n = 99, nil, 0
-    local rwin = report_win()
-    H.ok(rwin, "the report window")
-    -- the report's own text, cell by cell through screenpos (not the whole window: the cursor cell and other
-    -- plugins' virtual text are not the report)
-    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(rwin), 0, -1, false)
-    local sp = { row = vim.fn.screenrow(), col = vim.fn.screencol() }
-    for i, line in ipairs(lines) do
-      for j = 1, #line do
-        if line:sub(j, j):match("[%w%p]") then
-          local pos = vim.fn.screenpos(rwin, i, j)
-          if pos.row > 0 and not (pos.row == sp.row and pos.col == sp.col) then
-            local fg, bg = colors_at(pos.row, pos.col)
-            n = n + 1
-            if ratio(fg, bg) < worst then
-              worst, at = ratio(fg, bg), ("%s@%d:%d %s/%s"):format(line:sub(j, j), pos.row, pos.col, fg, bg)
-            end
-          end
-        end
-      end
-    end
-    H.ok(n > 30, "report cells: " .. n)
-    H.ok(worst >= 4.5, ("worst report cell %.2f:1 %s"):format(worst, tostring(at)))
-  end)
 
   it(
     "guard: a dependency buffer shows its state in words (DEP RO) in a legible colour, on the real statusline",
@@ -2660,3 +2674,4 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
     end
   )
 end)
+
