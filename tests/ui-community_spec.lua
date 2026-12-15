@@ -535,7 +535,6 @@ describe("ui-community 1: per-kind inlay hints", function()
       H.eq("", ui.hints_status(200))
     end
   )
-
 end)
 
 describe("ui-community 16: end-of-line hints (pure formatting)", function()
@@ -1608,7 +1607,6 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
     H.eq({ "> Run", "* Debug" }, titles, "ascii mode: rewritten")
   end)
 
-
   it("a child nvim with XYNOVIM_ICONS=ascii: file icons, dap-ui and tree diagnostics are plain too", function()
     local script = [[
       local function opts_of(name)
@@ -2636,7 +2634,6 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
     H.ok(ratio(hex(hl("PmenuSel").fg), hex(hl("PmenuSel").bg)) >= 4.5, "the best arm is drawn with PmenuSel")
   end)
 
-
   it(
     "guard: a dependency buffer shows its state in words (DEP RO) in a legible colour, on the real statusline",
     function()
@@ -2674,4 +2671,3 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
     end
   )
 end)
-
