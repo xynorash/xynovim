@@ -133,6 +133,11 @@ function H.wait_for(pred, timeout_ms, msg)
     return value and true or false
   end, 20)
   if not done then
+    if vim.env.XYNO_PROBE and (timeout_ms or 0) >= 10000 then
+      pcall(function()
+        dofile(H.repo .. "/tests/probe.lua")(msg)
+      end)
+    end
     fail("timed out waiting for " .. (msg or "condition"), 2)
   end
   return value
