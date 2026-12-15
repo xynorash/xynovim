@@ -244,8 +244,9 @@ return {
             -- Resource budget (16 cores / 15 GiB box): cap the main loop and
             -- the startup cache priming instead of "all cores". Do NOT turn
             -- procMacro.attributes off: it breaks tokio::main / axum.
-            numThreads = 8,
-            cachePriming = { numThreads = 4 },
+            -- (a smaller machine gets fewer threads: config/ra_threads.lua)
+            numThreads = (require("config.ra_threads").for_cores()),
+            cachePriming = { numThreads = select(2, require("config.ra_threads").for_cores()) },
           },
         },
       },

@@ -219,7 +219,7 @@ describe("rust_context", function()
       H.eq({ "csr" }, s["rust-analyzer"].cargo.features)
       H.eq(false, s["rust-analyzer"].cargo.noDefaultFeatures)
       H.eq(true, s["rust-analyzer"].cargo.targetDir, "other cargo defaults kept")
-      H.eq(8, s["rust-analyzer"].numThreads, "other defaults kept")
+      H.eq((require("config.ra_threads").for_cores()), s["rust-analyzer"].numThreads, "other defaults kept")
       -- the shared default table is not modified
       H.eq(base["rust-analyzer"].cargo, o.default_settings["rust-analyzer"].cargo)
       -- a member path of the workspace resolves to the same stored context

@@ -8,6 +8,7 @@ Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust
 
 ### Found by CI on the combined tree
 
+- rust-analyzer's thread counts follow the machine (`config/ra_threads.lua`: half the cores for the main loop, a quarter for priming, at most 8 and 4): 8 + 4 threads on a 4-core Windows runner left Neovim starved, and about every second run of `tests/ui-community_spec.lua` stalled until its 240 s limit (the server's answers stopped arriving, a finished git never reported back); with 2 + 1, 1 run in 16 (probe loops, see docs/KNOWN_ISSUES.md)
 - Agent sessions could leave a change out of the review: the private git index was a copy with a new time, so git no longer doubted an entry of the same size written in the same second (seen on macOS). The copy keeps the index's time.
 - Agent sessions on Windows: a save in a subdirectory was listed as the agent's, and a worktree session's directory was spelled with both separators.
 - A completion chosen within 10 ms of a redraw of the menu could close the menu, so `<CR>` was a new line (seen on the Windows and macOS runners): a timer of blink.cmp cleared the flag of the next change. `lua/config/blink_events.lua` keeps each timer to its own change.

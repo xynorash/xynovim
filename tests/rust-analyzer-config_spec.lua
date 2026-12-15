@@ -168,8 +168,14 @@ describe("rustaceanvim spec", function()
     local s = settings_fn(root, defaults)
     H.eq(defaults, ra_opts().default_settings)
     H.eq("clippy", s["rust-analyzer"].check.command)
-    H.eq(4, s["rust-analyzer"].cachePriming.numThreads)
-    H.eq(8, s["rust-analyzer"].numThreads)
+    local main, priming = require("config.ra_threads").for_cores()
+    H.eq(priming, s["rust-analyzer"].cachePriming.numThreads)
+    H.eq(main, s["rust-analyzer"].numThreads)
+    -- the rule: half the cores for the main loop (2..8), a quarter for priming (1..4)
+    for cores, want in pairs({ [2] = { 2, 1 }, [4] = { 2, 1 }, [8] = { 4, 2 }, [16] = { 8, 4 }, [64] = { 8, 4 } }) do
+      local m, p = require("config.ra_threads").for_cores(cores)
+      H.eq(want, { m, p }, cores .. " cores")
+    end
     -- the malloc arena cap for the server process only (a user's own value wins)
     H.eq(vim.env.MALLOC_ARENA_MAX or "2", ra_opts().cmd_env.MALLOC_ARENA_MAX)
 
