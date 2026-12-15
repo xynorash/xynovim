@@ -97,3 +97,6 @@ require("lazy").setup({
     },
   },
 })
+
+-- lazy.nvim's loads for the file on the command line wait for the first paint (config/ts_defer.lua)
+require("config.ts_defer").hold_buffer_events()

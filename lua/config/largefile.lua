@@ -130,12 +130,19 @@ function M.apply(buf)
   -- LazyVim's treesitter FileType handler runs after this one and sets indentexpr / folds again
   -- (its set_default sees the untouched defaults): redo it once everything has run
   vim.schedule(function()
-    if vim.api.nvim_buf_is_valid(buf) and vim.b[buf].xyno_large == 1 then
-      vim.bo[buf].indentexpr = ""
-      win_shed(buf)
-    end
+    M.reshed(buf)
   end)
   return t
+end
+
+--- Redo what LazyVim's treesitter FileType handler undoes for a tier 1 buffer (indentexpr, folds). The
+--- handler runs deferred (config.ts_defer), so it calls this after it ran.
+---@param buf integer
+function M.reshed(buf)
+  if vim.api.nvim_buf_is_valid(buf) and vim.b[buf].xyno_large == 1 then
+    vim.bo[buf].indentexpr = ""
+    win_shed(buf)
+  end
 end
 
 function M.describe(buf)
