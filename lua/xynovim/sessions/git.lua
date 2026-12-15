@@ -26,6 +26,9 @@ function M.run(dir, args, opts)
   -- an nvim started from a git hook or alias would point every call at that repository
   env.GIT_DIR, env.GIT_WORK_TREE, env.GIT_INDEX_FILE, env.GIT_OBJECT_DIRECTORY = nil, nil, nil, nil
   env.GIT_OPTIONAL_LOCKS = "0"
+  -- what the agent can write in .git (git_write) must not change what the review sees: no replace refs,
+  -- no grafts
+  env.GIT_NO_REPLACE_OBJECTS, env.GIT_GRAFT_FILE = "1", "/dev/null"
   env.GIT_INDEX_FILE = opts.index
   for k, v in pairs(opts.env or {}) do
     env[k] = v
@@ -106,11 +109,53 @@ local function private_index(dir)
   return idx
 end
 
+--- Ignore files that ignore themselves (`*` in a new tests/.gitignore): they hide what is next to them from
+--- `git add -A`, and so from the review. Only the ignore file is added (it shows with its content);
+--- rejecting it brings the rest into view. (Directories git lists as ignored are looked into one level.)
+local function self_ignoring(dir)
+  local out = M.run(dir, { "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory" })
+  local candidates = {}
+  for entry in (out or ""):gmatch("([^%z]+)") do
+    local rel = entry:gsub("/+$", "")
+    if entry:sub(-1) == "/" then
+      rel = rel .. "/.gitignore"
+    end
+    if vim.fs.basename(rel) == ".gitignore" and (uv.fs_lstat(dir .. "/" .. rel) or {}).type == "file" then
+      candidates[#candidates + 1] = rel
+    end
+  end
+  if #candidates == 0 then
+    return {}
+  end
+  -- hidden by its own rule, not by one that was there before it (target/ is ignored by the project)
+  local checked = M.run(dir, { "check-ignore", "-v", "-z", "--stdin" }, {
+    stdin = table.concat(candidates, "\0") .. "\0",
+    ok = function(code)
+      return code == 1
+    end,
+  })
+  local fields, self = vim.split(checked or "", "\0", { plain = true }), {}
+  for i = 1, #fields - 3, 4 do
+    if fields[i + 3] ~= "" and fields[i] == fields[i + 3] then
+      self[#self + 1] = fields[i + 3]
+    end
+  end
+  return self
+end
+
 --- The tree of everything in the working tree of `dir` as git sees it (tracked and untracked, ignored
---- files left out). The user's index is not touched.
+--- files left out, but not an ignore file that ignores itself). The user's index is not touched.
 function M.snapshot(dir)
   local idx = private_index(dir)
   local _, err = M.run(dir, { "add", "-A", "--", "." }, { index = idx })
+  if not err then
+    for _, rel in ipairs(self_ignoring(dir)) do
+      _, err = M.run(dir, { "add", "-f", "--", rel }, { index = idx })
+      if err then
+        break
+      end
+    end
+  end
   if err then
     uv.fs_unlink(idx)
     return nil, err
