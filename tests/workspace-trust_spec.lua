@@ -127,7 +127,7 @@ describe("workspace trust gate", function()
         end
         H.eq("rustc", s.cargo.extraEnv.RUSTC)
         -- everything else is as configured
-        H.eq(8, s.numThreads)
+        H.eq((require("config.ra_threads").for_cores()), s.numThreads)
         H.eq(true, s.cargo.targetDir)
         H.eq(true, s.completion.termSearch.enable)
         -- the shared defaults are not modified
