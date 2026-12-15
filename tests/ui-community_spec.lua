@@ -192,6 +192,51 @@ local function opts_of(name)
   return require("lazy.core.plugin").values(plugin, "opts", false)
 end
 
+-- Which tests start a language server. Every Rust file a test opens would start rust-analyzer (rustaceanvim's
+-- ftplugin), and a project of its own makes the running server load one more workspace and starts a bacon-ls,
+-- xyno-features and xyno-crates client next to it. On the Windows runner (4 cores) a server that reloads for an added
+-- workspace while Neovim starts more clients then went deaf now and then: its answers stopped arriving (requests
+-- pending for minutes, the server idle and waiting for input), the git of a snapshot never reported back, a new
+-- server never finished initialising (docs/KNOWN_ISSUES.md). So:
+--   * the tests that read the server's answers (hints, code lens, proc-macro report) use ONE crate, copied once:
+--     the first test starts the server, the others open the same project and find it running;
+--   * the tests that only need a Rust FILE (names in the tree, the winbar, a snapshot, the guard's state) switch the
+--     server off while they run, and do not start one at all.
+local shared_project
+
+--- Open src/main.rs of the one "basic" crate this file's server tests share. Returns dir, bufnr.
+local function open_shared_basic()
+  if not shared_project or vim.fn.isdirectory(shared_project) ~= 1 then
+    shared_project = H.fixture("basic", { git = true })
+  end
+  vim.cmd.cd(vim.fn.fnameescape(shared_project))
+  return shared_project, H.open(shared_project .. "/src/main.rs")
+end
+
+local auto_attach_saved
+
+--- Rust files opened from now until rust_server_on() (after every test, whatever happened) start no rust-analyzer.
+local function rust_server_off()
+  local server = require("rustaceanvim.config.internal").server
+  if auto_attach_saved == nil then
+    auto_attach_saved = server.auto_attach
+  end
+  server.auto_attach = false
+end
+
+local function rust_server_on()
+  if auto_attach_saved ~= nil then
+    require("rustaceanvim.config.internal").server.auto_attach = auto_attach_saved
+    auto_attach_saved = nil
+  end
+end
+after_each(rust_server_on)
+
+--- For a describe whose tests open Rust files without needing the server.
+local function no_rust_server()
+  before_each(rust_server_off)
+end
+
 --- Scratch window with `lines` and diagnostics `defs` ({line0, severity, message, code?, source?}),
 --- the diagnostic config of the real spec (nvim-lspconfig opts), everything shown.
 local function with_diagnostics(lines, defs)
@@ -515,7 +560,7 @@ describe("ui-community 1: per-kind inlay hints", function()
         end
         return buf
       end
-      local _, b = H.open_fixture("basic", "src/main.rs", { git = true })
+      local _, b = open_shared_basic()
       buf = b
       H.wait_lsp("rust-analyzer", buf)
       ui.apply_hints()
@@ -1713,7 +1758,7 @@ describe("ui round 2 (#9): ascii mode reaches the places that kept their glyphs"
         H.need_rust()
         -- the full-line Run | Debug lenses are optional (gutter icons are the default, config/gutter_run.lua)
         vim.g.xynovim_code_lens = "full"
-        local _, buf = H.open_fixture("basic", "src/main.rs", { git = true })
+        local _, buf = open_shared_basic()
         H.wait_lsp("rust-analyzer", buf)
         vim.cmd("XynoCodeLens full")
         vim.o.laststatus = 0
@@ -1865,6 +1910,7 @@ end)
 
 describe("ui round 2 (#14): error colour on the file tree and the tabs", function()
   before_each(clean_slate)
+  no_rust_server()
   local d, bad_buf
   local function setup_files()
     size(110, 30)
@@ -1978,6 +2024,7 @@ end)
 
 describe("ui round 2 (#15): opt-in winbar breadcrumbs", function()
   before_each(clean_slate)
+  no_rust_server()
   before_each(function()
     vim.o.showtabline = 0 -- bufferline may be loaded by an earlier test: keep row 1 for the winbar
   end)
@@ -2474,6 +2521,7 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
         "the loaded xyno-history.nvim has no panel (an install older than the lock: run `nvim --headless '+Lazy! restore' +qa`)"
       )
     end
+    rust_server_off() -- the panel needs files and git, not a language server (rust_server_on runs after the test)
     local root = H.fixture("basic", { git = true })
     vim.cmd.cd(vim.fn.fnameescape(root))
     vim.cmd("edit src/main.rs")
@@ -2531,7 +2579,7 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
       skip("this xyno-macros.nvim has no proc-macro status report")
     end
     H.need_rust()
-    local _, buf = H.open_fixture("basic", "src/main.rs", { git = true })
+    local _, buf = open_shared_basic()
     H.wait_lsp("rust-analyzer", buf)
     size(120, 40)
     vim.cmd("ProcMacroStatus")
@@ -2582,6 +2630,7 @@ describe("ui round 2: the real popups of the xyno plugins on the grid", function
       if type(guard) ~= "table" or type(guard.statusline) ~= "function" then
         skip("the loaded xyno-guard.nvim has no statusline component")
       end
+      rust_server_off() -- only the buffer's state is read
       local d = H.tmpdir()
       local saved = vim.env.CARGO_HOME
       vim.env.CARGO_HOME = d
