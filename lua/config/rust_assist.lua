@@ -140,7 +140,8 @@ function M.open_docs()
         return vim.notify("no documentation for the item under the cursor", vim.log.levels.INFO)
       end
       local loc = res["local"] ~= nil and res["local"] ~= vim.NIL and tostring(res["local"]) or nil
-      local url = (loc and vim.uv.fs_stat(vim.uri_to_fname(loc))) and loc
+      local to_fname = vim.uri and vim.uri.to_fname or vim.uri_to_fname -- vim.uri.* from 0.13
+      local url = (loc and vim.uv.fs_stat(to_fname(loc))) and loc
         or (res.web ~= vim.NIL and res.web and tostring(res.web))
       if url then
         require("rustaceanvim.config.internal").tools.open_url(url)
@@ -247,9 +248,22 @@ function M.move_item(direction)
   local client = ra.get_active_rustaceanvim_clients(0)[1]
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding or "utf-8")
   params.direction = direction
-  ra.buf_request(0, "experimental/moveItem", params, function(_, edits, ctx)
-    if not edits or #edits == 0 or not vim.api.nvim_buf_is_valid(ctx.bufnr) then
-      return
+  local asked_buf = vim.api.nvim_get_current_buf()
+  local asked = vim.api.nvim_buf_get_lines(asked_buf, 0, -1, false)
+  ra.buf_request(0, "experimental/moveItem", params, function(err, edits, ctx)
+    if err then
+      return vim.notify("move item: " .. tostring(err.message or err), vim.log.levels.WARN)
+    end
+    -- the edits are positions in the text the server was asked about, and carry no version
+    if
+      not vim.api.nvim_buf_is_valid(ctx.bufnr)
+      or (ctx.bufnr == asked_buf and not vim.deep_equal(asked, vim.api.nvim_buf_get_lines(asked_buf, 0, -1, false)))
+    then
+      return vim.notify("move item: the text changed while the server worked; press the key again", vim.log.levels.WARN)
+    end
+    if not edits or #edits == 0 then
+      -- the key did something: say why nothing moved
+      return vim.notify("Nothing to move " .. direction:lower() .. " here", vim.log.levels.INFO)
     end
     local cursor = { edits[1].range.start.line }
     local prev
@@ -277,6 +291,79 @@ function M.move_item(direction)
     end
     vim.lsp.util.apply_text_edits(edits, ctx.bufnr, client.offset_encoding or "utf-8")
     pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, cursor[1]), cursor[2] or 0 })
+  end)
+end
+
+--- <leader>rP: rustaceanvim sends the request and says nothing, ever.
+function M.rebuild_proc_macros()
+  vim.notify(
+    "Rebuilding proc macros ... (the statusline shows rust-analyzer busy until it is done)",
+    vim.log.levels.INFO
+  )
+  vim.cmd.RustLsp("rebuildProcMacros")
+end
+
+--- Derives rust-analyzer has no expansion for: they are compiler built-ins, not proc macros.
+local BUILTIN_DERIVES = {
+  Clone = true,
+  Copy = true,
+  Debug = true,
+  Default = true,
+  Eq = true,
+  Hash = true,
+  Ord = true,
+  PartialEq = true,
+  PartialOrd = true,
+}
+
+--- Whether the cursor is on a built-in derive name inside `#[derive(..)]`.
+function M.on_builtin_derive()
+  local line = vim.api.nvim_get_current_line()
+  local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  local from, to = line:find("#%[derive%b()%]")
+  if not from or col < from or col > to then
+    return false
+  end
+  local s, e = col, col
+  while s > 1 and line:sub(s - 1, s - 1):match("[%w_]") do
+    s = s - 1
+  end
+  while e <= #line and line:sub(e, e):match("[%w_]") do
+    e = e + 1
+  end
+  return BUILTIN_DERIVES[line:sub(s, e - 1)] == true
+end
+
+--- <leader>rm: rust-analyzer answers nothing for built-in derives and the like, and rustaceanvim then says
+--- "No macro under cursor!". :MacroExpand (xyno-macros.nvim) expands those through `cargo expand`.
+function M.expand_macro()
+  if vim.fn.exists(":MacroExpand") == 2 and M.on_builtin_derive() then
+    return vim.cmd("MacroExpand")
+  end
+  vim.cmd.RustLsp("expandMacro")
+end
+
+--- <leader>dr: before rust-analyzer has loaded the project its list of runnables is empty and rustaceanvim
+--- then does nothing at all.
+function M.debuggables()
+  local ra = require("rustaceanvim.rust_analyzer")
+  if not ra.get_active_rustaceanvim_clients(0)[1] then
+    return vim.cmd.RustLsp("debuggables") -- no client to ask first: rustaceanvim's own handling
+  end
+  local params = { textDocument = vim.lsp.util.make_text_document_params(), position = nil }
+  ra.buf_request(0, "experimental/runnables", params, function(err, result)
+    for _, r in ipairs(not err and result or {}) do
+      local args = r.args and r.args.cargoArgs
+      if args and args[1] ~= "check" then
+        return vim.cmd.RustLsp("debuggables")
+      end
+    end
+    vim.notify(
+      "Rust debuggables: none yet"
+        .. (err and (": " .. tostring(err.message or err)) or " (rust-analyzer may still be loading the project)")
+        .. ". Try again when the statusline says rust-analyzer is ready.",
+      vim.log.levels.WARN
+    )
   end)
 end
 
@@ -345,5 +432,42 @@ end
 
 --- How long organize_on_save waits for xyno-imports before it gives the buffer back.
 M.organize_timeout_ms = 20000
+
+--- The grouped usages view of the pinned xyno-rust.nvim, when it can count hidden groups (nil for an older one).
+local function usages_view()
+  local ok, nav = pcall(require, "xyno_rust.rust_nav")
+  return ok and nav.toggle_group and nav or nil
+end
+
+--- `gr` and the right-click "Find Usages": in a Rust buffer with rust-analyzer the grouped view (declaration,
+--- code, imports, tests, docs; a single usage is jumped to), elsewhere LazyVim's references picker.
+function M.references()
+  local nav = vim.bo.filetype == "rust"
+    and #vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" }) > 0
+    and usages_view()
+  if nav then
+    return nav.all_usages({ jump_single = true, declaration = true })
+  end
+  Snacks.picker.lsp_references()
+end
+
+--- <leader>rT: hide / show the usages in tests. rust-analyzer always returns them; the view counts them either
+--- way. (An older xyno-rust.nvim cannot hide them itself: then rust-analyzer is told to leave them out.)
+function M.toggle_test_usages()
+  local nav = usages_view()
+  if nav then
+    local hidden = nav.toggle_group("tests")
+    vim.notify("find usages: usages in tests are " .. (hidden and "hidden (still counted)" or "shown"))
+    return
+  end
+  local c = vim.lsp.get_clients({ bufnr = 0, name = "rust-analyzer" })[1]
+  if not c then
+    return
+  end
+  local refs = c.settings["rust-analyzer"].references
+  refs.excludeTests = not refs.excludeTests
+  c:notify("workspace/didChangeConfiguration", { settings = c.settings })
+  vim.notify("find usages: tests " .. (refs.excludeTests and "excluded" or "included"))
+end
 
 return M

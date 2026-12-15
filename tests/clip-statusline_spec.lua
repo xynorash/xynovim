@@ -13,12 +13,9 @@ end
 local function fake_tools()
   local dir = H.tmpdir()
   for _, t in ipairs({ "wl-copy", "wl-paste" }) do
-    local f = assert(io.open(dir .. "/" .. t, "w"))
-    f:write("#!/bin/sh\nexit 0\n")
-    f:close()
-    vim.fn.system({ "chmod", "+x", dir .. "/" .. t })
+    H.fake_program(dir, t, "exit 0", "")
   end
-  env("PATH", dir .. ":" .. vim.env.PATH)
+  env("PATH", dir .. (H.is_win and ";" or ":") .. vim.env.PATH)
 end
 
 describe("clipboard statusline hint", function()
@@ -45,7 +42,6 @@ describe("clipboard statusline hint", function()
   end)
 
   it("a local Wayland session with wl-copy / wl-paste does not warn that tmux drops OSC 52", function()
-    H.need_posix("fake wl-copy / wl-paste are sh scripts made executable with chmod, PATH is joined with ':'")
     fake_tools()
     env("WAYLAND_DISPLAY", "wayland-test")
     H.ok(clip.local_native())

@@ -8,7 +8,7 @@
 -- real checkout) gets throwaway specs, and test.sh is run against it. Runs are
 -- memoised, each `it` asserts one claim of the output. The hanging spec is
 -- killed after --timeout 30.
--- xyno-os: linux (runs scripts/test.sh, which needs GNU timeout and process groups)
+-- xyno-os: linux,macos (runs scripts/test.sh, a bash script with process groups)
 local H = require("xynotest.helpers")
 local harness = require("xynotest.harness")
 
@@ -52,19 +52,15 @@ local CLEAN =
 --- bash <script> [args...] with the clean environment; returns the sh() result
 local function bash(script, args, env, cwd)
   local cmd = vim.list_extend({}, CLEAN)
-  vim.list_extend(cmd, { "/usr/bin/bash", script })
+  vim.list_extend(cmd, { H.bash, script })
   vim.list_extend(cmd, args or {})
   return sh(cmd, { env = env, cwd = cwd or "/" })
 end
 
+--- running: ps knows it and it is not a zombie (ps, not /proc: macOS has none)
 local function alive(pid)
-  local f = io.open("/proc/" .. pid .. "/stat")
-  if not f then
-    return false
-  end
-  local s = f:read("*a")
-  f:close()
-  return s:match("%) (%a)") ~= "Z"
+  local state = vim.trim(vim.fn.system({ "ps", "-o", "stat=", "-p", tostring(pid) }))
+  return vim.v.shell_error == 0 and state ~= "" and state:sub(1, 1) ~= "Z"
 end
 
 local function wait_dead(pid)
@@ -229,7 +225,7 @@ local function run_a()
     local dump = H.tmpdir()
     local lock_before = read(fake .. "/lazy-lock.json")
     local obj_cmd = vim.list_extend({}, CLEAN)
-    vim.list_extend(obj_cmd, { "/usr/bin/bash", fake .. "/scripts/test.sh", "--timeout", "30" })
+    vim.list_extend(obj_cmd, { H.bash, fake .. "/scripts/test.sh", "--timeout", "30" })
     local obj = vim.system(obj_cmd, { text = true, cwd = "/", env = { XYNO_DUMP = dump, TEST_TIMEOUT = "33" } })
     local r = obj:wait(280000)
     r.pid = obj.pid
@@ -328,7 +324,7 @@ describe("scripts/test.sh option handling", function()
   it("--list prints every tests/*_spec.lua and runs nothing (works without nvim and plugins)", function()
     local empty = H.tmpdir()
     vim.fn.mkdir(empty .. "/bin", "p")
-    uv.fs_symlink("/usr/bin/dirname", empty .. "/bin/dirname")
+    uv.fs_symlink(vim.fn.exepath("dirname"), empty .. "/bin/dirname")
     local before = vim.fn.glob(vim.env.TMPDIR .. "/xynotest.*", false, true)
     local r = bash(script, { "--list" }, { PATH = empty .. "/bin", XDG_DATA_HOME = empty .. "/nodata" })
     H.eq(0, r.code, r.out)
@@ -402,7 +398,7 @@ describe("scripts/test.sh setup errors", function()
   it("exits 2 'nvim not found' when nvim is not on PATH", function()
     local d = H.tmpdir()
     vim.fn.mkdir(d .. "/bin", "p")
-    uv.fs_symlink("/usr/bin/dirname", d .. "/bin/dirname")
+    uv.fs_symlink(vim.fn.exepath("dirname"), d .. "/bin/dirname")
     local r = bash(script, { "smoke_spec" }, { PATH = d .. "/bin" })
     H.eq(2, r.code, r.out)
     H.match(r.stderr, "test.sh: nvim not found", true)
@@ -445,6 +441,47 @@ describe("scripts/test.sh full run (throwaway specs)", function()
     -- the hung nvim is really gone
     local pid = tonumber(vim.trim(read(r.dump .. "/hang.pid")))
     H.ok(pid)
+    H.ok(wait_dead(pid), "hung nvim " .. pid .. " still alive")
+  end)
+
+  it("without a timeout binary (a stock macOS) the script enforces the limit itself", function()
+    local fake = build_fake(false)
+    write(fake .. "/tests/a_hang_spec.lua", SPECS_A["a_hang_spec.lua"])
+    write(fake .. "/tests/d_pass_spec.lua", SPECS_A["d_pass_spec.lua"])
+    local bin = H.tmpdir()
+    for _, tool in ipairs({
+      "basename",
+      "cat",
+      "cmp",
+      "cp",
+      "date",
+      "dirname",
+      "env",
+      "grep",
+      "head",
+      "id",
+      "ln",
+      "mkdir",
+      "mktemp",
+      "nvim",
+      "readlink",
+      "rm",
+      "sed",
+      "sleep",
+      "tail",
+    }) do
+      local exe = vim.fn.exepath(tool)
+      H.ok(exe ~= "", tool .. " not on PATH")
+      assert(uv.fs_symlink(exe, bin .. "/" .. tool))
+    end
+    local dump = H.tmpdir()
+    local r = bash(fake .. "/scripts/test.sh", { "--timeout", "10" }, { PATH = bin, XYNO_DUMP = dump })
+    local got = rows(r.out)
+    H.eq(1, r.code, r.out)
+    H.eq("TIMEOUT", got["a_hang_spec.lua"] and got["a_hang_spec.lua"].status, r.out)
+    H.match(r.out, "(TIMEOUT, exit 124; last output)", true)
+    H.eq("PASS", got["d_pass_spec.lua"] and got["d_pass_spec.lua"].status, r.out)
+    local pid = H.ok(tonumber(vim.trim(read(dump .. "/hang.pid"))))
     H.ok(wait_dead(pid), "hung nvim " .. pid .. " still alive")
   end)
 
@@ -585,7 +622,9 @@ describe("scripts/test.sh full run (throwaway specs)", function()
     -- state written by the spec (shada, lsp.log location) is inside the work dir
     H.eq(1, d.shada, "shada was written in the temp state dir")
     H.eq(work .. "/state/nvim/", d.lsplog:sub(1, #work + 12))
-    H.eq(work .. "/tmp/", d.tmpdir:sub(1, #work + 5), "H.tmpdir() lives in the temp TMPDIR")
+    -- (H.tmpdir() answers one spelling: macOS /var is /private/var)
+    local tmpdir = H.os == "macos" and (d.tmpdir:gsub("^/private/var/", "/var/")) or d.tmpdir
+    H.eq(work .. "/tmp/", tmpdir:sub(1, #work + 5), "H.tmpdir() lives in the temp TMPDIR")
     local real_state = (vim.env.HOME or "") .. "/.local/state/nvim"
     H.not_ok(d.lsplog:sub(1, #real_state) == real_state)
   end)
@@ -1254,7 +1293,7 @@ it("does everything", function()
   result.proj_exists = vim.uv.fs_stat(result.proj) ~= nil
   result.dir_exists = vim.uv.fs_stat(d) ~= nil
   result.file_exists = vim.uv.fs_stat(f) ~= nil
-  result.job_alive = vim.uv.fs_stat("/proc/" .. job.pid) ~= nil
+  result.job_alive = vim.uv.kill(job.pid, 0) == 0
   if result.sock then
     result.tmux_after = vim.system({ "tmux", "-L", result.sock, "has-session" }):wait().code
   end
@@ -1697,10 +1736,15 @@ describe("README layout and path claims", function()
       env[k] = vim.env[k]
     end
     local r = vim
-      .system(
-        { vim.fn.exepath("nvim"), "--headless", "+checkhealth xynovim", "+w! " .. out, "+qa!" },
-        { env = env, clear_env = true, text = true }
-      )
+      .system({
+        vim.fn.exepath("nvim"),
+        "--headless",
+        "+checkhealth xynovim",
+        -- 0.13 fills the report asynchronously: write it only once it is complete
+        "+lua vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 50)",
+        "+w! " .. out,
+        "+qa!",
+      }, { env = env, clear_env = true, text = true })
       :wait(90000)
     H.eq(0, r.code, "child :checkhealth xynovim: " .. (r.stderr or ""))
     H.match(read(out), "xynovim", true)

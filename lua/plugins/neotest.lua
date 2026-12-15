@@ -25,7 +25,8 @@ return {
       },
       -- LazyVim opens Trouble's quickfix on a failed run; the results panel already lists the failures
       quickfix = { enabled = true, open = false },
-      status = { enabled = true, virtual_text = true, signs = true },
+      -- one mark per test: the gutter sign. LazyVim also prints the same icon at the end of the line
+      status = { enabled = true, virtual_text = false, signs = true },
       diagnostic = { enabled = true, severity = vim.diagnostic.severity.ERROR },
       floating = { border = "rounded", max_height = 0.6, max_width = 0.8 },
       consumers = {
@@ -35,7 +36,19 @@ return {
           require("config.workspace_trust").guard_neotest(client)
           return {}
         end,
+        -- ignored tests and build failures reported as such (config/neotest_results.lua)
+        xyno_results = function()
+          -- a merge of two spellings of one Windows path never ended (config/neotest_paths.lua)
+          require("config.neotest_paths").install()
+          require("config.neotest_results").install()
+          return {}
+        end,
         xyno_panel = function(client)
+          -- the test command and the statuses of rustaceanvim's adapter (config/test_adapter.lua)
+          local ok, adapter = pcall(require, "rustaceanvim.neotest")
+          if ok then
+            require("config.test_adapter").wrap(adapter)
+          end
           require("config.test_ui").consumer(client)
         end,
       },

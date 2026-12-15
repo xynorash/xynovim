@@ -5,7 +5,6 @@
 -- Facts about a FRESH startup (what is loaded, which messages appeared) come
 -- from child nvim processes (`child()`), because the runner's own editor is
 -- changed by the earlier tests. Everything else runs in the runner's nvim.
--- xyno-os: linux (the clipboard provider is Linux only)
 local H = require("xynotest.helpers")
 
 local repo = H.repo
@@ -89,7 +88,20 @@ local function xdg_env()
   for _, k in ipairs({ "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR" }) do
     env[k] = vim.env[k]
   end
+  env.XDG_DATA_HOME = env.XDG_DATA_HOME or vim.fs.dirname(vim.fn.stdpath("data"))
+  if H.is_win then -- a child with a cleared environment cannot start a program without these
+    for _, k in ipairs({ "SystemRoot", "PATHEXT", "COMSPEC", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP" }) do
+      env[k] = vim.env[k]
+    end
+  end
   return env
+end
+
+--- What the child's vim.g.clipboard must be in a tmux session: xyno-clipboard installs its provider on every
+--- platform there (the session may be watched from another machine; on macOS and Windows a local session keeps
+--- Neovim's own pbcopy / win32yank, the plugin's remote_spec). Needs the lock at that plugin version.
+local function tmux_provider()
+  return "XynoClipboard"
 end
 
 -- Facts of one fresh startup, computed once.
@@ -229,26 +241,47 @@ describe("PATH", function()
   local function path_of(env)
     return child("return { path = vim.env.PATH }", { env = env }).path
   end
+  local sep = H.is_win and ";" or ":"
+  --- `got` is `before` with `added` behind it. On Windows Neovim itself puts its own directory in between.
+  local function appended(before, added, got)
+    got = got:gsub("\\", "/")
+    before, added = before:gsub("\\", "/"), added:gsub("\\", "/")
+    if not H.is_win then
+      H.eq(before .. sep .. added, got)
+      return
+    end
+    local parts = vim.split(got, sep, { plain = true })
+    H.eq(before, got:sub(1, #before))
+    H.eq(added:lower(), parts[#parts]:lower())
+  end
 
   it("$CARGO_HOME/bin is appended when a non-login start lacks it, and not added twice", function()
-    local cargo_bin = vim.uv.fs_realpath(H.tmpdir()) .. "/cargo-home/bin"
+    local cargo_bin = vim.fs.normalize(vim.uv.fs_realpath(H.tmpdir())) .. "/cargo-home/bin"
     vim.fn.mkdir(cargo_bin, "p")
     local env = xdg_env()
     env.CARGO_HOME = vim.fs.dirname(cargo_bin)
-    env.PATH = "/usr/bin:/bin"
-    H.eq("/usr/bin:/bin:" .. cargo_bin, path_of(env))
-    env.PATH = cargo_bin .. ":/usr/bin"
-    H.eq(cargo_bin .. ":/usr/bin", path_of(env), "not added twice")
+    local start = H.is_win and vim.env.SystemRoot .. "\\System32" .. sep .. vim.env.SystemRoot or "/usr/bin:/bin"
+    env.PATH = start
+    appended(start, cargo_bin, path_of(env))
+    local rest = H.is_win and vim.env.SystemRoot or "/usr/bin"
+    env.PATH = cargo_bin .. sep .. rest
+    local n = 0
+    for _, d in ipairs(vim.split(path_of(env):gsub("\\", "/"), sep, { plain = true })) do
+      n = n + (d == cargo_bin and 1 or 0)
+    end
+    H.eq(1, n, "not added twice")
   end)
 
   it("~/.cargo/bin is appended when $CARGO_HOME is unset", function()
-    local home = vim.uv.fs_realpath(H.tmpdir())
+    local home = vim.fs.normalize(vim.uv.fs_realpath(H.tmpdir()))
     vim.fn.mkdir(home .. "/.cargo/bin", "p")
     local env = xdg_env()
     env.HOME = home
+    env.USERPROFILE = H.is_win and home or nil -- where Windows looks for "~"
     env.CARGO_HOME = "" -- empty counts as unset (lua/config/options.lua)
-    env.PATH = "/usr/bin:/bin"
-    H.eq("/usr/bin:/bin:" .. home .. "/.cargo/bin", path_of(env))
+    local start = H.is_win and vim.env.SystemRoot .. "\\System32" .. sep .. vim.env.SystemRoot or "/usr/bin:/bin"
+    env.PATH = start
+    appended(start, home .. "/.cargo/bin", path_of(env))
   end)
 end)
 
@@ -262,17 +295,19 @@ describe("config/lazy.lua", function()
       vim.fn.mkdir(dir .. "/bin", "p")
       vim.fn.mkdir(dir .. "/data", "p")
       local rec = dir .. "/git-args"
-      write(
-        dir .. "/bin/git",
-        table.concat(
-          { "#!/bin/sh", 'printf "%s\\n" "$@" > "' .. rec .. '"', "echo 'fatal: stub git refuses'", "exit 128", "" },
-          "\n"
-        )
+      H.fake_program(
+        dir .. "/bin",
+        "git",
+        'printf "%s\\n" "$@" > "' .. rec .. "\"\necho 'fatal: stub git refuses'\nexit 128",
+        ([[
+let args: Vec<String> = std::env::args().skip(1).collect();
+std::fs::write(%q, args.join("\n") + "\n").unwrap();
+println!("fatal: stub git refuses");
+std::process::exit(128);]]):format(rec)
       )
-      vim.uv.fs_chmod(dir .. "/bin/git", 493) -- 0755
       local env = xdg_env()
       env.XDG_DATA_HOME = dir .. "/data"
-      env.PATH = dir .. "/bin:" .. vim.env.PATH
+      env.PATH = dir .. "/bin" .. (H.is_win and ";" or ":") .. vim.env.PATH
       local r = vim
         .system({ vim.fn.exepath("nvim"), "--headless", "+qa" }, { text = true, env = env, cwd = dir })
         :wait(60000)
@@ -280,13 +315,16 @@ describe("config/lazy.lua", function()
       local out = (r.stdout or "") .. (r.stderr or "")
       H.match(out, "Failed to clone lazy.nvim", true)
       H.match(out, "fatal: stub git refuses", true)
+      -- (stdpath("data") ends in nvim-data on Windows, and the path may come with either slash)
+      local got = vim.fn.readfile(rec)
+      got[#got] = vim.fs.normalize(got[#got])
       H.eq({
         "clone",
         "--filter=blob:none",
         "--branch=stable",
         "https://github.com/folke/lazy.nvim.git",
-        dir .. "/data/nvim/lazy/lazy.nvim",
-      }, vim.fn.readfile(rec))
+        vim.fs.normalize(dir .. (H.is_win and "/data/nvim-data/lazy/lazy.nvim" or "/data/nvim/lazy/lazy.nvim")),
+      }, got)
     end
   )
 
@@ -298,7 +336,10 @@ describe("config/lazy.lua", function()
     H.match(src, "Failed to clone lazy.nvim", true)
     H.match(src, "os.exit(1)", true)
     -- and the running instance really has lazy.nvim there on the rtp
-    H.has(vim.opt.rtp:get(), vim.fn.stdpath("data") .. "/lazy/lazy.nvim")
+    H.has(
+      vim.tbl_map(vim.fs.normalize, vim.opt.rtp:get()),
+      vim.fs.normalize(vim.fn.stdpath("data") .. "/lazy/lazy.nvim")
+    )
   end)
 
   it("uses LazyVim + import lazyvim.plugins and import plugins as the spec", function()
@@ -323,8 +364,11 @@ describe("config/lazy.lua", function()
     H.eq(false, Config.options.rocks.enabled)
     local r = child([[
       vim.cmd("checkhealth lazy")
-      return { lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+      -- Neovim 0.13 fills the report asynchronously: wait for the finished buffer
+      local done = vim.wait(30000, function() return vim.bo.filetype == "checkhealth" end, 50)
+      return { done = done, lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
     ]])
+    H.ok(r.done, "the :checkhealth lazy report finished")
     local text = table.concat(r.lines, "\n")
     H.match(text, "lazy", true)
     for _, l in ipairs(r.lines) do
@@ -353,7 +397,10 @@ describe("config/lazy.lua", function()
 
   it("an unwritable XDG_CACHE_HOME turns lazy's module cache off instead of aborting init.lua (E739)", function()
     local env = xdg_env()
-    env.XDG_CACHE_HOME = "/proc/xyno-unwritable-cache"
+    -- a directory below a plain file cannot be made on any platform (/proc exists on Linux only)
+    local blocker = H.tmpdir() .. "/file"
+    write(blocker, "")
+    env.XDG_CACHE_HOME = blocker .. "/cache"
     local r = child(
       [[
       return {
@@ -409,6 +456,24 @@ end)
 
 -- ------------------------------------------------------------ 10 - 13 options
 
+describe("Neovim 0.13 deprecations", function()
+  it("lua/ and plugin/ call no vim.uri_* helper directly (renamed to vim.uri.* in 0.13)", function()
+    local bad = {}
+    for _, dir in ipairs({ "lua", "plugin" }) do
+      for _, f in ipairs((vim.fn.globpath(H.repo .. "/" .. dir, "**/*.lua", false, true))) do
+        local n = 0
+        for _, l in ipairs(vim.fn.readfile(f)) do
+          n = n + 1
+          if l:find("vim%.uri_[a-z_]+%(") then
+            bad[#bad + 1] = ("%s:%d %s"):format(f:sub(#H.repo + 2), n, vim.trim(l))
+          end
+        end
+      end
+    end
+    H.eq({}, bad)
+  end)
+end)
+
 describe("config/options.lua (field-test fixes)", function()
   it("hides nextest's progress bar (neotest's pty output) and keeps the navic breadcrumb", function()
     H.eq("1", vim.env.NEXTEST_HIDE_PROGRESS_BAR)
@@ -439,8 +504,11 @@ describe("config/options.lua (field-test fixes)", function()
 end)
 
 describe("config/options.lua", function()
-  it("relativenumber off, autoformat off, rounded borders, pumblend 0", function()
-    H.eq(false, vim.o.relativenumber)
+  it("global relativenumber off, line numbers module wired, autoformat off, rounded borders, pumblend 0", function()
+    -- relative numbers are set per code window by config/line_numbers.lua (tests/line-numbers_spec.lua)
+    H.eq(false, vim.go.relativenumber)
+    H.eq(require("config.line_numbers").STATUSCOLUMN, vim.go.statuscolumn)
+    H.eq(2, vim.fn.exists(":XynoLineNumbers"))
     H.eq(false, vim.g.autoformat)
     H.eq("rounded", vim.o.winborder)
     H.eq(0, vim.o.pumblend)
@@ -1096,10 +1164,12 @@ describe("clipboard through xyno-clipboard.nvim (plugins/xyno-clipboard.lua)", f
     env.PATH = vim.env.PATH
     env.TMUX = "/tmp/fake-tmux,1,0"
     local res = child([[ return { clip = vim.g.clipboard and vim.g.clipboard.name } ]], { env = env, clear_env = true })
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 
   it("vim.g.xynovim_remote_clipboard_osc52 = false still suppresses the OSC52 emit at run time", function()
+    -- on every platform: macOS and Windows install the provider too in a remote session (the plugin's
+    -- remote_spec), so the switch has an emit to suppress there as well
     local saved = {
       g = vim.g.clipboard,
       flag = vim.g.xynovim_remote_clipboard_osc52,
@@ -1161,7 +1231,7 @@ describe("clean startup in unusual environments", function()
       { env = env, clear_env = true }
     )
     check(res)
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 
   it("with an empty environment (only HOME and the XDG dirs)", function()
@@ -1171,20 +1241,29 @@ describe("clean startup in unusual environments", function()
 
   it("with a PATH holding only nvim, git and timeout, and no WAYLAND_DISPLAY", function()
     local bin = H.tmpdir()
-    for _, tool in ipairs({ "nvim", "git", "timeout" }) do
-      local exe = vim.fn.exepath(tool)
-      H.ok(exe ~= "", tool .. " not on PATH")
-      vim.uv.fs_symlink(exe, bin .. "/" .. tool)
-    end
     local env = xdg_env()
-    env.PATH = bin
+    local nvim
+    if H.is_win then
+      -- no symlinks without privileges, and the DLLs sit next to the programs: their own directories
+      env.PATH = vim.fs.dirname(vim.fn.exepath("nvim")) .. ";" .. vim.fs.dirname(vim.fn.exepath("git"))
+      nvim = vim.fn.exepath("nvim")
+    else
+      -- (a stock macOS has no `timeout`; nothing here needs it)
+      for _, tool in ipairs(H.os == "linux" and { "nvim", "git", "timeout" } or { "nvim", "git" }) do
+        local exe = vim.fn.exepath(tool)
+        H.ok(exe ~= "", tool .. " not on PATH")
+        vim.uv.fs_symlink(exe, bin .. "/" .. tool)
+      end
+      env.PATH = bin
+      nvim = bin .. "/nvim"
+    end
     env.TMUX = "/tmp/fake-tmux,1,0"
     local res = child(
       [[ return { messages = vim.api.nvim_exec2("messages", { output = true }).output, errmsg = vim.v.errmsg,
         clip = vim.g.clipboard and vim.g.clipboard.name } ]],
-      { env = env, clear_env = true, cmd = bin .. "/nvim" }
+      { env = env, clear_env = true, cmd = nvim }
     )
     check(res)
-    H.eq("XynoClipboard", res.clip)
+    H.eq(tmux_provider(), res.clip)
   end)
 end)

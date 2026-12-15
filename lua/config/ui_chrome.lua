@@ -201,11 +201,20 @@ end
 
 -- File tree: error colour (item 14) ----------------------------------------------------------------
 
---- neo-tree `components.name` for the filesystem source: the stock name, in `XynoTreeError` when the
+--- neo-tree `components.name` for the filesystem source: the stock name (the root by its folder name), in
+--- `XynoTreeError` when the
 --- file (or, for a folder, anything below it) has an ERROR diagnostic. Warnings do not colour a name
 --- (the right-hand `diagnostics` component, errors only, stays as it is).
 function M.tree_name(config, node, state)
   local result = require("neo-tree.sources.common.components").name(config, node, state)
+  -- the first row names the project folder, not the whole path to it (cut off in a narrow tree)
+  if node:get_depth() == 1 and node.type == "directory" then
+    local path = node:get_id()
+    local base = vim.fs.basename(path)
+    if base ~= "" and vim.fs.normalize(path) ~= vim.fs.normalize(vim.uv.os_homedir() or "") then
+      result.text = base .. result.text:sub(#node.name + 1)
+    end
+  end
   local diag = state.diagnostics_lookup
   if diag then
     local ok, utils = pcall(require, "neo-tree.utils")

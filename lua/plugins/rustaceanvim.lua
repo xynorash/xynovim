@@ -18,6 +18,19 @@ return {
           vim.g.xynovim_very_lazy_done = true
         end,
       })
+      -- debugged tests run in their package directory, the Run codelens keeps the project's nextest settings
+      -- (config/test_adapter.lua): before the first codelens of a session
+      vim.api.nvim_create_autocmd("LspAttach", {
+        group = vim.api.nvim_create_augroup("xynovim_test_runnables", { clear = true }),
+        callback = function(ev)
+          local client = vim.lsp.get_client_by_id(ev.data.client_id)
+          if client and client.name == "rust-analyzer" then
+            vim.schedule(function()
+              require("config.test_adapter").wrap_rustaceanvim()
+            end)
+          end
+        end,
+      })
       -- rustaceanvim's workspaceSymbol prompt (<leader>rw / rW) calls
       -- vim.npcall, which moved to vim.F.npcall in nvim 0.12.
       vim.npcall = vim.npcall or vim.F.npcall
@@ -29,6 +42,21 @@ return {
       vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim or {}, {
         dap = { autoload_configurations = false },
       })
+      -- On Windows LazyVim's adapter names a liblldb that does not exist (config/codelldb.lua). Its value
+      -- gives way to one set here.
+      local lldb_exe, lldb_dll = require("config.codelldb").windows()
+      if lldb_exe then
+        vim.g.rustaceanvim = vim.tbl_deep_extend("force", vim.g.rustaceanvim, {
+          dap = {
+            adapter = {
+              type = "server",
+              host = "127.0.0.1",
+              port = "${port}",
+              executable = { command = lldb_exe, args = { "--liblldb", lldb_dll, "--port", "${port}" } },
+            },
+          },
+        })
+      end
       -- rustaceanvim's toast for an unhealthy server says "Failed to load workspaces" and nothing else (and
       -- "Failed to discover workspace" for every lone .rs file). xyno_rust.lsp_status.explain asks cargo
       -- what is wrong (a TOML parse error with its line, a bad feature) and says that instead; the toast is
@@ -63,8 +91,11 @@ return {
         -- the user exported is kept. Only this server: cargo / rustc / other servers are untouched.
         cmd_env = { MALLOC_ARENA_MAX = vim.env.MALLOC_ARENA_MAX or "2" },
         -- A crashed server is restarted (xyno_rust.rust_restart).
-        on_exit = function(...)
-          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(...)
+        on_exit = function(code, signal, client_id)
+          if require("config.ra_standalone").retired[client_id] then
+            return -- replaced by a standalone server that knows more files
+          end
+          return require("xyno_rust.rust_restart").on_exit("rust-analyzer")(code, signal, client_id)
         end,
         -- Layer the per-project Cargo context (:RustContext) over the defaults.
         settings = function(root, default_settings)
@@ -74,7 +105,8 @@ return {
           )
           -- nowait: this runs inside rustaceanvim's start, itself often inside another cargo.locate() wait
           local ctx = require("xyno_rust.rust_context")
-          local cargo = ctx.ra_cargo(ctx.get(ctx.root(root and (root .. "/x"), { nowait = true })))
+          local guard = require("config.rust_context_guard")
+          local cargo = ctx.ra_cargo(guard.get(ctx.root(root and (root .. "/x"), { nowait = true })))
           if cargo then
             local ra = settings["rust-analyzer"]
             ra.cargo = vim.tbl_extend("force", ra.cargo or {}, cargo)
@@ -88,10 +120,14 @@ return {
           end
           -- Restricted mode (config/workspace_trust.lua): in a workspace nobody trusted, no build
           -- scripts, no proc macros, no cargo check; trusted workspaces keep the settings above as is.
-          return require("config.workspace_trust").settings_for(
+          settings = require("config.workspace_trust").settings_for(
             ctx.root(root and (root .. "/x"), { nowait = true }),
             settings
           )
+          -- rustaceanvim would now add this workspace to any running server, whose settings are another
+          -- workspace's: only to one with these same settings (config/ra_workspaces.lua)
+          require("config.ra_workspaces").expect(root, settings)
+          return settings
         end,
         default_settings = {
           ["rust-analyzer"] = {
@@ -111,6 +147,10 @@ return {
             -- scripts, proc-macros) so they never contend for the build-dir
             -- file lock with terminal `cargo run`/`cargo test`.
             cargo = { targetDir = true },
+            -- rust-analyzer watches the files itself. LazyVim's rust extra asks for the editor's watcher,
+            -- which Neovim offers on macOS and Windows and which also reports what is below target/: every
+            -- shadow bacon-ls made there (the first edit of a session) reloaded and reindexed the workspace.
+            files = { watcher = "server" },
             -- Inline type/lifetime annotations (inspired by JetBrains' inlay hints).
             inlayHints = {
               closureReturnTypeHints = { enable = "with_block" },
@@ -197,14 +237,16 @@ return {
                 },
               },
             },
-            -- Find usages (`gr`, call hierarchy): drop `use` lines and test
-            -- code. Toggle tests back in live with <leader>rT (keymaps.lua).
-            references = { excludeImports = true, excludeTests = true },
+            -- Find usages (`gr`, <leader>rU, call hierarchy) drop nothing: `use` lines and test code are
+            -- references too. The grouped view (xyno_rust.rust_nav) labels them, counts them and can hide them
+            -- (<leader>rT hides tests; <a-x> / <a-o> in the picker).
+            references = { excludeImports = false, excludeTests = false },
             -- Resource budget (16 cores / 15 GiB box): cap the main loop and
             -- the startup cache priming instead of "all cores". Do NOT turn
             -- procMacro.attributes off: it breaks tokio::main / axum.
-            numThreads = 8,
-            cachePriming = { numThreads = 4 },
+            -- (a smaller machine gets fewer threads: config/ra_threads.lua)
+            numThreads = (require("config.ra_threads").for_cores()),
+            cachePriming = { numThreads = select(2, require("config.ra_threads").for_cores()) },
           },
         },
       },
@@ -216,6 +258,15 @@ return {
     "mrcjkb/rustaceanvim",
     opts = function(_, opts)
       -- runs when rustaceanvim loads, before its ftplugin creates the client (see the comment on top)
+      require("config.ra_toolchain").install() -- first: the wrappers nest
+      require("config.ra_standalone").install()
+      opts.server = opts.server or {}
+      opts.server.reuse_client = function(client, config)
+        return require("config.ra_standalone").reuse_client(client, config)
+      end
+      opts.server.before_init = function(params, config)
+        require("config.ra_standalone").before_init(params, config)
+      end
       local dir = vim.fn.stdpath("data") .. "/lazy/nvim-dap"
       if not package.loaded["dap"] and vim.uv.fs_stat(dir) then
         vim.opt.rtp:append(dir)

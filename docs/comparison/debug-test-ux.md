@@ -31,7 +31,7 @@ All "real" rows ran against a real codelldb (Mason, `codelldb` in `~/.local/shar
 | Exception breakpoints incl. panics | `breakpoint set -n rust_panic` in initCommands | unchanged, plus the menu. **codelldb advertises exactly one filter, `rust_panic`** [m]; no `cpp_throw` / `cpp_catch` in this version. | real session |
 | Stepping | LazyVim keys | unchanged | step over and step out asserted; step into not tested |
 | Call stack | all frames incl. `lang_start`, `catch_unwind`, `FnOnce::call_once` | runtime frames marked `subtle`: nvim-dap-ui's stacks element hides those (its `t` shows them again), `dap.up/down` still walk all | real session (frames and hints), screenshot (stack shows `work`, `main`) |
-| Async / tokio | nothing | closures and async frames named `<closure>`, `<async fn>`, `<async block>`; one notice per session when stopped in async code saying what the frames mean | unit test on synthetic frames **only**: no tokio program was debugged. A DAP adapter cannot list tasks; tokio-console does. |
+| Async / tokio | nothing | closures and async frames named `<closure>`, `<async fn>`, `<async block>`; one notice per session when stopped in async code saying what the frames mean | unit test on synthetic frames **only**: no tokio program was debugged. A DAP adapter cannot list tasks; tokio-console does. **Superseded 2026-12-13**: `:AsyncTasks` / `<leader>dT` lists every task with its await chain from inside the debugger, on real codelldb sessions (`tests/debug-async_spec.lua`). |
 | Debugging tests | `<leader>td` (LazyVim) | `<leader>td` through neotest's `dap` strategy: stops at the breakpoint inside the test with its locals, same formatters / previews in the launch | real: neotest + rustaceanvim + codelldb, stops in `add` with `a=2`, `b=3` |
 
 ### Against the baseline (honest status)
@@ -41,7 +41,19 @@ All "real" rows ran against a real codelldb (Mason, `codelldb` in `~/.local/shar
 - **Zed hover tree**: xynovim has an equivalent float (type, value, children); Zed's UI was not seen. Row 2 of gaps-and-plan named PR 53198 as the comparison; I did not open it again.
 - **Popular Neovim configs**: nvim-dap-ui defaults show the same stock summaries; LazyVim, AstroNvim and NvChad were not re-run this pass.
 
-Not done: disassembly view (nvim-dap-ui #309, upstream has none); other tasks / threads view for async; step into asserted; `K` pressed through a real key (the map and the function are tested separately).
+Not done at the time of that pass: disassembly view (nvim-dap-ui #309, upstream has none), an async task view, step into asserted (all three added since, below); `K` pressed through a real key (the map and the function are tested separately).
+
+## Debugger, second pass (2026-12-13)
+
+Real codelldb sessions on Linux (Neovim 0.13.0 and 0.12.5). No other IDE or config was run in this pass, so no row below claims anything about them beyond that the step keys are the ones VS Code documents and the `F7` / `F8` pair is JetBrains'.
+
+| Area | Now | Proof |
+| --- | --- | --- |
+| Step keys and step bar | `F5` `F9` `F10` `F11` `Shift-F11` `Shift-F5`, `F6` pause, `Ctrl-Shift-F5` restart, `F7` / `F8` / `Shift-F8`; while a session lives the window showing the frame has a clickable bar with the state and every control with its key | `tests/dap-controls_spec.lua`; [narrow-93-debug.png](screenshots/debug-test/narrow-93-debug.png). The function keys were fed to Neovim, not pressed in a terminal; the bar was not clicked with a mouse |
+| Type names | Rust's on every surface (`u16`, `usize`, `&u16`, `Box<u32>`), read from the program's DWARF; `vim.g.xynovim_dap_full_types = true` keeps the adapter's | `tests/debug-types_spec.lua` |
+| Below 120 columns | variables plus one tabbed pane (stack, watches, breakpoints, console, REPL); names wrap between words; the console tab opens when the program ends; resizing across the threshold switches layout | `tests/layout-narrow_spec.lua`, screenshot above at 93 columns |
+| Memory and disassembly | `<leader>dm` / `:Memory`, `<leader>dA` / `:Disassembly` over DAP `readMemory` / `disassemble`; instruction stepping and instruction breakpoints | `tests/dap-memory_spec.lua`; [disassembly-narrow.png](screenshots/debug-test/disassembly-narrow.png) |
+| Test results | one duration in the header, one status mark per test | `tests/test-ui_spec.lua`, `tests/test-ui-neotest_spec.lua` |
 
 ## Tests
 
@@ -56,18 +68,35 @@ Real runs: `tests/test-ui-neotest_spec.lua` (neotest + rustaceanvim + `cargo tes
 | Watch mode | neotest's `<leader>tw` (unchanged); auto-save already re-emits `BufWritePost` for it | not re-tested in this pass |
 | Doc-tests | `<leader>tE` runs `cargo test --doc --workspace` (with the `:RustContext` flags) into the same panel, location taken from the `(line N)` in the name; `<leader>tD` keeps the terminal run | real run; [test-doctests.png](screenshots/debug-test/test-doctests.png) |
 | Coverage gutter and summary | gutter as before; `<leader>tc` now notifies the total and the three least covered files and puts the total in the panel header; `<leader>tG` summary as before | real `<leader>tc` (cargo-llvm-cov) in the Ghostty session: "coverage 90.0% of 20 lines", [coverage.png](screenshots/debug-test/coverage.png); lcov parsing on a real report |
-| nextest profiles | `<leader>tP` lists the profiles of `.config/nextest.toml` and sets `NEXTEST_PROFILE` ([documented](https://nexte.st/docs/configuration/env-vars/)); the panel shows the profile | profile listing and parsing tested; **nextest was not run: `cargo-nextest` is not installed here**. The nextest parser is tested on a sample I wrote from memory of nextest's output format, not on a real run, so it may not match every nextest version. |
-| Timing | wall time per run; per-test time from nextest status lines (`PASS [ 0.004s ]`); libtest prints no per-test time on stable, so none is shown for `cargo test` | parser spec; no live nextest |
+| nextest profiles | `<leader>tP` lists the profiles of `.config/nextest.toml` and sets `NEXTEST_PROFILE` ([documented](https://nexte.st/docs/configuration/env-vars/)); the panel shows the profile nextest says it used | 2026-12-13, cargo-nextest 0.9.152: real runs through neotest (`tests/test-nextest_spec.lua`). Before that day the stock adapter passed its own `--profile` / `--config-file`, so the picked profile and the project's nextest settings were ignored; `lua/config/test_adapter.lua` builds the command now. |
+| Timing | wall time per run; per-test time from nextest status lines (`PASS [ 0.004s ]`); libtest prints no per-test time on stable, so none is shown for `cargo test` | parser spec on captured nextest output; live in `tests/test-nextest_spec.lua` |
 | What neotest's adapter captures | `--nocapture` output with OSC / CR / ANSI and no per-test sections: the parser strips terminal sequences, attributes `thread 'x' panicked` blocks to the test, tolerates "test x ... " split by another thread's print | parser spec on the real capture (`neotest-nocapture.txt`) |
 
 ### Against the baseline
 
-- **RustRover**: it has a test tool window with a tree and per-test output (not re-viewed this pass); the nexte.st page [pc] states it cannot debug tests with the nextest environment set. xynovim debugs a test through the same `cargo test` runner (verified) and has no statement either way for nextest: debugging with `NEXTEST` set was **not verified** (no nextest here). Not claimed.
+- **RustRover**: it has a test tool window with a tree and per-test output (not re-viewed this pass); the nexte.st page [pc] states it cannot debug tests with the nextest environment set. xynovim debugs the test binary `cargo test` builds (verified 2026-12-13 with cargo-nextest installed: breakpoint, locals, package directory, `NEXTEST=1` set). It does not run under the nextest runner either, so nextest setup scripts do not run there: no advantage over RustRover is claimed.
 - **VS Code / Zed**: not run. Zed generates debug tasks from tests [pc]; xynovim's debug-a-test works (verified).
 - **Neovim configs**: neotest's own summary and output panel are what they ship; the additions here are not in LazyVim's test extra.
 
-Not done: per-test timing for plain `cargo test`; test output of a *passing* test (cargo captures it unless `--nocapture`, which the adapter does pass, but prints from parallel tests interleave and cannot be attributed); live nextest; watch mode retest; a flaky first neotest run (discovery of the file's tests can take longer than a run started right after rust-analyzer attaches finds: the spec waits for "RA ready" and retries).
+Not done: per-test timing for plain `cargo test`; test output of a *passing* test (cargo captures it unless `--nocapture`, which the adapter does pass, but prints from parallel tests interleave and cannot be attributed); watch mode retest; a flaky first neotest run (discovery of the file's tests can take longer than a run started right after rust-analyzer attaches finds: the spec waits for "RA ready" and retries).
 
 ## Screenshots
 
 Real pixels: Ghostty 1.4.0 as an X11 window (`GDK_BACKEND=x11`, fullscreen 1920x1080, JetBrainsMono Nerd Font 13) with this checkout as the config (`XDG_CONFIG_HOME` symlink, state and cache in a scratch dir), driven with `nvim --listen` and `--remote-expr`, captured with ImageMagick `import -window`. The crates are copies of `tests/fixtures/debug-values` and `failing-tests`. Not pixel-compared with any other tool.
+
+## Test runner UI, compared again (2026-12-13, after cargo-nextest was run for real)
+
+From the vendors' documentation only ([IntelliJ test runner tab](https://www.jetbrains.com/help/idea/test-runner-tab.html), which RustRover shares; [VS Code testing](https://code.visualstudio.com/docs/debugtest/testing)); neither IDE's test UI was run.
+
+| What they show | xynovim |
+| --- | --- |
+| tree with status per test, filled while running | neotest summary `<leader>ts` and gutter signs, marked live; the panel groups by test binary when the run ends |
+| run / debug one test from the tree and the gutter | `<leader>tr` / `<leader>td`, codelens, `t` / `d` in the panel, neotest's summary keys |
+| rerun failed, run again, stop | `r` / `<leader>tf`, `R`, `<leader>tS` |
+| show passed, sort by duration, durations, suite totals | `p`, `s`, per test and per binary |
+| diff of an equality assert | inline in the panel |
+| next failure, open source at the failure | `]f` / `[f`, `<CR>`, inline diagnostics |
+| history of runs | `H` (last ten, this session only) |
+| coverage with the run's results | `<leader>tc` |
+
+Not there: exporting or importing results (only the raw log, `o`), sorting by name or declaration order, a separate "show ignored" switch, filtering by status other than passed (use `/` in the panel), rerunning the not-yet-started tests of a stopped run with "rerun failed", a progress view in the panel itself while a run is going. neotest's watch (`<leader>tw`) was not re-tested.

@@ -26,8 +26,17 @@ if vim.uv.fs_stat(cargo_bin) then
   end
 end
 
+-- Line numbers: absolute and relative side by side in code windows (lua/config/line_numbers.lua,
+-- :XynoLineNumbers, vim.g.xynovim_line_numbers). The global 'relativenumber' stays off: the module sets it
+-- per code window, so special windows keep their look. It also wraps LazyVim's 'statuscolumn' (set just before).
 vim.opt.relativenumber = false
+require("config.line_numbers").setup()
 vim.g.autoformat = false
+
+-- Your own `vim.g.xynovim_*` go above this line: the choices saved from :XynoSettings are applied here (before
+-- the modules below read them) and win over them until `d` in that screen removes them.
+require("config.settings").apply_saved()
+require("config.settings").setup()
 
 -- Floats (hover, signature help, diagnostics, completion docs) get a rounded
 -- border: with a solid NormalFloat and a transparent editor they had no edge.
@@ -77,3 +86,6 @@ require("config.rainbow_boot").setup()
 
 -- Right-click menu, Neovide, opt-in colourblind palette.
 require("config.ux").setup()
+
+-- a restarted bacon-ls must hear about unsaved text again
+require("config.clippy_resync").setup()

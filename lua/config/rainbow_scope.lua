@@ -5,13 +5,10 @@
 --   Alt+right-click   "Restrain Scope Highlighting": everything outside the pair is dimmed.
 -- ESC (or any key, `scope.any_key`) clears it. Both are one-shot: nothing follows the cursor.
 --
--- The plugin draws a BOXED effect (a rectangle outline) around the range. A terminal cell grid has no outline
--- attribute; `scope.box = "outline"` (default) builds the closest thing from what Neovim has: a top and a
--- bottom border as virtual lines above and below the scope, the side edges as overlay virtual text on the
--- blank cells left of the leftmost text and right of the longest line, the two brackets drawn inverted (rainbow
--- colour as background). Limits, stated: the borders are extra screen lines while it is shown (the text below
--- moves down by one line each, back on clearing); no side edge when the code starts in column 0 or the window
--- is scrolled sideways; clipped to the window width. "inverse" draws only the two brackets inverted,
+-- The plugin draws a BOXED effect (a rectangle outline) around the range. `scope.box = "outline"` (default)
+-- draws it on the cell edges (lua/config/rainbow_box.lua: underline / overline above and below, thin bars at
+-- the sides in blank cells only), without adding a line, shifting a column or covering a character, and draws
+-- the two brackets inverted (rainbow colour as background). "inverse" draws only the two brackets inverted,
 -- "underline" underlines them, "none" neither.
 --
 -- Debugger: the plugin's rule "respect the Execution Point colour" is kept: the tint is not painted on a line
@@ -39,6 +36,7 @@ function M.clear()
   if not active then
     return false
   end
+  require("config.rainbow_box").clear()
   if api.nvim_buf_is_valid(active.buf) then
     api.nvim_buf_clear_namespace(active.buf, sns, 0, -1)
   end
@@ -167,71 +165,31 @@ local function stopped_rows(buf)
 end
 M._stopped_rows = stopped_rows
 
-local function dwidth(s)
-  return vim.fn.strdisplaywidth(s)
+--- The window that gets the box: the current one when it shows `buf`, else the first that does.
+local function box_window(buf)
+  local cur = api.nvim_get_current_win()
+  if api.nvim_win_get_buf(cur) == buf then
+    return cur
+  end
+  local w = vim.fn.bufwinid(buf)
+  return w ~= -1 and w or nil
 end
 
---- Draw the box of `pair` (see the header): returns nothing, marks go through `mark`.
-local function outline(buf, pair, mark, prio)
-  local win = vim.fn.bufwinid(buf)
-  if win == -1 then
+--- Draw the box of `pair` (lua/config/rainbow_box.lua), following the brackets through edits.
+local function outline(buf, pair, open_mark, close_mark, prio)
+  local win = box_window(buf)
+  local hl = api.nvim_get_hl(0, { name = pair.group, link = false })
+  if not win or not hl.fg then
     return
   end
-  local info = vim.fn.getwininfo(win)[1]
-  if info.leftcol and info.leftcol > 0 then
-    return -- window-relative columns would not line up
-  end
-  local avail = info.width - info.textoff
-  local orow, crow = pair.o[1], pair.c[3]
-  local lines = api.nvim_buf_get_lines(buf, orow, crow + 1, false)
-  local hl = pair.group
-  local L, R, sides
-  if orow == crow then
-    local line = lines[1] or ""
-    L = dwidth(line:sub(1, pair.o[2]))
-    R = dwidth(line:sub(1, pair.c[4])) - 1
-    sides = false
-  else
-    local minindent, maxw = math.huge, 0
-    for _, line in ipairs(lines) do
-      local trimmed = line:gsub("%s+$", "")
-      if trimmed ~= "" then
-        local indent = dwidth(line:match("^%s*"))
-        minindent = math.min(minindent, indent)
-        maxw = math.max(maxw, dwidth(trimmed))
-      end
-    end
-    if minindent == math.huge then
-      return
-    end
-    sides = minindent > 0
-    L = sides and minindent - 1 or 0
-    R = math.max(maxw, L + 2)
-  end
-  if R - L < 1 then
-    return
-  end
-  R = math.min(R, avail - 1)
-  if R - L < 1 then
-    return
-  end
-  local function border(l, r)
-    return { { string.rep(" ", L) .. l .. string.rep("─", R - L - 1) .. r, hl } }
-  end
-  mark(orow, 0, { virt_lines = { border("╭", "╮") }, virt_lines_above = true, priority = prio })
-  mark(crow, 0, { virt_lines = { border("╰", "╯") }, priority = prio })
-  if sides then
-    for row = orow, crow do
-      mark(row, 0, { virt_text = { { "│", hl } }, virt_text_pos = "overlay", virt_text_win_col = L, priority = prio })
-      if R < avail then
-        mark(
-          row,
-          0,
-          { virt_text = { { "│", hl } }, virt_text_pos = "overlay", virt_text_win_col = R, priority = prio }
-        )
-      end
+  local function range()
+    local o = api.nvim_buf_get_extmark_by_id(buf, sns, open_mark, {})
+    local c = api.nvim_buf_get_extmark_by_id(buf, sns, close_mark, {})
+    if o[1] and c[1] and c[1] >= o[1] then
+      return o[1], c[1]
     end
   end
+  require("config.rainbow_box").show(win, ("#%06x"):format(hl.fg), range, prio)
 end
 
 --- Highlight (mode "scope") or restrain ("restrain") the pair around (row, col) of `buf`.
@@ -249,17 +207,41 @@ function M.show(mode, buf, row, col)
   M.clear()
   local o = rb.opts()
   local prio = o.priority
+  local active_box
   local function mark(r, c, opts)
     opts.strict = false
-    pcall(api.nvim_buf_set_extmark, buf, sns, r, c, opts)
+    local ok, id = pcall(api.nvim_buf_set_extmark, buf, sns, r, c, opts)
+    return ok and id or nil
   end
   if mode == "scope" then
     -- the tint, split around rows that carry the debugger's Execution Point
     local tint = "XynoRainbowScope" .. pair.index
     local stopped = stopped_rows(buf)
     local seg_start = pair.o[1]
+    -- inside a box the tint starts where the code does: the indentation left of the box stays untouched
+    local indent
+    if o.scope.box == "outline" then
+      for _, line in ipairs(api.nvim_buf_get_lines(buf, pair.o[1], pair.c[3] + 1, false)) do
+        local ws = line:match("^(%s*)%S")
+        if ws then
+          indent = math.min(indent or #ws, #ws)
+        end
+      end
+    end
     local function flush(a, b) -- rows a..b (inclusive) of the range
       if a > b then
+        return
+      end
+      if indent and indent > 0 then
+        for row = a, b do
+          local text = api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+          local sc = row == pair.o[1] and pair.o[2] or math.min(indent, #text)
+          local er, ec = row, #text
+          if row == pair.c[3] then
+            er, ec = pair.c[3], pair.c[4]
+          end
+          mark(row, sc, { end_row = er, end_col = ec, hl_group = tint, priority = prio + 5 })
+        end
         return
       end
       local sr, sc = a, (a == pair.o[1]) and pair.o[2] or 0
@@ -287,10 +269,13 @@ function M.show(mode, buf, row, col)
         or underline_group(pair.group, pair.index)
       local ob = pair.o
       local cb = pair.c
-      mark(ob[1], ob[2], { end_row = ob[1], end_col = ob[2] + 1, hl_group = g, priority = prio + 10 })
-      mark(cb[1], cb[2], { end_row = cb[3], end_col = cb[4], hl_group = g, priority = prio + 10 })
-      if o.scope.box == "outline" then
-        outline(buf, pair, mark, prio + 10)
+      local open_mark = mark(ob[1], ob[2], { end_row = ob[1], end_col = ob[2] + 1, hl_group = g, priority = prio + 10 })
+      local close_mark = mark(cb[1], cb[2], { end_row = cb[3], end_col = cb[4], hl_group = g, priority = prio + 10 })
+      if o.scope.box == "outline" and open_mark and close_mark then
+        -- below diagnostics: where both want the underline of a cell, the diagnostic's stays
+        active_box = function()
+          outline(buf, pair, open_mark, close_mark, math.min(prio + 10, vim.hl.priorities.diagnostics - 1))
+        end
       end
     end
   else
@@ -305,6 +290,9 @@ function M.show(mode, buf, row, col)
   end
   active = { buf = buf, mode = mode, pair = pair }
   arm_clear()
+  if active_box then
+    active_box()
+  end
   pcall(vim.cmd, "redraw")
   return true
 end

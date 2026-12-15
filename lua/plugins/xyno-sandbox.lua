@@ -25,6 +25,12 @@ return {
       opts.allow_unsandboxed = function()
         return vim.g.xynovim_99_allow_unsandboxed
       end
+      -- the agent behaves like your own claude: settings, CLAUDE.md, commands, agents, skills and plugins
+      -- read-only and without secrets; hooks and MCP servers only once approved in the preview
+      -- (vim.g.xynovim_claude_config = false turns it off; a plugin older than the option ignores it)
+      if sandbox.config.claude_config ~= nil then
+        opts.claude_config = vim.g.xynovim_claude_config ~= false
+      end
       sandbox.setup(opts)
     else
       -- older plugin (before the lock file points at the preview release): same switches through a

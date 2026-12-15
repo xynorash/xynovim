@@ -1,0 +1,82 @@
+[?9001h[?1004h[?25l[2J[m[92m[1m[H   Compiling[m failing-tests v0.1.0 (D:\ws)
+]0;C:\Users\runneradmin\.cargo\bin\cargo.EXE[?25h[92m[1m    Finished[m `test` profile [unoptimized + debuginfo] target(s) in 0.68s
+────────────[32m[1m
+ Nextest run[m ID [1m7f2162a6-3690-4f9d-9805-0d1a5b1528ce[22m with nextest profile: [1mdefault[32m
+    Starting[m [1m4[22m tests across [1m1[22m binary
+[?25l[32m[1m        PASS[m [   0.009s] [35m[1mfailing-tests[m [36mtests::[34m[1mdoubles[32m
+ [m [32m[1mstdout[m [32m[1m───[m[11;1H    running 1 test
+    test tests::doubles ... ok[14;1H    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+    [31m[1m[18;1H        FAIL[m [   0.009s] [35m[1mfailing-tests[m [36mtests::[34m[1mstring_mismatch[31m
+ [m [31m[1mstdout[m [31m[1m───
+[?25h[m
+    running 1 test
+    test tests::string_mismatch ... FAILED
+
+    failures:
+
+    failures:
+        tests::string_mismatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filter
+[19;76Hred out; finished in 0.00s
+[4C
+[31m[1m [m [31m[1mstderr[m [31m[1m───[m[K
+
+    [31m[1mthread 'tests::string_mismatch' (1640) panicked at src\lib.rs:35:9:[m     [20;72H
+    [31m[1massertion `left == right` failed[m[K
+      left: "refused"
+     right: "reset"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a back
+[19;76Hktrace
+
+[31m[1m        FAIL[m [   0.011s] [35m[1mfailing-tests[m [36mtests::[34m[1mvec_mismatch[m[K
+[31m[1m [m [31m[1mstdout[m [31m[1m───[m[K
+
+    running 1 test
+    test tests::vec_mismatch ... probing before the check
+    FAILED
+
+    failures:
+
+    failures:
+        tests::vec_mismatch
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filter
+[19;76Hred out; finished in 0.00s
+[4C
+[31m[1m [m [31m[1mstderr[m [31m[1m───[m[K
+
+    [31m[1mthread 'tests::vec_mismatch' (10432) panicked at src\lib.rs:30:9:[m       [20;70H
+    [31m[1massertion `left == right` failed: ports differ[m[K
+      left: [1, 2, 3]
+     right: [1, 2, 4]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a back
+[19;76Hktrace
+
+[31m[1m        FAIL[m [   0.011s] [35m[1mfailing-tests[m [36mtests::[34m[1mplain_panic[m[K
+[31m[1m [m [31m[1mstdout[m [31m[1m───[m[K
+
+    running 1 test
+    test tests::plain_panic ... FAILED
+
+    failures:
+
+    failures:
+        tests::plain_panic
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filter
+[19;76Hred out; finished in 0.00s
+[4C
+[31m[1m [m [31m[1mstderr[m [31m[1m───[m[K
+
+    [31m[1mthread 'tests::plain_panic' (6728) panicked at src\lib.rs:41:18:[m        [20;69H
+    [31m[1mindex out of bounds: the len is 0 but the index is 3[m[K
+    note: run with `RUST_BACKTRACE=1` environment variable to display a back
+[19;76Hktrace
+
+────────────
+[31m[1m     Summary[m [   0.019s] [1m4[22m tests run: [1m1[22m [32m[1mpassed[m, [1m3[22m [31m[1mfailed[m, [1m0[22m [33m[1mskipped[m[K
+[31m[1m        FAIL[m [   0.011s] [35m[1mfailing-tests[m [36mtests::[34m[1mplain_panic[m[K
+[31m[1m        FAIL[m [   0.009s] [35m[1mfailing-tests[m [36mtests::[34m[1mstring_mismatch[m[K
+[31m[1m        FAIL[m [   0.011s] [35m[1mfailing-tests[m [36mtests::[34m[1mvec_mismatch[m[K
+[31m[1merror[m: test run failed[K[?9001l[?1004l

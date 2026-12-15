@@ -60,13 +60,13 @@ local function drawn(buf, ns)
   local vns = vim.diagnostic.get_namespace(ns).user_data.virt_text_ns
   local out = {}
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, vns, 0, -1, { details = true })) do
-    local parts = {}
+    local parts, plain = {}, {}
     for _, c in ipairs(m[4].virt_text or {}) do
-      parts[#parts + 1] = c[1]
+      parts[#parts + 1] = c[1] .. "{" .. tostring(c[2]) .. "}" -- the highlight group of every chunk too
+      plain[#plain + 1] = c[1]
     end
-    local text = table.concat(parts)
-    if text:match("%S") then
-      out[m[2]] = text
+    if table.concat(plain):match("%S") then
+      out[m[2]] = table.concat(parts)
     end
   end
   return out

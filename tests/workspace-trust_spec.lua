@@ -90,6 +90,21 @@ describe("workspace trust gate", function()
     trust.trust(base, { recursive = true })
   end)
 
+  it("a symlinked Cargo.toml still marks a workspace when rust_context cannot answer", function()
+    -- Neovim 0.13: vim.fs.find(type = "file") no longer matches a symlink unless follow is set
+    H.need_posix("symlinks")
+    local dir = H.tmpdir() .. "/linked"
+    write(dir .. "/real.toml", '[package]\nname = "linked"\nversion = "0.1.0"\n')
+    write(dir .. "/src/lib.rs", "")
+    assert(vim.uv.fs_symlink(dir .. "/real.toml", dir .. "/Cargo.toml"))
+    local saved = package.loaded["xyno_rust.rust_context"]
+    package.loaded["xyno_rust.rust_context"] = {} -- no root(): the fallback of workspace()
+    local ok, got = pcall(wt.workspace, dir .. "/src/lib.rs")
+    package.loaded["xyno_rust.rust_context"] = saved
+    H.ok(ok, tostring(got))
+    H.eq(dir, got)
+  end)
+
   describe("settings", function()
     it(
       "an untrusted workspace gets no build scripts, no proc macros, no check on save, cleared rustc wrappers",
@@ -112,7 +127,7 @@ describe("workspace trust gate", function()
         end
         H.eq("rustc", s.cargo.extraEnv.RUSTC)
         -- everything else is as configured
-        H.eq(8, s.numThreads)
+        H.eq((require("config.ra_threads").for_cores()), s.numThreads)
         H.eq(true, s.cargo.targetDir)
         H.eq(true, s.completion.termSearch.enable)
         -- the shared defaults are not modified
@@ -367,10 +382,6 @@ describe("workspace trust gate with live servers", function()
     "an untrusted build.rs does not run; trusting restarts rust-analyzer and it runs; revoking restricts again",
     function()
       H.need_rust()
-      H.known_issue(
-        { "windows" },
-        "live rust-analyzer started in a canary crate reports procMacro.enable true although the workspace is untrusted (windows-latest run 43436212295; cause not diagnosed, live rust-analyzer flows are already a known issue there)"
-      )
       stop_all()
       local canary = H.tmpdir() .. "/canary.txt"
       local dir = canary_crate(canary)

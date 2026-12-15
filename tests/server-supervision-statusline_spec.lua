@@ -3,7 +3,6 @@
 -- repository has the fake-client specs and the rust-analyzer-only ones. These run both servers on scratch
 -- crates and kill them (skipped without the Rust tools).
 -- The live half takes a few minutes: run it with `scripts/test.sh --timeout 600`.
--- xyno-os: linux (POSIX signals and /proc on language server processes)
 local H = require("xynotest.helpers")
 
 local function fresh_restart()
@@ -68,7 +67,10 @@ describe("live servers", function()
     end
   end
   local function sh(cmd)
-    local r = vim.system({ "bash", "-c", cmd }, { cwd = crate, text = true }):wait(30000)
+    -- (on Windows the bash of Git for Windows: System32's bash.exe is WSL's)
+    local bash = H.is_win and vim.fs.normalize(vim.fn.exepath("git")):gsub("/[^/]+/git%.[eE][xX][eE]$", "/bin/bash.exe")
+      or "bash"
+    local r = vim.system({ bash, "-c", cmd }, { cwd = crate, text = true }):wait(30000)
     H.eq(0, r.code, r.stderr)
   end
   local function focus()
@@ -92,12 +94,12 @@ describe("live servers", function()
       return nil
     end
     local comm = c.name == "bacon_ls" and "bacon-ls" or c.name
-    local out = vim.fn.systemlist({ "ps", "-o", "pid=,comm=", "--ppid", tostring(vim.uv.os_getpid()) })
-    local found
-    for _, l in ipairs(out) do
-      local p, name = l:match("^%s*(%d+)%s+(.+)$")
-      if name == comm then
-        found = tonumber(p) -- the newest one wins (ps lists by pid)
+    -- what xyno_rust.rust_restart looks at, on every platform
+    local me, found = vim.uv.os_getpid(), nil
+    for _, p in ipairs(vim.api.nvim_get_proc_children(me)) do
+      local info = vim.api.nvim_get_proc(p)
+      if info and info.name:gsub("%.exe$", "") == comm and (found == nil or p > found) then
+        found = p -- the newest one wins
       end
     end
     return found
@@ -115,9 +117,9 @@ describe("live servers", function()
     if vim.fn.executable("bacon-ls") ~= 1 then
       -- Mason's bin directory is put on PATH when mason.nvim loads, which a spec that never loads it does not
       -- see; the file is where `:MasonInstall bacon-ls` puts it
-      local mason_bin = vim.fn.stdpath("data") .. "/mason/bin"
-      if vim.fn.executable(mason_bin .. "/bacon-ls") == 1 then
-        vim.env.PATH = vim.env.PATH .. ":" .. mason_bin
+      local bin = H.mason_bin("bacon-ls")
+      if bin then
+        H.path_prepend(vim.fs.dirname(bin))
       end
     end
     if vim.fn.executable("bacon-ls") ~= 1 then
@@ -197,7 +199,7 @@ describe("live servers", function()
     vim.cmd("silent! write")
     local old = bacon()
     -- clippy::eq_op is deny-by-default: an error that only clippy reports
-    sh([[sed -i 's/return 42;/if 1 == 1 { return 1; } return 42;/' src/lib.rs]])
+    sh([[sed -i.bak 's/return 42;/if 1 == 1 { return 1; } return 42;/' src/lib.rs && rm src/lib.rs.bak]])
     focus()
     local new = new_bacon(old.id)
     H.match(
@@ -219,7 +221,7 @@ describe("live servers", function()
 
   it("files not open in nvim changed on disk without a HEAD move are not noticed", function()
     local old = bacon()
-    sh([[sed -i 's/println!/print!/' src/main.rs]])
+    sh([[sed -i.bak 's/println!/print!/' src/main.rs && rm src/main.rs.bak]])
     focus()
     vim.wait(2500, function()
       return bacon() == nil or bacon().id ~= old.id
@@ -248,14 +250,14 @@ describe("live servers", function()
     local toml = vim.api.nvim_get_current_buf()
     vim.cmd("wincmd p")
     local old = bacon()
-    sh([[sed -i 's/^\[package\]/[packge]/' Cargo.toml]])
+    sh([[sed -i.bak 's/^\[package\]/[packge]/' Cargo.toml && rm Cargo.toml.bak]])
     focus()
     new_bacon(old.id)
     H.wait_for(function()
       return comp():find("clippy failed", 1, true) and true or false
     end, 60000, "'clippy failed'; is " .. comp())
     local broken = bacon()
-    sh([[sed -i 's/^\[packge\]/[package]/' Cargo.toml]])
+    sh([[sed -i.bak 's/^\[packge\]/[package]/' Cargo.toml && rm Cargo.toml.bak]])
     focus()
     new_bacon(broken.id)
     H.wait_for(ready, 90000, "'clippy ok' after the repair; is " .. comp())
@@ -266,9 +268,15 @@ describe("live servers", function()
   it("deleting a crate under a live bacon-ls client removes the client after FocusGained", function()
     local dir2 = H.fixture("basic", { git = true })
     local b2 = H.open(dir2 .. "/src/lib.rs")
+    -- Windows spells one directory more than one way (the drive letter's case, the separators)
+    local function same(a, b)
+      a, b = vim.fs.normalize(vim.uv.fs_realpath(a) or a), vim.fs.normalize(vim.uv.fs_realpath(b) or b)
+      return a == b or (H.is_win and a:lower() == b:lower())
+    end
+    local want = vim.fs.normalize(vim.uv.fs_realpath(dir2))
     H.wait_for(function()
       for _, c in ipairs(H.clients(b2, "bacon_ls")) do
-        if c.config.root_dir == dir2 then
+        if same(c.config.root_dir, dir2) then
           return c
         end
       end
@@ -277,7 +285,9 @@ describe("live servers", function()
     focus()
     H.wait_for(function()
       for _, c in ipairs(H.clients(nil, "bacon_ls")) do
-        if c.config.root_dir == dir2 then
+        -- (the directory is gone now: compare with the spelling it had)
+        local root = vim.fs.normalize(c.config.root_dir)
+        if root == want or (H.is_win and root:lower() == want:lower()) then
           return false
         end
       end
@@ -312,6 +322,7 @@ describe("live servers", function()
   )
 
   it(":RustRestart revives SIGSTOPped (hung) rust-analyzer and bacon-ls: new pids, ok again", function()
+    H.need_posix("there is no SIGSTOP on Windows: a process cannot be hung this way (uv.kill has no such signal)")
     vim.cmd.buffer(buf)
     fresh_restart()
     wait_ready()
@@ -337,6 +348,7 @@ describe("live servers", function()
   end)
 
   it("a SIGTERM exit counts as abnormal and restarts the server", function()
+    H.need_posix("Windows has no signals: TerminateProcess ends with an exit code (the kill -9 case covers it)")
     vim.cmd.buffer(buf)
     fresh_restart()
     local cap = H.capture_notify()

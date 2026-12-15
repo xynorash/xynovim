@@ -14,8 +14,8 @@ return {
           -- the source is part of the format ("if_many" put it in front)
           source = false,
           -- a glyph per severity (shape, not only colour), config/ui.lua
-          prefix = function(d)
-            return require("config.ui").prefix(d)
+          prefix = function(d, i, total)
+            return require("config.ui").prefix(d, i, total)
           end,
           format = function(d)
             return require("config.ux").diagnostic_text(d)
@@ -63,7 +63,28 @@ return {
   -- never inside strings or comments.
   {
     "saghen/blink.cmp",
+    -- a timer of blink's own must not close the menu on the item you just chose (config/blink_events.lua)
+    init = function()
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "LazyLoad",
+        callback = function(ev)
+          if ev.data == "blink.cmp" then
+            require("config.blink_events").install()
+            return true
+          end
+        end,
+      })
+    end,
     opts = {
+      -- <CR> takes a completion you chose, or one that starts with what you typed; see config.ux.enter_accepts
+      keymap = {
+        ["<CR>"] = {
+          function(cmp)
+            return require("config.ux").blink_enter(cmp)
+          end,
+          "fallback",
+        },
+      },
       sources = {
         providers = {
           snippets = {
@@ -122,7 +143,7 @@ return {
   },
 
   -- Dashboard: the stock layout (6 header lines, a blank line between the entries) needs 2n + 11
-  -- rows for n entries (39 for today's 14: measured, the footer is the last line to disappear;
+  -- rows for n entries (41 for today's 15; 39 for 14 was measured, the footer is the last line to disappear;
   -- 36 for the stock 10 entries); at 80x24 the last entries and the footer were cut off. On a
   -- shorter window the entries sit on consecutive lines (n + 12 rows with the header: 26), and
   -- below that the header goes, so every entry and its key stay on screen down to about 18 rows.
@@ -202,6 +223,24 @@ return {
     end,
   },
 
+  -- Problems panel: one line per problem. A bacon-ls item carries the whole rendered rustc text (about 14
+  -- lines) and Trouble drew all of them for every entry; the full text is in the float (<leader>cd) and in the
+  -- preview of the location.
+  {
+    "folke/trouble.nvim",
+    opts = function(_, opts)
+      opts.formatters = opts.formatters or {}
+      opts.formatters.xyno_message = function(ctx)
+        local head = vim.split(ctx.item.message or "", "\n", { plain = true, trimempty = true })[1] or ""
+        return { text = head }
+      end
+      opts.modes = opts.modes or {}
+      opts.modes.diagnostics = vim.tbl_deep_extend("force", opts.modes.diagnostics or {}, {
+        format = "{severity_icon} {xyno_message} {item.source} {code} {pos}",
+      })
+    end,
+  },
+
   -- <leader>9 is the 99 agent (ninety-nine.lua); it had no group name.
   -- LazyVim's extras declare empty-rhs `keys` stubs for the group prefixes (neotest
   -- <leader>t, claudecode <leader>a, kulala <leader>R). lazy.nvim turns each into a real
@@ -225,6 +264,17 @@ return {
               desc = "Rename File",
               mode = { "n" },
               has = { "workspace/didRenameFiles", "workspace/willRenameFiles" },
+            },
+            -- gr: in a Rust buffer "find usages" is the grouped view (nothing dropped, imports and tests
+            -- labelled and counted); elsewhere LazyVim's references picker, as before.
+            {
+              "gr",
+              function()
+                require("config.rust_assist").references()
+              end,
+              desc = "References",
+              nowait = true,
+              mode = { "n" },
             },
             -- <leader>ca: in a Rust buffer the code actions come with a diff preview (xyno-rust.nvim,
             -- :RustActions); everywhere else LazyVim's vim.lsp.buf.code_action. Same description, so

@@ -1,3 +1,6 @@
+-- an unwritable XDG state directory must not leave nvim without a configuration (config/xdg.lua)
+require("config.xdg").setup()
+
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not vim.uv.fs_stat(lazypath) then
   local lazyrepo = "https://github.com/folke/lazy.nvim.git"
@@ -94,3 +97,6 @@ require("lazy").setup({
     },
   },
 })
+
+-- lazy.nvim's loads for the file on the command line wait for the first paint (config/ts_defer.lua)
+require("config.ts_defer").hold_buffer_events()

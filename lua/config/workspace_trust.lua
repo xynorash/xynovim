@@ -149,7 +149,9 @@ function M.workspace(path, opts)
     return ctx.root(path, opts)
   end
   -- no rust_context (a broken checkout): the nearest Cargo.toml still says "this is a crate"
-  local found = vim.fs.find("Cargo.toml", { path = vim.fs.dirname(path), upward = true, type = "file" })[1]
+  -- follow: Neovim 0.13 matches a symlink as type "link", a symlinked Cargo.toml must still mark the crate
+  local found =
+    vim.fs.find("Cargo.toml", { path = vim.fs.dirname(path), upward = true, type = "file", follow = true })[1]
   return found and vim.fs.dirname(found) or nil
 end
 
@@ -267,16 +269,20 @@ end
 --- workspace of opts.cwd may not run code. `opts.on_start()` runs once the run is allowed. Returns nothing (the process may not have started).
 function M.system(cmd, opts, on_exit, what)
   local on_start = opts and opts.on_start -- called once the run is allowed, just before it starts
-  if on_start then
+  local on_spawn = opts and opts.on_spawn -- called with the process, for whoever may have to stop it
+  if on_start or on_spawn then
     opts = vim.tbl_extend("force", {}, opts)
-    opts.on_start = nil
+    opts.on_start, opts.on_spawn = nil, nil
   end
   M.require(opts and opts.cwd, what or table.concat(cmd, " "), function(ok)
     if ok then
       if on_start then
         on_start()
       end
-      vim.system(cmd, opts, on_exit) -- trust: gated by the require above
+      local process = vim.system(cmd, opts, on_exit) -- trust: gated by the require above
+      if on_spawn then
+        on_spawn(process)
+      end
     elseif on_exit then
       on_exit({ code = 126, signal = 0, stdout = "", stderr = "not run: the workspace is not trusted", denied = true })
     end
@@ -439,6 +445,13 @@ function M.prompt(key)
   if asked[key] then
     return
   end
+  -- the worktree of an agent session (lua/xynovim/sessions): its build.rs is the agent's work, opened to be
+  -- reviewed. It stays restricted without a question in the way (the banner names :RustTrust add).
+  if require("xynovim.sessions.paths").in_worktree(key) then
+    asked[key] = true
+    banner(key)
+    return
+  end
   if not plugin() then
     asked[key] = true
     banner(key)
@@ -471,12 +484,6 @@ function M.prompt(key)
   end)
 end
 
-local function rust_buffers()
-  return vim.tbl_filter(function(b)
-    return vim.api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == "rust" and vim.bo[b].buftype == ""
-  end, vim.api.nvim_list_bufs())
-end
-
 local function key_of_buf(b)
   local name = vim.api.nvim_buf_get_name(b)
   -- nowait: this runs from the statusline. A cold cargo.locate() there waited (vim.wait) inside the
@@ -484,56 +491,6 @@ local function key_of_buf(b)
   -- editor froze on the first Rust file of an untrusted workspace with the plugin clones.
   local root = name ~= "" and M.workspace(name, { nowait = true })
   return root and key_of(root) or nil
-end
-
-local function restart_ra(keys)
-  local clients = vim.lsp.get_clients({ name = "rust-analyzer" })
-  if #clients == 0 then
-    return
-  end
-  local ids = {}
-  for _, c in ipairs(clients) do
-    ids[#ids + 1] = c.id
-    -- graceful (shutdown + exit, code 0): a forced stop ends the process by SIGTERM and rust_restart's
-    -- on_exit then reported "rust-analyzer exited (code 0, signal 15); restarting" as a WARN for what
-    -- is a deliberate restart. A server that is still there after 2 s is forced below.
-    c:stop()
-  end
-  local tries = 0
-  local timer = vim.uv.new_timer()
-  timer:start(
-    100,
-    100,
-    vim.schedule_wrap(function()
-      tries = tries + 1
-      local alive = false
-      for _, id in ipairs(ids) do
-        alive = alive or vim.lsp.get_client_by_id(id) ~= nil
-      end
-      if alive and tries == 20 then
-        for _, id in ipairs(ids) do
-          local c = vim.lsp.get_client_by_id(id)
-          if c then
-            c:stop(true)
-          end
-        end
-      end
-      if alive and tries < 50 then
-        return
-      end
-      timer:stop()
-      timer:close()
-      local ok, lsp = pcall(require, "rustaceanvim.lsp")
-      if not ok then
-        return
-      end
-      for _, b in ipairs(rust_buffers()) do
-        if vim.api.nvim_buf_is_valid(b) and #vim.lsp.get_clients({ bufnr = b, name = "rust-analyzer" }) == 0 then
-          lsp.start(b)
-        end
-      end
-    end)
-  )
 end
 
 --- Compare what the servers were started with and what the trust list says now; restart rust-analyzer
@@ -569,7 +526,9 @@ function M.refresh()
       { title = "xynovim" }
     )
   end
-  restart_ra(changed)
+  -- every server, also one still initializing: it would keep the settings of before
+  local workspaces = require("config.ra_workspaces")
+  workspaces.restart(workspaces.clients())
   for _, key in ipairs(changed) do
     if not M.trusted(key) then
       M.prompt(key)
@@ -691,17 +650,19 @@ function M.note_saved(root, file, t)
   if not ok then
     return
   end
-  local only = vim.fs.normalize(vim.uv.fs_realpath(file) or file)
+  local changed = {}
   for name, h in pairs(fp.files) do
-    local full = (name:sub(1, 1) == "/" or name:match("^%a:[/\\]")) and name or (key .. "/" .. name)
-    if e.files[name] ~= h and vim.fs.normalize(vim.uv.fs_realpath(full) or full) ~= only then
-      return
+    if e.files[name] ~= h then
+      changed[#changed + 1] = name
     end
   end
   for name in pairs(e.files) do
     if fp.files[name] == nil then
       return
     end
+  end
+  if not require("xynovim.pathid").only_saved(key, changed, file) then
+    return
   end
   session[key] = { hash = fp.hash, files = fp.files }
 end

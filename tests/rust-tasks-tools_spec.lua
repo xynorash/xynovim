@@ -205,10 +205,6 @@ describe("<leader>tc (coverage run)", function()
   end)
 
   it("on exit 0 loads and shows the coverage and says where it came from", function()
-    H.known_issue(
-      { "macos" },
-      "coverage run specs hang on macos-latest (run 39655339161: file timed out after 240 s; cause not diagnosed)"
-    )
     H.need_rust()
     local fn = tc()
     with_ctx(nil)
@@ -226,10 +222,6 @@ describe("<leader>tc (coverage run)", function()
   end)
 
   it("warns that tests failed (nextest and cargo test wording) but still loads the report", function()
-    H.known_issue(
-      { "macos" },
-      "coverage run notification timed out after 183 s on macos-latest (run 39647013043; cause not diagnosed)"
-    )
     H.need_rust()
     local fn = tc()
     with_ctx(nil)
@@ -253,10 +245,6 @@ describe("<leader>tc (coverage run)", function()
   end)
 
   it("does not warn for '0 failed'", function()
-    H.known_issue(
-      { "macos" },
-      "coverage run specs hang on macos-latest (run 39655339161: file timed out after 240 s; cause not diagnosed)"
-    )
     H.need_rust()
     local fn = tc()
     with_ctx(nil)
@@ -272,10 +260,6 @@ describe("<leader>tc (coverage run)", function()
   end)
 
   it("a non-zero exit is an ERROR with the last 600 chars of stderr and loads nothing", function()
-    H.known_issue(
-      { "macos" },
-      "coverage run specs hang on macos-latest (run 39655339161: file timed out after 240 s; cause not diagnosed)"
-    )
     H.need_rust()
     local fn = tc()
     with_ctx(nil)

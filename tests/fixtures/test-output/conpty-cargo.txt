@@ -1,0 +1,38 @@
+[?9001h[?1004h[?25l[2J[m[92m[1m[H    Finished[m `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+]0;C:\Users\runneradmin\.cargo\bin\cargo.EXE[?25h[?25l[92m[1m     Running[m unittests src\lib.rs (target\debug\build\failing-tests/ce81416f6b933893\out\failing_tests-ce81416f6b933893.exe)[5;1Hrunning 4 tests
+test tests::doubles ... [38;5;2mok[m
+test tests::plain_panic ... [38;5;1mFAILED[m
+test tests::string_mismatch ... [38;5;1mFAILED[m
+test tests::vec_mismatch ... [38;5;1mFAILED[m[11;1Hsuccesses:[13;1Hsuccesses:
+    tests::doubles[16;1Hfailures:[18;1H---- tests::plain_panic stdout ----[20;1Hthread 'tests::plain_panic' (9708) panicked at src\lib.rs:41:18:[?25h
+index out of bounds: the len is 0 but the index is 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrac
+[19;76Hce
+
+---- tests::string_mismatch stdout ----
+
+thread 'tests::string_mismatch' (2644) panicked at src\lib.rs:35:9:
+assertion `left == right` failed
+  left: "refused"
+ right: "reset"
+
+---- tests::vec_mismatch stdout ----
+probing before the check
+
+thread 'tests::vec_mismatch' (11068) panicked at src\lib.rs:30:9:
+assertion `left == right` failed: ports differ
+  left: [1, 2, 3]
+ right: [1, 2, 4]
+
+
+failures:
+    tests::plain_panic
+    tests::string_mismatch
+    tests::vec_mismatch
+
+test result: [38;5;1mFAILED[m. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered o
+[19;76Hout; finished in 0.00s
+
+[91m[1merror[m: test failed, to rerun pass `-p failing-tests --lib`[K
+[91m[1merror[m: 1 target failed:[K
+    `-p failing-tests --lib`[?9001l[?1004l

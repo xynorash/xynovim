@@ -67,7 +67,7 @@ below `vim.g`.
 | `scope.restrain_keep_colors` | `false` | keep the tree-sitter hue of the dimmed text | Keep original colours when restrained |
 | `scope.any_key` | `false` | `false`: ESC clears the scope highlight; `true`: any key | Press any key to remove the highlighting effect |
 | `scope.mouse` | `true` | `<C-RightMouse>` highlights, `<A-RightMouse>` restrains | the two mouse actions |
-| `scope.box` | `"outline"` | the scope box: `outline` (virtual-line borders above and below, side edges, brackets inverted), `inverse` (brackets only), `underline`, `none` | BOXED effect |
+| `scope.box` | `"outline"` | the scope box: `outline` (a rectangle drawn on cell edges, brackets inverted), `inverse` (brackets only), `underline`, `none` | BOXED effect |
 | `scope.suppress_debug` | `false` | no scope highlight while nvim-dap has a session | Suppress scope highlighting while debugging |
 | `scope.suppress_diff` | `false` | none in diff windows | Suppress scope highlighting when diffing |
 
@@ -116,13 +116,18 @@ pair instead. ESC (or any key, `scope.any_key`) clears it.
 
 **Differences from the plugin, stated:**
 
-- The plugin draws a *boxed* effect, a rectangle outline. A terminal has no outline attribute; `scope.box = "outline"`
-  builds the closest thing: `╭───╮` / `╰───╯` borders as virtual lines above the opening and below the closing row,
-  `│` edges as overlay text on the blank cells left of the leftmost code and right of the longest line, the two brackets
-  inverted. Stated limits: the borders are extra screen lines while it is shown (text below moves down, back on
-  clearing); no side edges when the code starts in column 0 or the window is scrolled sideways; clipped to the window
-  width; a one-line scope gets the two borders without sides. Asserted on the real grid (`tests/rainbow_spec.lua`); not
-  yet captured on real Ghostty pixels. `inverse` / `underline` / `none` are the old, flat variants.
+- The plugin draws a *boxed* effect, a rectangle outline. `scope.box = "outline"` draws it on the edges of the
+  terminal cells (`lua/config/rainbow_box.lua`): the top edge is an underline on the screen row above the scope, the
+  bottom edge an underline on its last row, the sides thin bars (`▕`, `▏`) in the blank cell before the leftmost code
+  (the last gutter cell for code in column 0) and in the first cell after the longest row. No line is added, no column
+  moves and no character is covered; the box follows scrolls, resizes, edits and diagnostics and is drawn in the window
+  it was asked in. Where the screen leaves no room a side is left out rather than drawn over code: no right side when
+  the code reaches the window edge, no left side without a gutter for code in column 0, no top or bottom edge while
+  that end of the scope is scrolled out of view. One terminal limit: when the scope starts on the very first row of the
+  window (or right under virtual lines such as a code lens) the top edge is an overline, and terminals colour an
+  overline like the text under it (there is no overline colour escape), so that one edge is not in the pair's colour
+  over text. Asserted on the real grid (`tests/rainbow-box_spec.lua`) and captured in Ghostty
+  (`docs/comparison/screenshots/rainbow/box-*.png`). `inverse` / `underline` / `none` are the flat variants.
 - "Keep original colours while restrained" re-colours each syntax capture with its dimmed colour for the rows around
   the window (300 each way); LSP semantic-token colours are not read.
 - The plugin's premium "restrain foreground / background effect colour" has no option here (`restrain_strength` only).

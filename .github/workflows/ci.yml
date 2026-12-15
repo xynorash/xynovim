@@ -51,14 +51,29 @@ jobs:
         run: lua-language-server --check . --checklevel=Warning --logpath "$RUNNER_TEMP/luals"
 
   smoke:
+    name: ${{ matrix.job }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      # one release failing does not cancel the other
+      fail-fast: false
+      matrix:
+        include:
+          # the pinned release of `env` above
+          - job: smoke
+          # the newer release, with its own tag and release asset digest (same source as above)
+          - job: smoke (Neovim 0.13)
+            nvim: v0.13.0
+            sha256: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
       - name: Install Neovim (pinned, checksum verified)
+        env:
+          NVIM_VERSION: ${{ matrix.nvim || env.NVIM_VERSION }}
+          NVIM_LINUX_SHA256: ${{ matrix.sha256 || env.NVIM_LINUX_SHA256 }}
         run: |
           curl -fsSL -o nvim.tar.gz "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
           echo "${NVIM_LINUX_SHA256}  nvim.tar.gz" | sha256sum -c -
@@ -71,8 +86,8 @@ jobs:
           mkdir -p "$HOME/.config"
           ln -s "$GITHUB_WORKSPACE" "$HOME/.config/nvim"
 
-      - name: Add rust-analyzer (a prerequisite the bootstrap script checks)
-        run: rustup component add rust-analyzer clippy
+      - name: Add rust-analyzer (a prerequisite the bootstrap script checks) and cargo-nextest (the live nextest specs)
+        run: rustup component add rust-analyzer rust-src clippy && cargo install cargo-nextest --version 0.9.152 --locked
 
       - name: Restore plugins from the lockfile
         run: scripts/bootstrap.sh

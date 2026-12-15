@@ -5,6 +5,9 @@
 -- `u` / <C-r> after a multi-file LSP edit (rename...) go through all the files it changed
 require("config.rename_undo").setup()
 
+-- agent sessions: :AgentSessions, :AgentNew, :AgentReview, :AgentSend (<leader>a...)
+require("config.agent_sessions").setup()
+
 -- Global <leader>r<key> stubs: the r* maps below are buffer-local (rust-analyzer attached), so
 -- in Cargo.toml / Lua / markdown buffers (and for a key nothing binds) Vim parsed <Space>rv as
 -- `l` + `rv`, replaced a character and auto-save wrote it. A real buffer-local map wins. These
@@ -22,6 +25,18 @@ for _, key in
   )
 do
   vim.keymap.set({ "n", "x" }, "<leader>r" .. key, not_bound(key), { desc = "which_key_ignore" })
+end
+
+-- One stub is visible to which-key on purpose. With only hidden maps under <leader>r it had nothing to show for
+-- `Space r`, gave the keys back after 'timeoutlen', and Vim read `l` + `r<key>` again: a key typed after a pause
+-- replaced a character and auto-save wrote it (reproduced: `hello` became `hvllo`). With one entry to show,
+-- which-key keeps the popup open and takes the next key itself.
+vim.keymap.set({ "n", "x" }, "<leader>r?", not_bound("?"), { desc = "Rust maps work in Rust buffers" })
+
+-- "run current", one key that repeats: the current file's cargo target; in the run terminal, Cargo.toml or any
+-- other buffer the last run again. Global for that reason (xyno-rust.nvim; an older pin has no such command).
+if vim.fn.exists(":RustRunCurrent") == 2 then
+  vim.keymap.set("n", "<leader>r.", "<cmd>RustRunCurrent<cr>", { desc = "Run current target (elsewhere: repeat)" })
 end
 
 -- rust-analyzer commands that rustaceanvim exposes but nothing bound.
@@ -127,7 +142,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
       end, "Move item up")
 
       -- Inspect
-      map("n", "<leader>rm", rust("expandMacro"), "Expand macro (recursive)")
+      map("n", "<leader>rm", function()
+        require("config.rust_assist").expand_macro()
+      end, "Expand macro (recursive)")
       map("n", "<leader>rh", function()
         vim.cmd.RustLsp({ "view", "hir" })
       end, "View HIR")
@@ -166,22 +183,14 @@ vim.api.nvim_create_autocmd("LspAttach", {
         require("config.rust_assist").workspace_symbol(true)
       end, "Workspace symbol (+ dependencies, all kinds)")
 
-      -- neotest cannot run doctests (nextest): plain cargo test --doc
+      -- the doc-tests in a terminal (nextest cannot run them; <leader>tt / tT run them after the other tests)
       map("n", "<leader>tD", function()
         require("xyno_rust.rust_tasks").doctests()
       end, "Doctests (cargo test --doc)")
 
-      -- Flip references.excludeTests live (rust-analyzer re-pulls config on
-      -- didChangeConfiguration, answered from client.settings).
+      -- usages in tests are always found; this hides them from the grouped view (still counted)
       map("n", "<leader>rT", function()
-        local c = vim.lsp.get_clients({ bufnr = ev.buf, name = "rust-analyzer" })[1]
-        if not c then
-          return
-        end
-        local refs = c.settings["rust-analyzer"].references
-        refs.excludeTests = not refs.excludeTests
-        c:notify("workspace/didChangeConfiguration", { settings = c.settings })
-        vim.notify("find usages: tests " .. (refs.excludeTests and "excluded" or "included"))
+        require("config.rust_assist").toggle_test_usages()
       end, "Toggle tests in find usages")
 
       map("n", "<leader>ru", function()
@@ -194,12 +203,15 @@ vim.api.nvim_create_autocmd("LspAttach", {
       -- newer xyno-rust.nvim commands (rename preview, grouped usages, profile view, tokio-console);
       -- a pinned older plugin lacks them, so each key is set only when its command exists
       for _, k in ipairs({
-        { "<leader>rn", "RustRename", "Rename with a per-file diff preview" },
+        { "<leader>rn", "RustRename", "Rename with a diff preview (tick each edit)" },
         { "<leader>rU", "RustUsages", "Usages in the workspace, grouped (code / imports / tests / docs)" },
-        { "<leader>rY", "RustProfile", "Profile view (hot functions, call tree)" },
+        { "<leader>rY", "RustProfile", "Profile view (hot functions, call tree, flame, heat)" },
+        { "<leader>ry", "RustProfile record", "Profile: record a target with perf" },
         { "<leader>rA", "TokioConsole", "Async: tokio-console check / launch" },
       }) do
-        if vim.fn.exists(":" .. k[2]) == 2 then
+        -- (RustRenameUndo came with :RustProfile record: an older plugin has no subcommands)
+        local cmd = k[2]:match("^%S+")
+        if vim.fn.exists(":" .. cmd) == 2 and (cmd == k[2] or vim.fn.exists(":RustRenameUndo") == 2) then
           map("n", k[1], "<cmd>" .. k[2] .. "<cr>", k[3])
         end
       end
@@ -216,7 +228,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
       -- Server
       map("n", "<leader>rR", rust("reloadWorkspace"), "Reload workspace")
-      map("n", "<leader>rP", rust("rebuildProcMacros"), "Rebuild proc macros")
+      map("n", "<leader>rP", function()
+        require("config.rust_assist").rebuild_proc_macros()
+      end, "Rebuild proc macros")
+      map("n", "<leader>dr", function()
+        require("config.rust_assist").debuggables()
+      end, "Rust Debuggables")
 
       -- (code actions: <leader>ca)
       set_rename(ev.buf)
@@ -253,3 +270,67 @@ Snacks.toggle({
     require("config.ux").colorblind(state)
   end,
 }):map("<leader>uB")
+
+-- Line numbers (lua/config/line_numbers.lua): LazyVim's <leader>ul toggled them and <leader>uL toggled
+-- 'relativenumber'; ul is now off / back on, uL cycles the modes.
+Snacks.toggle({
+  name = "Line Numbers",
+  get = function()
+    return require("config.line_numbers").mode() ~= "off"
+  end,
+  set = function(state)
+    local ln = require("config.line_numbers")
+    if state ~= (ln.mode() ~= "off") then
+      ln.toggle()
+    end
+  end,
+}):map("<leader>ul")
+vim.keymap.set("n", "<leader>uL", function()
+  local mode = require("config.line_numbers").cycle()
+  vim.notify("Line numbers: " .. mode)
+end, { desc = "Line Numbers: cycle mode" })
+-- LazyVim registered "Toggle Relative Number" with which-key for the same key: replace that label
+Snacks.util.on_module("which-key", function()
+  require("which-key").add({
+    { "<leader>uL", desc = "Line Numbers: cycle mode", icon = { icon = "󰉻 ", color = "blue" } },
+  })
+end)
+
+-- Neovim 0.13 multicursors (Q, <C-LeftMouse>) are cleared with <C-L> by default, and LazyVim maps <C-L> to the
+-- window on the right: give <Esc> (LazyVim's "escape and clear hlsearch") that job in normal mode. Not from
+-- insert mode: the <Esc> that ends an insert must keep the cursors.
+if vim.fn.has("nvim-0.13") == 1 then
+  vim.keymap.set({ "i", "n", "s" }, "<esc>", function()
+    if vim.fn.mode() == "n" then
+      vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace("nvim.multicursor"), 0, -1)
+    end
+    vim.cmd("noh")
+    LazyVim.cmp.actions.snippet_stop()
+    return "<esc>"
+  end, { expr = true, desc = "Escape, clear hlsearch and multicursors" })
+end
+
+-- memory and disassembly of the program being debugged (config/dap_memory.lua, config/dap_disasm.lua; also
+-- <leader>dm / <leader>dA).
+vim.api.nvim_create_user_command("Memory", function(opts)
+  require("lazy").load({ plugins = { "nvim-dap" } })
+  if opts.args == "" then
+    require("config.dap_memory").open_at_cursor()
+  else
+    require("config.dap_memory").open(opts.args)
+  end
+end, { nargs = "?", desc = "Memory view: an address or an expression of the current frame" })
+vim.api.nvim_create_user_command("Disassembly", function()
+  require("lazy").load({ plugins = { "nvim-dap" } })
+  require("config.dap_disasm").open()
+end, { desc = "Disassembly of the current frame" })
+
+-- every tokio task with its await chain, from the debugger (config/dap_async.lua; also <leader>dT).
+vim.api.nvim_create_user_command("AsyncTasks", function()
+  require("config.dap_async").open()
+end, { desc = "Async tasks of the program being debugged, with await chains" })
+
+-- every option of xynovim in one screen, kept across restarts (config/settings.lua; also on the dashboard)
+vim.keymap.set("n", "<leader>uo", function()
+  require("config.settings").open()
+end, { desc = "xynovim Settings" })

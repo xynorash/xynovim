@@ -126,13 +126,42 @@ local function record_cmd()
   return log
 end
 
+--- Also the clients still initializing, which get_clients() hides by default: the second rust-analyzer of
+--- the first live test was often not ready when that test ended (under 1 s on macOS), survived into the
+--- next one, and its settings (no features at all) were what the next workspace was analysed with.
 local function stop_all_clients()
-  for _, c in ipairs(vim.lsp.get_clients()) do
+  local function all()
+    return vim.lsp.get_clients({ _uninitialized = true })
+  end
+  for _, c in ipairs(all()) do
     c:stop(true)
   end
-  vim.wait(5000, function()
-    return #vim.lsp.get_clients() == 0
+  -- One that is stopping is nobody's: neither Neovim nor the config attaches anything to it. (On Windows such a
+  -- client can stay listed for long: rustup's proxy is killed and the server behind it holds the pipes.)
+  local function live()
+    return vim.tbl_filter(function(c)
+      return not c:is_stopped()
+    end, all())
+  end
+  vim.wait(10000, function()
+    return #all() == 0
   end, 20)
+  assert(#live() == 0, "a language server of the previous test is still running: " .. vim
+    .inspect(vim.tbl_map(function(c)
+      return {
+        id = c.id,
+        name = c.name,
+        root = c.root_dir,
+        initialized = c.initialized,
+        folders = vim.tbl_map(function(f)
+          return f.name
+        end, c.workspace_folders or {}),
+        buffers = vim.tbl_map(function(b)
+          return vim.api.nvim_buf_get_name(b)
+        end, vim.tbl_keys(c.attached_buffers or {})),
+      }
+    end, live()))
+    :gsub("%s+", " "))
 end
 
 local function reset_world()
@@ -140,8 +169,10 @@ local function reset_world()
     pcall(undo[i])
   end
   undo = {}
-  stop_all_clients()
+  -- the buffers first: a force-stopped server ends by a signal, and xyno-rust's crash restart brings it back
+  -- 500 ms later for the buffers it had, while a slow runner is still waiting for the old one to go
   pcall(vim.cmd, "silent! %bwipeout!")
+  stop_all_clients()
   vim.fn.delete(state_file)
 end
 
@@ -188,7 +219,7 @@ describe("rust_context", function()
       H.eq({ "csr" }, s["rust-analyzer"].cargo.features)
       H.eq(false, s["rust-analyzer"].cargo.noDefaultFeatures)
       H.eq(true, s["rust-analyzer"].cargo.targetDir, "other cargo defaults kept")
-      H.eq(8, s["rust-analyzer"].numThreads, "other defaults kept")
+      H.eq((require("config.ra_threads").for_cores()), s["rust-analyzer"].numThreads, "other defaults kept")
       -- the shared default table is not modified
       H.eq(base["rust-analyzer"].cargo, o.default_settings["rust-analyzer"].cargo)
       -- a member path of the workspace resolves to the same stored context
@@ -205,7 +236,7 @@ describe("rust_context", function()
 
     it("bacon_ls before_init rebuilds init options and settings from bacon_args(ctx)", function()
       local def = plugin_opts("nvim-lspconfig").servers.bacon_ls
-      local root = crate('[package]\nname = "p"\n')
+      local root = crate('[package]\nname = "p"\n[features]\nssr = []\n') -- declares what is stored below
       notes()
       local default_args = { "--workspace", "--all-features", "--no-deps", "--keep-going" }
       H.eq(default_args, def.init_options.cargo.extraArgs, "precondition: defaults")
@@ -303,6 +334,55 @@ describe("rust_context with live servers", function()
     return session.ra.settings["rust-analyzer"].cargo
   end
 
+  --- What the servers and the editor hold, for a wait that timed out (printed with the failure).
+  local function server_state()
+    local out = { "server state:" }
+    local function add(label, v)
+      out[#out + 1] = ("  %s: %s"):format(label, (vim.inspect(v, { newline = " ", indent = "" })))
+    end
+    add("root", session.root)
+    add(
+      "diagnostics",
+      vim.tbl_map(function(d)
+        return { d.source, d.message:sub(1, 80) }
+      end, vim.diagnostic.get(session.buf))
+    )
+    for _, c in ipairs(vim.lsp.get_clients()) do
+      add(
+        "client " .. c.name .. " " .. c.id,
+        { root = c.root_dir, folders = c.workspace_folders, attached = c.attached_buffers[session.buf] }
+      )
+    end
+    local ra = session.ra
+    if ra and not ra:is_stopped() then
+      add("ra cargo settings", ra.settings["rust-analyzer"].cargo)
+      local doc = { uri = vim.uri_from_bufnr(session.buf) }
+      local status = ra:request_sync("rust-analyzer/analyzerStatus", { textDocument = doc }, 20000, session.buf)
+      -- workspaces, crates and their enabled cfgs; the dump of the whole configuration that follows is left out
+      out[#out + 1] = "  analyzerStatus:\n" .. tostring(status and status.result):gsub("Configuration:.*", "")
+      add(
+        "fresh textDocument/diagnostic",
+        ra:request_sync(
+          "textDocument/diagnostic",
+          { textDocument = doc, identifier = "rust-analyzer" },
+          20000,
+          session.buf
+        )
+      )
+    end
+    return table.concat(out, "\n")
+  end
+
+  --- H.wait_for that fails with the server state: a diagnostic that never arrives says nothing by itself.
+  local function await(pred, ms, msg)
+    local ok, err = pcall(H.wait_for, pred, ms, msg)
+    if not ok then
+      local got, state_text = pcall(server_state)
+      error(tostring(err) .. "\n" .. tostring(state_text) .. (got and "" or " (no server state)"), 0)
+    end
+    return err
+  end
+
   before_each(function()
     vim.fn.delete(state_file)
   end)
@@ -312,10 +392,6 @@ describe("rust_context with live servers", function()
   end)
 
   it("apply updates the matching rust-analyzer clients, reloads, restarts bacon_ls and notifies", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     local s = live()
     -- a second rust-analyzer client rooted at another workspace must stay untouched
     -- (started by hand: rustaceanvim would attach the existing client to it instead)
@@ -348,7 +424,7 @@ describe("rust_context with live servers", function()
     H.is_nil(cargo.target, "nil target clears the previous one")
     H.eq(true, cargo.targetDir, "unrelated cargo settings survive")
     H.is_nil(other.settings["rust-analyzer"].cargo.allFeatures, "other workspace's client untouched")
-    H.eq({ [s.root] = ctx }, state())
+    H.eq({ [rc.canon(s.root)] = ctx }, state()) -- (stored under one spelling per directory on Windows)
     H.eq("Rust context: " .. rc.describe(ctx), cap.list[#cap.list].msg)
     H.wait_for(function()
       return vim.tbl_contains(log, "RustLsp reloadWorkspace")
@@ -366,62 +442,46 @@ describe("rust_context with live servers", function()
   end)
 
   it("default context reports compile_error! from rust-analyzer and bacon-ls", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
-    H.known_issue(
-      { "macos" },
-      "rust-analyzer's compile_error diagnostic did not arrive within 150 s on macos-latest (runs 43440285823, 43443589115); live rust-analyzer flows are flaky there"
-    )
     local s = live()
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer")
     end, 150000, "rust-analyzer's compile_error diagnostic") -- the first load on a hosted macOS runner took over 60 s
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's compile_error diagnostic")
     end
   end)
 
   it("selecting only ssr removes the error in both tiers, reset brings it back", function()
-    H.known_issue(
-      { "macos" },
-      "same cause as the compile_error test above: rust-analyzer's diagnostic did not arrive within 150 s on macos-latest (runs 43974762464 and 43981179510 failed, 43978313704 passed); live rust-analyzer flows are flaky there"
-    )
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     local s = live()
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer") and (not s.bacon or conflict(s.buf, "bacon-ls"))
     end, 150000, "the compile_error in both tiers before the change") -- as long as the first live test: the first load on a hosted macOS runner is slow
     notes()
 
     rc.apply(s.root, { all = false, no_default = false, features = { "ssr" } })
-    H.wait_for(function()
+    await(function()
       return not conflict(s.buf, "rust-analyzer")
     end, 60000, "rust-analyzer's error to disappear with only ssr")
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return vim.deep_equal(bacon_args(), { "--workspace", "--features", "ssr", "--no-deps", "--keep-going" })
       end, 30000, "bacon_ls restarted with '--workspace --features ssr --no-deps'")
-      H.wait_for(function()
+      await(function()
         return not conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's error to disappear with only ssr")
     end
 
     rc.apply(s.root, nil)
-    H.wait_for(function()
+    await(function()
       return conflict(s.buf, "rust-analyzer")
     end, 60000, "rust-analyzer's error to come back after reset")
     if s.bacon then
-      H.wait_for(function()
+      await(function()
         return vim.deep_equal(bacon_args(), { "--workspace", "--all-features", "--no-deps", "--keep-going" })
       end, 30000, "bacon_ls restarted without the stale --features args")
-      H.wait_for(function()
+      await(function()
         return conflict(s.buf, "bacon-ls")
       end, 60000, "bacon-ls's error to come back after reset")
     end
@@ -432,10 +492,6 @@ describe("rust_context with live servers", function()
   -- the first workspace's: apply(second_root, ctx) must still reach it.
 
   it("a stored csr choice is applied on a fresh server start", function()
-    H.known_issue(
-      { "windows" },
-      "live servers need bacon_ls / rust-analyzer (windows-latest run 39647013043); the state-file sanitising failure is not diagnosed"
-    )
     H.need_rust()
     local ws = H.fixture("workspace")
     notes()

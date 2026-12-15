@@ -193,15 +193,13 @@ describe("gitsigns attach_to_untracked", function()
   end)
 
   it("an untracked file in a repo without commits gets 3 signs; 0 without the override", function()
-    H.known_issue(
-      { "windows" },
-      "gitsigns signs for an untracked file not seen on Windows (windows-latest run 39647013043; cause not diagnosed)"
-    )
     local dir = untracked_repo()
     local b = H.open(dir .. "/new.txt")
     H.wait_for(function()
       return sign_count(b) == 3
-    end, 15000, "3 gitsigns extmarks on the untracked file")
+      -- about 0.3 s on windows-latest since gitsigns dc7698f (13 timed runs of this file); one whole-suite run
+      -- there still took over 15 s, cause not known
+    end, 60000, "3 gitsigns extmarks on the untracked file")
 
     -- same file with the default (false): nothing attaches
     local gs = require("gitsigns")
@@ -578,7 +576,27 @@ end)
 -- ---------------------------------------------------- cargo_machete
 
 describe("cargo_machete", function()
+  -- whether the tool is on this machine is the spec's to say
+  local executable = vim.fn.executable
+  local function installed(yes)
+    vim.fn.executable = function(name)
+      if name == "cargo-machete" then
+        return yes and 1 or 0
+      end
+      return executable(name)
+    end
+  end
+  after_each(function()
+    vim.fn.executable = executable
+  end)
+
+  it("is not run when it is not installed: saving Cargo.toml raised ENOENT", function()
+    installed(false)
+    H.not_ok(linter("cargo_machete").condition({ filename = "/p/Cargo.toml", dirname = "/p" }))
+  end)
+
   it("condition: Cargo.toml only", function()
+    installed(true)
     local l = linter("cargo_machete")
     local function cond(f)
       return l.condition({ filename = f, dirname = vim.fs.dirname(f) })

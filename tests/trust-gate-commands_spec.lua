@@ -412,7 +412,14 @@ describe("cargo-deny / cargo-machete linters (they run `cargo metadata` with the
     trust.trust(ws)
     wt._reset()
     H.eq(true, linters.cargo_deny.condition(ctx))
-    H.eq(true, linters.cargo_machete.condition(ctx))
+    -- (as on a machine that has cargo-machete: without it there is nothing to run)
+    local executable = vim.fn.executable
+    vim.fn.executable = function(name)
+      return name == "cargo-machete" and 1 or executable(name)
+    end
+    local run = linters.cargo_machete.condition(ctx)
+    vim.fn.executable = executable
+    H.eq(true, run)
   end)
 end)
 
@@ -517,10 +524,6 @@ describe("the gate decides per case", function()
     end)
 
     it("saving Cargo.toml in nvim does not ask; a pulled build.rs next to it still does", function()
-      H.known_issue(
-        { "windows" },
-        "xyno-rust.nvim 56582e7 trust.rehash(root, saved) does not recognise the drive-letter absolute names that cargo metadata adds to the fingerprint (d:\\a\\...\\Cargo.toml next to the relative Cargo.toml), so an in-editor save of a manifest re-asks on Windows; plugin bug, reported to the owner, see docs/KNOWN_ISSUES.md"
-      )
       local ws = trusted_ws()
       wt.setup()
       vim.cmd.edit(vim.fn.fnameescape(ws .. "/Cargo.toml"))

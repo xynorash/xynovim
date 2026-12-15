@@ -5,7 +5,7 @@
 --
 -- The no-tool cases need the plugin version with the OSC 52 fallback (the lock file may still pin an
 -- older one; run with XYNOVIM_DEV_PLUGINS=<dir of the clones>, docs/DEV-PLUGINS.md) and skip otherwise.
--- xyno-os: linux (the clipboard provider is Linux only; fake wl-clipboard are sh scripts)
+-- xyno-os: linux (fake wl-clipboard sh scripts and X11/Wayland variables; macOS, Windows: the plugin's remote_spec)
 local H = require("xynotest.helpers")
 
 local function write(path, s)
@@ -96,6 +96,13 @@ return {
 }
 ]]
 
+--- xyno-clipboard also looks for a "herdr" process among Neovim's ancestors, so a suite started inside herdr
+--- would turn every "plain session" child into a remote one. The child keeps the variables that describe the
+--- session under test and skips the /proc walk (specified in the plugin's own suite).
+local ENV_ONLY_DETECT = [[package.preload["xyno_clipboard.detect"] = function() return { reason = function() ]]
+  .. [[for _, v in ipairs({ "TMUX", "SSH_TTY", "SSH_CONNECTION", "HERDR_PANE_ID" }) do ]]
+  .. [[if vim.env[v] ~= nil then return v end end end } end]]
+
 local function child(sb, extra)
   local dir = H.tmpdir()
   local script = dir .. "/child.lua"
@@ -113,7 +120,7 @@ end })
   )
   local r = vim
     .system(
-      { vim.fn.exepath("nvim"), "--headless", "-S", script },
+      { vim.fn.exepath("nvim"), "--cmd", "lua " .. ENV_ONLY_DETECT, "--headless", "-S", script },
       { text = true, env = base_env(sb, extra), clear_env = true, cwd = dir }
     )
     :wait(60000)

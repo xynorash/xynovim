@@ -340,6 +340,31 @@ describe("Guarded._build_command", function()
         at = at + 1
       end
     end
+    -- Since the lifeline (xyno-sandbox.nvim), a headless Neovim that ties the sandbox to its launcher
+    -- runs between `env -i` and bwrap: `nvim ... --cmd <loader> -l /dev/null <owner pid> <start> -- bwrap`.
+    -- Newer still, the job is a small perl front: `perl -t -X -e <script> -- nvim ...`, and the lifeline
+    -- gets two more words before its `--`: the front's pid and what the name supervisor guards.
+    local front = vim.fs.basename(out[at] or "") == "perl"
+    if front then
+      H.eq({ "-t", "-X", "-e" }, vim.list_slice(out, at + 1, at + 3))
+      H.eq("--", out[at + 5])
+      at = at + 6
+    end
+    if out[at] == vim.v.progpath then
+      H.eq({ "-u", "NONE", "-i", "NONE", "--headless", "--cmd" }, vim.list_slice(out, at + 1, at + 6))
+      H.match(out[at + 7], "lifeline", true)
+      H.eq({ "-l", "/dev/null", tostring(vim.uv.os_getpid()) }, vim.list_slice(out, at + 8, at + 10))
+      local words = out[at + 12] == "--" and 0 or 2
+      if words == 2 then
+        H.eq("@xyno-front-pid@", out[at + 12]) -- the front puts its own pid there
+        H.has(vim.json.decode(out[at + 13]).names, ".git")
+      end
+      H.eq("--", out[at + 12 + words])
+      at = at + 13 + words
+    end
+    for _, a in ipairs(out) do
+      H.no_match(a, "s3cret", true, "the token must not be anywhere on the command line")
+    end
     H.eq("bwrap", vim.fs.basename(out[at]))
     H.eq("claude", out[#out - #claude():_build_command("do it", ctx) + 1])
     local unset = is_env -- `env -i` passes only an allowlist: the token never exists
@@ -461,10 +486,6 @@ describe("Guarded.make_request", function()
   end)
 
   it("takes a forced 'before 99 request' snapshot of the buffer path before the request starts", function()
-    H.need_os(
-      { "linux" },
-      "times out waiting for the snapshot commit on macos-latest (run 38912021512), cause not diagnosed"
-    )
     local dir = H.open_fixture("basic", "src/main.rs", { git = true })
     local lh = require("xyno_history")
     local order, snap = {}, nil
@@ -490,7 +511,7 @@ describe("Guarded.make_request", function()
     H.eq(0, rec.n, "the agent must wait for the checkpoint")
     H.wait_for(function()
       return rec.n == 1
-    end, 20000, "the request to start after the snapshot")
+    end, 90000, "the request to start after the snapshot") -- a cold, loaded Windows runner needs over 15 s
     H.eq("done", order[2], "claude started before the snapshot finished")
     H.eq("claude", rec.order[1])
     H.eq(buf_path, snap.path)
@@ -509,6 +530,57 @@ describe("Guarded.make_request", function()
         end
       end
     end, 20000, "refs/lochist commit 'before 99 request'")
+  end)
+
+  -- It used to start after 15 s anyway: on a loaded Windows or macOS machine the checkpoint takes longer, and
+  -- the agent then rewrote files that were not in it yet.
+  it("a slow checkpoint is waited for, however long it takes beyond the old 15 s", function()
+    H.open_fixture("basic", "src/main.rs", { git = true })
+    local done
+    patch(require("xyno_history"), {
+      snapshot = function(opts)
+        done = opts.done
+      end,
+    })
+    guarded():make_request("q", new_context(), new_observer())
+    vim.wait(16500, function()
+      return rec.n > 0
+    end, 50)
+    H.eq(0, rec.n, "the agent was started without its checkpoint")
+    done("deadbeef")
+    H.eq(1, rec.n)
+    rec.observers[1].on_complete("success", "")
+  end)
+
+  it("a checkpoint that never ends: the agent is not started, the request fails, auto-save comes back", function()
+    H.open_fixture("basic", "src/main.rs", { git = true })
+    local done
+    patch(require("xyno_history"), {
+      snapshot = function(opts)
+        done = opts.done
+      end,
+    })
+    local notes = {}
+    patch(vim, {
+      notify = function(m, l)
+        notes[#notes + 1] = { m, l }
+      end,
+    })
+    vim.g.xynovim_99_checkpoint_timeout_ms = 200
+    local obs = new_observer()
+    guarded():make_request("q", new_context(), obs)
+    local ok = vim.wait(5000, function()
+      return #obs.completed > 0
+    end, 20)
+    vim.g.xynovim_99_checkpoint_timeout_ms = nil
+    H.ok(ok, "the request was left hanging")
+    H.eq("failed", obs.completed[1][1])
+    H.has(obs.completed[1][2], "checkpoint")
+    H.eq(vim.log.levels.ERROR, notes[#notes][2])
+    H.eq(0, rec.n)
+    H.eq(true, autosave().enabled())
+    done("late") -- a checkpoint that ends after all starts nothing
+    H.eq(0, rec.n)
   end)
 
   it("starts the agent only from the checkpoint's done callback; a cancel before that never starts it", function()
@@ -707,7 +779,14 @@ describe("Guard with a stub provider", function()
     local dir = H.open_fixture("basic", "src/main.rs", { git = true })
     local work = H.tmpdir()
     local flag, args_file, answer = work .. "/started", work .. "/args", work .. "/answer"
-    local script = ('echo "$0 $1" > %s; echo up > %s; sleep 1; printf stubbed > %s'):format(args_file, flag, answer)
+    -- the stub answers when the spec says so: with a fixed `sleep 1` a slow runner saw it finished already
+    local go = work .. "/go"
+    local script = ('echo "$0 $1" > %s; echo up > %s; while [ ! -e %s ]; do sleep 0.05; done; printf stubbed > %s'):format(
+      args_file,
+      flag,
+      go,
+      answer
+    )
     local restore = patch(claude(), {
       _build_command = function()
         return { "bash", "-c", script }
@@ -747,6 +826,7 @@ describe("Guard with a stub provider", function()
     H.is_nil(done, "request already finished")
     H.eq(false, autosave().enabled(), "auto-save on while the request is in flight")
 
+    vim.fn.writefile({ "go" }, go)
     H.wait_for(function()
       return done
     end, 15000, "on_complete")

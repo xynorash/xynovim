@@ -5,8 +5,10 @@
 -- apply_workspace_edit is wrapped to remember, for an edit that changes text in two or more buffers, each
 -- buffer's undo sequence number before and after. `u` (and <C-r>) in one of those buffers, while it still
 -- sits exactly at the state the edit left, goes back (forward) in all of them. Anything else is the stock
--- `u`: a count, a buffer that was edited since, a single-file edit. Edits that also create, rename or
--- delete files (a module rename) are not grouped: those cannot be undone from here.
+-- `u`: a count, a buffer that was edited since, a single-file edit.
+--
+-- Edits that also create, rename or delete files (a module rename) go to xyno-rust.nvim's rename_txn,
+-- which takes the file operations back as well (it maps `u` / <C-r> in the files it touched).
 local M = {}
 
 local wrapped = false
@@ -17,6 +19,17 @@ local function seq_cur(buf)
   return vim.api.nvim_buf_call(buf, function()
     return vim.fn.undotree().seq_cur
   end)
+end
+
+--- The transaction module of xyno-rust.nvim for an edit with file operations; nil for other edits and
+--- with a plugin that does not have it.
+local function file_ops_txn(edit)
+  for _, c in ipairs(edit.documentChanges or {}) do
+    if c.kind then
+      local ok, txn = pcall(require, "xyno_rust.rename_txn")
+      return ok and txn or nil
+    end
+  end
 end
 
 --- Buffers an edit changes text in (nil when it has file operations).
@@ -38,7 +51,7 @@ local function text_buffers(edit)
   end
   local seen, bufs = {}, {}
   for _, uri in ipairs(uris) do
-    local ok, buf = pcall(vim.uri_to_bufnr, uri)
+    local ok, buf = pcall(vim.uri and vim.uri.to_buf or vim.uri_to_bufnr, uri) -- vim.uri.* from 0.13
     if ok and not seen[buf] then
       seen[buf] = true
       bufs[#bufs + 1] = buf
@@ -54,6 +67,14 @@ local function wrap()
   wrapped = true
   local orig = vim.lsp.util.apply_workspace_edit
   vim.lsp.util.apply_workspace_edit = function(edit, ...)
+    local txn = type(edit) == "table" and file_ops_txn(edit) or nil
+    if txn then
+      local enc = ...
+      M.last = nil
+      -- save = false: what an LSP edit leaves unsaved stays unsaved, as without this wrapper
+      txn.apply(edit, enc, { apply = orig, save = false })
+      return
+    end
     local bufs = type(edit) == "table" and text_buffers(edit) or nil
     if not bufs or #bufs < 2 then
       return orig(edit, ...)

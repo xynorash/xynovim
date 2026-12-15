@@ -138,6 +138,20 @@ function H.wait_for(pred, timeout_ms, msg)
   return value
 end
 
+--- `:checkhealth <name>` and its report lines. Neovim 0.13 runs the checks asynchronously and sets
+--- filetype=checkhealth only when all of them have run (0.12 ran them before the command returned), so a
+--- spec that reads the buffer at once sees an empty or partial report.
+function H.checkhealth(name, timeout_ms)
+  vim.cmd("checkhealth " .. (name or ""))
+  local buf = vim.api.nvim_get_current_buf()
+  H.wait_for(function()
+    return vim.bo[buf].filetype == "checkhealth"
+  end, timeout_ms or 60000, ":checkhealth " .. (name or ""))
+  -- LazyVim maps `q` in the report from a scheduled callback: run it now, or it hits the wiped buffer later
+  vim.wait(100)
+  return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+end
+
 function H.clients(bufnr, name)
   return vim.lsp.get_clients({ bufnr = bufnr, name = name })
 end
@@ -308,6 +322,28 @@ end
 
 --- bash by absolute path (specs that run bootstrap.sh with a cleared environment).
 H.bash = vim.uv.fs_stat("/usr/bin/bash") and "/usr/bin/bash" or vim.fn.exepath("bash")
+if vim.fn.has("win32") == 1 then
+  -- Git's bash: `bash` on PATH can be the WSL launcher of System32, which has no distribution behind it
+  local git = vim.fs.normalize(vim.fn.exepath("git"))
+  local root = vim.fs.dirname(vim.fs.dirname(git))
+  for _, p in ipairs({ root .. "/bin/bash.exe", vim.fs.dirname(root) .. "/bin/bash.exe" }) do
+    if git ~= "" and vim.uv.fs_stat(p) then
+      H.bash = p
+      break
+    end
+  end
+end
+
+--- The command Mason links for `name` (mason/bin/<name>, or its .cmd / .exe on Windows), nil when not there.
+function H.mason_bin(name)
+  local base = vim.fn.stdpath("data") .. "/mason/bin/" .. name
+  for _, suffix in ipairs(vim.fn.has("win32") == 1 and { ".cmd", ".exe" } or { "" }) do
+    if vim.uv.fs_stat(base .. suffix) then
+      return base .. suffix
+    end
+  end
+  return nil
+end
 
 --- "linux", "macos" or "windows".
 H.os = vim.fn.has("win32") == 1 and "windows" or vim.fn.has("mac") == 1 and "macos" or "linux"
@@ -333,6 +369,43 @@ function H.need_posix(reason)
   H.need_os({ "linux", "macos" }, reason)
 end
 
+--- A path as the platform spells it. neotest's position ids on Windows use backslashes, and a path with forward
+--- slashes (or both) is not found.
+function H.native(path)
+  return H.is_win and (path:gsub("/", "\\")) or path
+end
+
+--- Windows, headless: a job with a terminal (neotest's runs, :terminal) writes into this process's redirected
+--- stdout instead of its pseudo console, so neotest read an empty output and no result ever came back. A real
+--- session does not have this: Neovim's server replaces its standard handles with CONIN$ / CONOUT$ for exactly
+--- that reason ("ConPTY doesn't work if stdin and stdout are pipes", channel.c, embedded mode). Do the same for
+--- the children of this headless run; what the spec prints (io.write) still goes where it went.
+local console_done = false
+function H.console_for_ptys()
+  if not H.is_win or console_done then
+    return
+  end
+  console_done = true
+  local ffi = require("ffi")
+  pcall(
+    ffi.cdef,
+    [[
+    void *CreateFileA(const char *, unsigned long, unsigned long, void *, unsigned long, unsigned long, void *);
+    int SetStdHandle(unsigned long, void *);
+  ]]
+  )
+  local function open(name)
+    -- GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+    local h = ffi.C.CreateFileA(name, 0xC0000000, 3, nil, 3, 0, nil)
+    assert(ffi.cast("intptr_t", h) ~= -1, "no console: cannot open " .. name)
+    return h
+  end
+  local out = open("CONOUT$")
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -10), open("CONIN$")) -- STD_INPUT_HANDLE
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -11), out) -- STD_OUTPUT_HANDLE
+  ffi.C.SetStdHandle(ffi.cast("unsigned long", -12), out) -- STD_ERROR_HANDLE
+end
+
 function H.skip_file(reason)
   harness.skip(reason)
 end
@@ -351,6 +424,86 @@ function H.need_sandbox()
 end
 function H.need_tmux()
   need(H.tmux_available)
+end
+
+-- ----------------------------------------------------------- stand-in programs
+
+--- An executable `name` in `dir` that a test puts on PATH in place of the real tool: the sh script on Linux
+--- and macOS; on Windows, where only a real .exe is found by that name, the same behaviour in Rust, compiled
+--- there (the Rust tools are a prerequisite of this config; skips without rustc).
+function H.fake_program(dir, name, sh_body, rust_body)
+  if not H.is_win then
+    local f = assert(io.open(dir .. "/" .. name, "wb"))
+    f:write("#!/bin/sh\n" .. sh_body .. "\n")
+    f:close()
+    assert(vim.uv.fs_chmod(dir .. "/" .. name, 493))
+    return
+  end
+  if vim.fn.executable("rustc") ~= 1 then
+    harness.skip("rustc not found (the stand-in " .. name .. " is compiled)")
+  end
+  local src = dir .. "/" .. name:gsub("%W", "_") .. ".rs"
+  local f = assert(io.open(src, "wb"))
+  f:write("#![allow(unused_imports)]\nuse std::io::Write;\nfn main() {\n" .. rust_body .. "\n}\n")
+  f:close()
+  local r = vim
+    .system({ "rustc", "--edition", "2021", "-o", dir .. "/" .. name .. ".exe", src }, { text = true })
+    :wait(120000)
+  assert(r.code == 0, "compiling the stand-in " .. name .. ": " .. (r.stderr or ""))
+end
+
+--- `dir` in front of PATH, with the platform's separator.
+function H.path_prepend(dir)
+  vim.env.PATH = dir .. (H.is_win and ";" or ":") .. vim.env.PATH
+end
+
+-- ---------------------------------------------------------------- processes
+
+--- Every process of the machine as { pid, ppid, cmd }: POSIX ps (Linux and macOS alike; /proc exists only on
+--- Linux), CIM on Windows. Errors when the list does not hold this nvim, so "no such child" cannot pass on a
+--- machine where nothing was looked at.
+function H.processes()
+  local cmd = H.is_win
+      and {
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }',
+      }
+    or { "ps", "-A", "-ww", "-o", "pid=,ppid=,args=" }
+  local r = vim.system(cmd, { text = true }):wait(60000)
+  assert(r.code == 0, "listing processes: " .. (r.stderr or ""))
+  local out, me = {}, false
+  for line in (r.stdout or ""):gmatch("[^\r\n]+") do
+    local pid, ppid, args = line:match("^%s*(%d+)%s+(%d+)%s*(.*)$")
+    if pid then
+      out[#out + 1] = { pid = tonumber(pid), ppid = tonumber(ppid), cmd = args }
+      me = me or tonumber(pid) == vim.uv.os_getpid()
+    end
+  end
+  assert(me, "the process list does not hold this nvim")
+  return out
+end
+
+--- The processes below this nvim in the process tree.
+function H.descendants()
+  local by_pid, out = {}, {}
+  local all = H.processes()
+  for _, p in ipairs(all) do
+    by_pid[p.pid] = p
+  end
+  local me = vim.uv.os_getpid()
+  for _, p in ipairs(all) do
+    local up, depth = p.ppid, 0
+    while up and depth < 20 do
+      if up == me then
+        out[#out + 1] = p
+        break
+      end
+      up, depth = by_pid[up] and by_pid[up].ppid, depth + 1
+    end
+  end
+  return out
 end
 
 -- -------------------------------------------------------------- temp + cleanup
@@ -491,7 +644,8 @@ function H.fixture(name, opts)
     local r = run({ "cp", "-a", "--no-preserve=ownership", src, dir .. "/" })
     assert(r.code == 0, "copying fixture " .. name .. ": " .. (r.stderr or ""))
   else
-    H.copy_tree(src, dir .. "/" .. name) -- BSD cp lacks --no-preserve, Windows has no cp
+    local ok, err = pcall(H.copy_tree, src, dir .. "/" .. name) -- BSD cp lacks --no-preserve, Windows has no cp
+    assert(ok, "copying fixture " .. name .. ": " .. tostring(err))
   end
   local dest = dir .. "/" .. name
   if opts.git then
@@ -558,11 +712,12 @@ function H.cleanup()
     vim.cmd("noautocmd silent! %bwipeout!")
   end)
   pcall(function()
-    for _, c in ipairs(vim.lsp.get_clients()) do
+    -- also the ones still initializing: get_clients() hides them by default
+    for _, c in ipairs(vim.lsp.get_clients({ _uninitialized = true })) do
       c:stop(true)
     end
     vim.wait(2000, function()
-      return #vim.lsp.get_clients() == 0
+      return #vim.lsp.get_clients({ _uninitialized = true }) == 0
     end, 20)
   end)
   for sock in pairs(H._tmux) do

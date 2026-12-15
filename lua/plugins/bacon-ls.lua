@@ -34,6 +34,8 @@ local bacon_ls_settings = {
     -- at 500 ms for gaps of 80-300 ms, but 32 runs at 250 ms with 300 ms gaps and 40 at 150 ms.
     -- On a big workspace every extra run costs seconds of CPU, so 500 stays; to trade
     -- runs for latency set `vim.g.xynovim_clippy_debounce_ms` (e.g. 250: 320 ms latency) in options.
+    -- With xyno-rust's live_check (see typing_only below) the same quiet period is kept on the editor's
+    -- side and a save ends it: this value is then only the fallback of an older plugin checkout.
     updateOnInsertDebounceMillis = tonumber(vim.g.xynovim_clippy_debounce_ms) or 500,
     -- OFF deliberately: with ~1s auto-save, checkOnSave is a second run
     -- pipeline racing the updateOnInsert one - runs cancel each other and
@@ -44,18 +46,54 @@ local bacon_ls_settings = {
   },
 }
 
+local function quiet_ms()
+  return tonumber(vim.g.xynovim_clippy_debounce_ms) or 500
+end
+
+--- xyno_rust.live_check: the quiet period while typing is kept in the editor, so that a save can end it
+--- (bacon-ls has one debounce for everything, and its didSave does not end it: a lint of the saved text
+--- came 564 ms after :w). nil with a plugin checkout that does not have it.
+local function live_check()
+  local ok, live = pcall(require, "xyno_rust.live_check")
+  return ok and live or nil
+end
+
+--- The settings for a server whose changes live_check holds back: no debounce of its own, and each
+--- lint's help as its own diagnostic (folded back into the lint by config/diag_dedup.lua). Without the
+--- latter bacon-ls sends none of clippy's machine-applicable fixes to a client that understands
+--- relatedInformation, as Neovim does: neither <leader>ca nor :RustFixAll had any. Both come with the
+--- plugin version whose edit guard converts bacon-ls's character columns.
+local function typing_only(cargo)
+  if live_check() then
+    cargo.updateOnInsertDebounceMillis = 0
+    cargo.separateChildDiagnostics = true
+  end
+end
+
 local no_cargo_told = false
+
+--- Windows: Mason's bin/bacon-ls.cmd runs the server under cmd.exe, so the process Neovim knows is cmd.exe:
+--- :RustRestart could not kill a hung bacon-ls and a killed client left the server behind. Mason's own
+--- bacon-ls.exe is started instead. nil elsewhere (and before it is installed): lspconfig's `bacon-ls`.
+local function windows_cmd()
+  if vim.fn.has("win32") ~= 1 then
+    return nil
+  end
+  local exe = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "packages", "bacon-ls", "bin", "bacon-ls.exe")
+  return vim.uv.fs_stat(exe) and { exe } or nil
+end
 
 return {
   "neovim/nvim-lspconfig",
   opts = {
     servers = {
       bacon_ls = {
-        -- Uses Mason's bacon-ls (>= 0.31.0). The run-abort / stale-diagnostics
+        -- Uses Mason's bacon-ls (>= 0.31.0; on Windows 0.32.0, lua/plugins/mason-pin.lua). The run-abort / stale-diagnostics
         -- fixes we needed were merged upstream as crisidev/bacon-ls#139 and
         -- shipped in 0.31.0, so the old local patched-build `cmd` override
         -- (~/.cargo/bin/bacon-ls) is gone.
         init_options = bacon_ls_settings,
+        cmd = windows_cmd(),
         -- One client per Cargo WORKSPACE, rooted at the outermost manifest
         -- with a [workspace] table (xyno_rust.rust_context.root), not at the
         -- nearest Cargo.toml: bacon-ls mirrors its root into a shadow, so a
@@ -113,7 +151,8 @@ return {
           end
         end,
         -- bacon-ls publishes one identical diagnostic per span of a lint (an `unused imports` warning three
-        -- times): drop exact duplicates before they reach vim.diagnostic (config/diag_dedup.lua)
+        -- times): drop exact duplicates before they reach vim.diagnostic, and put the helps back into
+        -- their lints (config/diag_dedup.lua)
         handlers = {
           ["textDocument/publishDiagnostics"] = function(...)
             return require("config.diag_dedup").publish_handler(...)
@@ -135,13 +174,20 @@ return {
           -- config.root_dir is the workspace root that root_dir above resolved (through cargo): it is
           -- the key itself, asking cargo for it again would only block the main loop
           local key = config.root_dir and rc.canon(config.root_dir) or rc.root((vim.uv.cwd() or ".") .. "/x")
-          local ctx = rc.get(key)
+          local ctx = require("config.rust_context_guard").get(key)
           local s = vim.deepcopy(bacon_ls_settings)
           s.cargo.extraArgs = rc.bacon_args(ctx)
+          typing_only(s.cargo)
           params.initializationOptions = s
           -- in place: the client already holds a reference to this table
           config.settings = config.settings or {}
           config.settings.bacon_ls = s
+        end,
+        on_init = function(client)
+          local live = live_check()
+          if live then
+            live.protect(client, quiet_ms())
+          end
         end,
         -- Also answered to the server's workspace/configuration pull.
         settings = { bacon_ls = bacon_ls_settings },

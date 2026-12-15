@@ -138,7 +138,8 @@
 
 <h2 id="notes">Details that save time</h2>
 <ul>
-<li><strong>Doc-tests are separate.</strong> neotest cannot run doc-tests through nextest, so <code>&lt;leader&gt;tD</code> runs plain <code>cargo test --doc</code>.</li>
+<li><strong>Doc-tests come along.</strong> nextest cannot run doc-tests, so running a file or everything runs them with <code>cargo test --doc</code> after the other tests and reports them in the same place. <code>&lt;leader&gt;tD</code> is the plain terminal run.</li>
+<li><strong>The results panel.</strong> A failed run opens it (<code>&lt;leader&gt;tp</code> toggles): failures with file, line and reason, a diff for <code>assert_eq!</code>, each test's own output, keys to run or debug the test under the cursor and to rerun the failed ones. Your <code>.config/nextest.toml</code> applies; <code>&lt;leader&gt;tP</code> picks a profile.</li>
 <li><strong>No progress bar noise.</strong> neotest runs nextest in a pseudo-terminal, where nextest drew its live progress bar and the redraws buried the failure text. The configuration sets <code>NEXTEST_HIDE_PROGRESS_BAR=1</code> for nextest runs started from Neovim.</li>
 <li><strong>The same features as the diagnostics.</strong> The test and coverage runs use the Cargo features and target you chose with <code>:RustContext</code>, so a test run does not rebuild with a different feature set than the one your diagnostics use.</li>
 <li><strong><code>:RustTargets</code></strong> (<code>&lt;leader&gt;rX</code>) lists every binary, example, test and bench target of the workspace with run, test and build actions.</li>

@@ -33,7 +33,7 @@ return {
         vim.list_extend(cmd, { "--workspace", "--ignore-run-fail", "--lcov", "--output-path", "target/lcov.info" })
         -- same features/target as the diagnostics (:RustContext)
         local rc = require("xyno_rust.rust_context")
-        vim.list_extend(cmd, rc.cargo_flags(rc.get(root)))
+        vim.list_extend(cmd, rc.cargo_flags(require("config.rust_context_guard").get(root)))
         -- cargo llvm-cov builds the workspace (build.rs, proc macros) and runs its tests: workspace trust first
         require("config.workspace_trust").system(cmd, {
           cwd = root,
@@ -46,17 +46,20 @@ return {
             if o.denied then
               return -- refused: the gate said so already
             end
+            local ui = require("config.test_ui")
+            -- cargo test prints results on stdout, nextest on stderr
+            local text = (o.stdout or "") .. "\n" .. (o.stderr or "")
             if o.code ~= 0 then
+              ui.coverage_results(text, root)
               return vim.notify("coverage run failed:\n" .. (o.stderr or ""):sub(-600), vim.log.levels.ERROR)
             end
             vim.cmd("CoverageLoad")
             vim.cmd("CoverageShow")
             vim.notify("coverage loaded (" .. root .. "/target/lcov.info)")
             -- total and the weakest files; the results panel (<leader>tp) header carries the total too
-            local ui = require("config.test_ui")
             local sum = ui.lcov_summary(root .. "/target/lcov.info")
+            ui.coverage_results(text, root, sum)
             if sum then
-              ui.state.coverage = sum
               local weak = {}
               for i = 1, math.min(3, #sum.files) do
                 local f = sum.files[i]
@@ -72,13 +75,9 @@ return {
                 vim.log.levels.INFO,
                 { title = "coverage" }
               )
-              if ui.state.run and ui.state.win and vim.api.nvim_win_is_valid(ui.state.win) then
-                ui.state.run.coverage = sum
-                ui.show(ui.state.run, {})
-              end
             end
-            -- cargo test: "1 failed;", nextest: "1 failed,"
-            if (o.stderr or ""):find("[1-9]%d* failed") or (o.stdout or ""):find("[1-9]%d* failed") then
+            -- cargo test: "1 failed;", nextest: "1 failed," / "1 timed out" / "1 exec failed"
+            if text:find("[1-9]%d* failed") or text:find("[1-9]%d* timed out") then
               vim.notify("coverage: some tests FAILED (the report is still written)", vim.log.levels.WARN)
             end
           end)
@@ -120,5 +119,18 @@ return {
       end,
     }
     require("coverage").setup(opts)
+    -- the summary float is a plenary popup: a content window inside a second window that draws the frame.
+    -- 'winborder' (options.lua) gave both of them a border of their own, so the frame was doubled.
+    local coverage = require("coverage")
+    local show = coverage.summary -- what :CoverageSummary and <leader>tG call
+    coverage.summary = function(...)
+      local winborder = vim.o.winborder
+      vim.o.winborder = ""
+      local ok, err = pcall(show, ...)
+      vim.o.winborder = winborder
+      if not ok then
+        error(err, 0)
+      end
+    end
   end,
 }

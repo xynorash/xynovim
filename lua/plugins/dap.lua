@@ -2,6 +2,7 @@
 --   * Rust launch configs that default to the package binary under
 --     <target dir>/debug/ instead of the project root,
 --   * a wider dap-ui sidebar (long Rust type names) with wrapping on,
+--   * F5 / F9 / F10 / F11 / Shift-F11 / Shift-F5 and a clickable step bar (config/dap_controls.lua),
 --   * <leader>dR: debuggables for the WHOLE workspace (binaries, examples and
 --     the current file's rust-analyzer runnables) - <leader>dr only offers
 --     what rust-analyzer returns for the current file (lib.rs: just tests).
@@ -171,6 +172,12 @@ local function lldb_lookup_script()
   return sysroot_script or nil
 end
 
+--- With the MSVC debug information of Windows the usual "after the prologue" address of `rust_panic` lies in
+--- its abort path (the inlined abort_internal), which a panic never runs: the program ended with exit 101 and
+--- no stop. The breakpoint goes on the function's first instruction there.
+local panic_breakpoint = vim.fn.has("win32") == 1 and "breakpoint set --skip-prologue false -n rust_panic"
+  or "breakpoint set -n rust_panic"
+
 --- Every codelldb launch of Rust code (configs 1-3 below, <leader>dr via
 --- rustaceanvim, <leader>dR, launch.json: all carry sourceLanguages = rust)
 --- gets rust's lldb formatters and a breakpoint on `rust_panic`, so a panic
@@ -183,6 +190,12 @@ local function rust_lldb_init(config)
   if config.type ~= "codelldb" or not vim.tbl_contains(config.sourceLanguages or {}, "rust") then
     return config
   end
+  -- codelldb's REPL (the dap-ui console below the variables) starts in "commands" mode, where `sum + 100` is an
+  -- unknown lldb command and only `?expr` evaluates. In "evaluate" mode plain input is an expression and a
+  -- leading backtick runs an lldb command.
+  -- the setting travels as `_adapterSettings` in the launch request (what codelldb's own editor extension
+  -- sends; a top-level `consoleMode` is ignored: checked against codelldb 1.12.3).
+  config._adapterSettings = vim.tbl_extend("keep", config._adapterSettings or {}, { consoleMode = "evaluate" })
   local cmds = vim.deepcopy(type(config.initCommands) == "table" and config.initCommands or {})
   local script = lldb_lookup_script()
   if script and not vim.iter(cmds):any(function(c)
@@ -214,10 +227,20 @@ local function rust_lldb_init(config)
     end
     config.postRunCommands = post
   end
-  if not vim.tbl_contains(cmds, "breakpoint set -n rust_panic") then
-    cmds[#cmds + 1] = "breakpoint set -n rust_panic"
+  if not vim.tbl_contains(cmds, panic_breakpoint) then
+    cmds[#cmds + 1] = panic_breakpoint
   end
   config.initCommands = cmds
+  -- MSVC builds: a watch or hover on a name that is not there hung the adapter for good (scripts/lldb/xyno_windows.py)
+  local guard = vim.fn.has("win32") == 1 and require("config.dap_values").script("xyno_windows.py")
+  if guard then
+    local pre = vim.deepcopy(type(config.preRunCommands) == "table" and config.preRunCommands or {})
+    local line = 'command script import "' .. guard .. '"'
+    if not vim.tbl_contains(pre, line) then
+      pre[#pre + 1] = line
+    end
+    config.preRunCommands = pre
+  end
   return config
 end
 
@@ -331,32 +354,18 @@ local function pick_workspace_debuggable()
   end)
 end
 
---- <leader>dP: dap.pause() picks from session.threads, which codelldb fills only when it stops, so
---- on a running process it saw no thread ("No thread to stop") and did nothing. Ask for the threads first.
-local function pause()
-  local dap = require("dap")
-  local session = dap.session()
-  if not session then
-    return notify("no debug session", vim.log.levels.WARN)
-  end
-  if next(session.threads or {}) then
-    return dap.pause()
-  end
-  session:request("threads", nil, function(err, resp)
-    local t = not err and resp and resp.threads and resp.threads[1]
-    if not t then
-      return notify("no thread to pause", vim.log.levels.WARN)
-    end
-    dap.pause(t.id)
-  end)
-end
-
 return {
   {
     "mfussenegger/nvim-dap",
-    keys = {
+    keys = vim.list_extend({
       { "<leader>dR", pick_workspace_debuggable, desc = "Rust Debuggables (whole workspace)" },
-      { "<leader>dP", pause, desc = "Pause" },
+      {
+        "<leader>dP",
+        function()
+          require("config.dap_controls").pause()
+        end,
+        desc = "Pause",
+      },
       {
         "<leader>dv",
         function()
@@ -387,6 +396,28 @@ return {
         desc = "Exception breakpoints (panic, throw, catch)",
       },
       {
+        "<leader>dT",
+        function()
+          require("config.dap_async").open()
+        end,
+        desc = "Async tasks (tokio): await chains",
+      },
+      {
+        "<leader>dm",
+        function()
+          require("config.dap_memory").open_at_cursor()
+        end,
+        mode = { "n", "x" },
+        desc = "Memory of the value under cursor",
+      },
+      {
+        "<leader>dA",
+        function()
+          require("config.dap_disasm").open()
+        end,
+        desc = "Disassembly of the current frame",
+      },
+      {
         "<leader>dQ",
         function()
           require("dap").list_breakpoints()
@@ -394,7 +425,8 @@ return {
         end,
         desc = "Breakpoints to quickfix",
       },
-    },
+      -- F5 F9 F10 F11 Shift-F11 Shift-F5 (and F6 F7 F8), see config/dap_controls.lua
+    }, require("config.dap_controls").lazy_keys()),
   },
   {
     "jay-babu/mason-nvim-dap.nvim",
@@ -409,6 +441,12 @@ return {
           -- definition" and then "Couldn't connect to 127.0.0.1:${port}": a message for the author of the
           -- config, and a second one with an unexpanded placeholder. One message with the way out instead.
           local adapter = require("dap").adapters.codelldb
+          -- Windows: the adapter itself, not Mason's .cmd wrapper (config/codelldb.lua)
+          local exe = require("config.codelldb").windows()
+          if exe and type(adapter) == "table" and adapter.executable then
+            adapter = vim.tbl_deep_extend("force", adapter, { executable = { command = exe } })
+            require("dap").adapters.codelldb = adapter
+          end
           if type(adapter) == "table" and adapter.executable and adapter.executable.command then
             require("dap").adapters.codelldb = function(on_adapter)
               local cmd = adapter.executable.command
@@ -429,12 +467,11 @@ return {
           require("dap").listeners.on_config["xynovim_rust_lldb"] = rust_lldb_init
           require("config.dap_panic").setup()
           require("config.dap_values").setup()
-          -- once per project: a debugger shows threads, not tokio tasks (xyno-rust.nvim, :TokioConsole)
+          require("config.dap_async").setup()
+          require("config.dap_controls").setup()
+          -- once per project: stack frames are threads; the tasks are in the async view (config/dap_async.lua)
           require("dap").listeners.after.event_initialized["xynovim_tokio_hint"] = function()
-            local ok, tk = pcall(require, "xyno_rust.tokio")
-            if ok then
-              pcall(tk.debug_hint)
-            end
+            require("config.dap_async").hint()
           end
         end,
       },
@@ -493,15 +530,12 @@ return {
         end,
       })
     end,
-    opts = function()
+    opts = function(_, opts)
       -- the sidebar is wide enough for `alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>`
       -- on a normal terminal, but never more than a third of it.
-      return {
-        wrap = true,
-        -- a side bar plus a bottom strip on a wide window, one bottom strip below 120 columns
-        -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
-        layouts = require("config.narrow").dapui_layouts(),
-      }
+      -- a side bar plus a bottom strip on a wide window, one bottom strip with a tabbed pane below 120 columns
+      -- (config/narrow.lua; the layouts are read again before the UI opens when the width class changed)
+      return vim.tbl_deep_extend("force", opts or {}, require("config.narrow").dapui_opts())
     end,
   },
   {

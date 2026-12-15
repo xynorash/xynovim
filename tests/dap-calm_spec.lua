@@ -34,24 +34,33 @@ describe("scopes pane", function()
 end)
 
 describe("dap-ui closes on terminate", function()
-  it("dap.terminate() then the terminated event closes the dapui layout; a natural exit keeps it", function()
+  it("closes while the session still lives when the user terminates it; a natural exit keeps it", function()
     local dap = require("dap")
     DV.setup()
     local closed = 0
+    local real_ui, real_session = package.loaded["dapui"], dap.session
     package.loaded["dapui"] = {
       close = function()
         closed = closed + 1
       end,
     }
-    local l = dap.listeners.after.event_terminated["xynovim_close_on_terminate"]
-    H.eq("function", type(l))
-    l() -- the program ended by itself
+    -- the program ended by itself: nothing of ours listens to the end of a session
+    for _, ev in ipairs({ "event_terminated", "event_exited", "disconnect" }) do
+      for key, fn in pairs(dap.listeners.after[ev]) do
+        if tostring(key):find("xynovim", 1, true) then
+          pcall(fn)
+        end
+      end
+    end
     H.eq(0, closed, "output stays readable in the console")
-    pcall(dap.terminate) -- no session: it only notifies, but the user asked
-    l()
-    H.eq(1, closed, "closed after the user's terminate")
-    l()
-    H.eq(1, closed, "and only once per request")
-    package.loaded["dapui"] = nil
+    pcall(dap.terminate) -- no session: there is nothing to end, the UI stays
+    H.eq(0, closed)
+    dap.session = function()
+      return { config = {}, capabilities = {} }
+    end
+    pcall(dap.terminate) -- (the stand-in session cannot be terminated; the UI is closed before that is tried)
+    dap.session = real_session
+    package.loaded["dapui"] = real_ui
+    H.eq(1, closed, "closed by the user's terminate, not by a later event")
   end)
 end)

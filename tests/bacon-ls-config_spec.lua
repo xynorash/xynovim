@@ -2,10 +2,10 @@
 -- xyno_rust.rust_restart, xyno_rust.rust_context.
 -- Needs rust-analyzer and cargo (skipped with a message otherwise); the
 -- bacon-ls binary is Mason's, from the real XDG_DATA_HOME.
--- xyno-os: linux,macos (bacon_ls never attaches on windows-latest, run 39655339161: three live tests time out after 63 s and the file after 240 s; cause not found)
 local H = require("xynotest.helpers")
 
 local mason_bin = vim.fn.stdpath("data") .. "/mason/bin"
+local mason_exe = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "packages", "bacon-ls", "bin", "bacon-ls.exe")
 
 --- The plugin spec's bacon_ls server table, evaluated fresh (own upvalues).
 local function plugin_server()
@@ -56,10 +56,6 @@ describe("bacon-ls config", function()
 
   -- 1
   it("declares the bacon_ls server with the cargo/clippy settings", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local srv = plugin_server()
     local want = {
       backend = "cargo",
@@ -78,15 +74,15 @@ describe("bacon-ls config", function()
     local cfg = vim.lsp.config.bacon_ls
     H.eq(want, cfg.init_options)
     H.eq(want, cfg.settings.bacon_ls)
-    H.eq(nil, srv.cmd, "no cmd override in the plugin spec")
+    if H.is_win then -- Mason's own .exe, not the cmd.exe wrapper (plugins/bacon-ls.lua)
+      H.eq({ mason_exe }, srv.cmd)
+    else
+      H.eq(nil, srv.cmd, "no cmd override in the plugin spec")
+    end
   end)
 
   -- 2 + 3
   it("sends updateOnInsert in init_options and runs Mason's bacon-ls >= 0.31.0", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local _, _, c = open_bacon("basic", "src/lib.rs")
     H.eq(true, c.config.init_options.cargo.updateOnInsert)
     -- advertised sync kind (TextDocumentSyncKind.Full = 1)
@@ -95,7 +91,7 @@ describe("bacon-ls config", function()
     H.eq(1, change, "Full didChange sync advertised")
     -- the binary: resolved through $PATH to Mason's, nothing under ~/.cargo
     local bin = vim.fn.exepath(c.config.cmd[1])
-    H.eq(vim.uv.fs_realpath(mason_bin .. "/bacon-ls"), vim.uv.fs_realpath(bin))
+    H.eq(vim.uv.fs_realpath(H.is_win and mason_exe or mason_bin .. "/bacon-ls"), vim.uv.fs_realpath(bin))
     H.no_match(table.concat(c.config.cmd, " "), ".cargo", true)
     local v = vim.system({ mason_bin .. "/bacon-ls", "--version" }, { text = true }):wait(10000).stdout
     local maj, min = v:match("(%d+)%.(%d+)")
@@ -104,10 +100,6 @@ describe("bacon-ls config", function()
 
   -- 4
   it("roots a workspace member at the outermost [workspace] and keeps ONE client", function()
-    H.known_issue(
-      { "windows" },
-      "bacon_ls never attaches on Windows (windows-latest run 39647013043; Mason installed bacon-ls but no client starts, cause not found)"
-    )
     local dir = H.fixture("workspace")
     vim.cmd.cd(vim.fn.fnameescape(dir))
     local b1 = H.open(dir .. "/core/src/lib.rs")
@@ -245,7 +237,7 @@ describe("bacon-ls config", function()
     it("uses the stored :RustContext for the root without mutating the shared settings", function()
       local rc = require("xyno_rust.rust_context")
       local srv = plugin_server()
-      local dir = H.fixture("basic")
+      local dir = H.fixture("workspace") -- declares the features stored below (others are dropped)
       local cap = H.capture_notify()
       rc.apply(dir, { all = false, no_default = true, features = { "csr", "ssr" }, target = "wasm32-unknown-unknown" })
       cap.restore()
@@ -313,7 +305,8 @@ describe("bacon-ls config", function()
     local pid
     for _, p in ipairs(kids) do
       -- the newest one is this test's client (older ones may still be exiting)
-      if (vim.api.nvim_get_proc(p) or {}).name == "bacon-ls" and (not pid or p > pid) then
+      local name = ((vim.api.nvim_get_proc(p) or {}).name or ""):gsub("%.exe$", "") -- Windows names carry it
+      if name == "bacon-ls" and (not pid or (H.is_win or p > pid)) then
         pid = p
       end
     end
@@ -417,7 +410,13 @@ describe("bacon-ls config", function()
   it("stops the client of a deleted workspace on FocusGained (rust_restart.sweep)", function()
     local dir, buf, c = open_bacon("basic", "src/lib.rs")
     vim.cmd.cd("/")
-    H.eq(0, vim.fn.delete(dir, "rf"))
+    if H.is_win then
+      -- Windows does not remove a directory a running server has as its working directory: the root loses
+      -- its Cargo.toml, which is the other thing the sweep looks for
+      H.eq(0, vim.fn.delete(dir .. "/Cargo.toml"))
+    else
+      H.eq(0, vim.fn.delete(dir, "rf"))
+    end
     vim.cmd("doautocmd FocusGained")
     H.wait_for(function()
       return #vim.lsp.get_clients({ name = "bacon_ls" }) == 0
@@ -458,10 +457,6 @@ describe("bacon-ls config", function()
 
   -- 15
   it("has the Mason tools the README names", function()
-    H.known_issue(
-      { "macos" },
-      "codelldb does not install through Mason on macos-latest (run 39647013043: install aborted, retries return at once)"
-    )
     for _, t in ipairs({
       "bacon-ls",
       "codelldb",
@@ -476,18 +471,128 @@ describe("bacon-ls config", function()
       "vscode-json-language-server",
       "lua-language-server",
     }) do
-      H.ok(exists(mason_bin .. "/" .. t), t .. " missing from " .. mason_bin)
+      H.ok(exists(mason_bin .. "/" .. t .. (H.is_win and ".cmd" or "")), t .. " missing from " .. mason_bin)
     end
     local v = vim.system({ mason_bin .. "/bacon-ls", "--version" }, { text = true }):wait(10000)
     H.match(v.stdout, "^0%.3[1-9]")
     -- Mason's tree-sitter CLI is only installed by LazyVim's treesitter setup once it has run on this machine
     -- (not on a fresh checkout or an install that never reached it): every other check above ran, so say so.
-    if not exists(mason_bin .. "/tree-sitter") then
+    if not exists(mason_bin .. "/tree-sitter" .. (H.is_win and ".cmd" or "")) then
       skip(
         "all other Mason tools present; the tree-sitter CLI is not in "
           .. mason_bin
           .. " (open Neovim once and let Mason install it: nvim --headless '+MasonInstall tree-sitter-cli' +qa)"
       )
     end
+  end)
+end)
+
+-- A save shows the lint at once (the quiet period is for typing only, xyno_rust.live_check), and clippy's
+-- machine-applicable fixes reach :RustFixAll and code actions.
+local LINT = { "", "pub fn empty(v: &[i32]) -> bool {", '    let _s = "\240\159\152\128"; v.len() == 0', "}" }
+local FIXED = '    let _s = "\240\159\152\128"; v.is_empty()'
+
+local function open_checked()
+  local dir, buf = H.open_fixture("basic", "src/lib.rs")
+  local c = H.wait_lsp("bacon_ls", buf, 60000)
+  H.wait_for(function()
+    return H.diagnostics("bacon", buf)[1]
+  end, 120000, "the initial clippy run")
+  return dir, buf, c
+end
+
+local function lint_of(buf)
+  for _, d in ipairs(H.diagnostics("bacon", buf)) do
+    if d.message:find("length comparison to zero", 1, true) then
+      return d
+    end
+  end
+end
+
+local function add_lint(buf)
+  local n = vim.api.nvim_buf_line_count(buf)
+  vim.api.nvim_buf_set_lines(buf, n, n, false, LINT)
+end
+
+local function line_with(buf, text)
+  return vim.tbl_contains(vim.api.nvim_buf_get_lines(buf, 0, -1, false), text)
+end
+
+describe("clippy on save, and its fixes", function()
+  before_each(function()
+    H.need_rust()
+    if vim.fn.executable(mason_bin .. "/bacon-ls") ~= 1 then
+      skip("Mason's bacon-ls is not installed")
+    end
+    -- far longer than the test waits: only the save can have sent the text
+    vim.g.xynovim_clippy_debounce_ms = 30000
+    vim.o.autowrite = false
+  end)
+  after_each(function()
+    vim.g.xynovim_clippy_debounce_ms = nil
+    H.cleanup()
+  end)
+
+  it(":write shows the lint at once; the lint carries the fix and no help of its own clutters the list", function()
+    local _, buf, c = open_checked()
+    H.eq(0, c.settings.bacon_ls.cargo.updateOnInsertDebounceMillis)
+    add_lint(buf)
+    local t0 = vim.uv.hrtime()
+    vim.cmd("silent write")
+    H.wait_for(function()
+      return lint_of(buf)
+    end, 10000, "the lint after :write")
+    io.stdout:write(("info: save-to-clippy-diagnostic %.0f ms\n"):format((vim.uv.hrtime() - t0) / 1e6))
+    local d = lint_of(buf)
+    H.eq("v.is_empty()", d.user_data.lsp.data.corrections[1].edits[1].new_text)
+    H.ok(#d.user_data.lsp.relatedInformation >= 1)
+    for _, other in ipairs(H.diagnostics("bacon", buf)) do
+      H.no_match(other.message, "^using `is_empty`")
+    end
+  end)
+
+  it(":RustFixAll applies clippy's fix, on a line with an emoji", function()
+    local _, buf = open_checked()
+    H.wait_lsp("rust-analyzer", buf)
+    add_lint(buf)
+    vim.cmd("silent write")
+    H.wait_for(function()
+      return lint_of(buf)
+    end, 20000, "the lint")
+    local done
+    require("xyno_rust.action_menu").fix_all(buf, {}, function(r)
+      done = r
+    end)
+    H.wait_for(function()
+      return done
+    end, 90000, "fix all")
+    H.is_nil(done.err)
+    H.is_nil(done.clippy)
+    H.ok(line_with(buf, FIXED), table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
+  end)
+
+  it("the code action of the lint offers the same fix, at the right columns", function()
+    local _, buf, c = open_checked()
+    add_lint(buf)
+    vim.cmd("silent write")
+    H.wait_for(function()
+      return lint_of(buf)
+    end, 20000, "the lint")
+    local d = lint_of(buf).user_data.lsp
+    -- the range is in UTF-16 units although bacon-ls counted characters (config/diag_dedup.lua)
+    local text = vim.api.nvim_buf_get_lines(buf, d.range.start.line, d.range.start.line + 1, false)[1]
+    H.eq(
+      vim.str_utfindex(text, "utf-16", text:find("v.len() == 0", 1, true) - 1, false),
+      d.range.start.character,
+      "a range after an emoji"
+    )
+    local res = c:request_sync("textDocument/codeAction", {
+      textDocument = { uri = (vim.uri and vim.uri.from_buf or vim.uri_from_bufnr)(buf) },
+      range = d.range,
+      context = { diagnostics = { d } },
+    }, 10000, buf)
+    H.eq(1, #res.result)
+    vim.lsp.util.apply_workspace_edit(res.result[1].edit, c.offset_encoding)
+    H.ok(line_with(buf, FIXED), table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
   end)
 end)

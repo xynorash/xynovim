@@ -338,9 +338,23 @@ function M.apply_signs()
   end
 end
 
---- virtual_text.prefix: the severity glyph.
-function M.prefix(d)
-  return glyphs()[d.severity] or "●"
+--- How many glyphs a line shows before it says the number instead.
+M.MAX_GLYPHS = 4
+
+--- virtual_text.prefix: the severity glyph. A line with more than MAX_GLYPHS problems showed a run of them with
+--- no number; it now starts with the number and shows the first three glyphs.
+---@param d vim.Diagnostic
+---@param i? integer position of this diagnostic on the line
+---@param total? integer how many are drawn on the line
+function M.prefix(d, i, total)
+  local glyph = glyphs()[d.severity] or "●"
+  if not (i and total) or total <= M.MAX_GLYPHS then
+    return glyph
+  end
+  if i == 1 then
+    return ("%d %s"):format(total, glyph)
+  end
+  return i < M.MAX_GLYPHS and glyph or ""
 end
 
 local function trunc(text, width)
@@ -614,6 +628,43 @@ local function vt_wrap()
   }
 end
 
+local VT_HL = {
+  [vim.diagnostic.severity.ERROR] = "DiagnosticVirtualTextError",
+  [vim.diagnostic.severity.WARN] = "DiagnosticVirtualTextWarn",
+  [vim.diagnostic.severity.INFO] = "DiagnosticVirtualTextInfo",
+  [vim.diagnostic.severity.HINT] = "DiagnosticVirtualTextHint",
+}
+
+--- The chunks of one line's virtual text, as Neovim's own handler draws them. 0.12 exposes that function
+--- (vim.diagnostic._get_virt_text_chunks); 0.13 made it local, so it is restated here.
+--- tests/diag-cursor-incremental_spec.lua compares the result with a full vim.diagnostic.show.
+local function vt_chunks(diags, opts)
+  if vim.diagnostic._get_virt_text_chunks then
+    return vim.diagnostic._get_virt_text_chunks(diags, opts)
+  end
+  if #diags == 0 then
+    return
+  end
+  local prefix, suffix = opts.prefix or "■", opts.suffix or ""
+  local chunks = { { string.rep(" ", opts.spacing or 4) } }
+  for i, d in ipairs(diags) do
+    local p = prefix
+    if type(prefix) == "function" then
+      p = prefix(d, i, #diags) or ""
+    end
+    chunks[#chunks + 1] = { p, VT_HL[d.severity] }
+  end
+  local last = diags[#diags]
+  if last.message then
+    if type(suffix) == "function" then
+      suffix = suffix(last) or ""
+    end
+    chunks[#chunks + 1] =
+      { (" %s%s"):format(last.message:gsub("\r", ""):gsub("\n", "  "), suffix), VT_HL[last.severity] }
+    return chunks
+  end
+end
+
 --- Redraw the virtual text of line `l` of one remembered (namespace, buffer) with the current cursor.
 local function vt_redraw_line(buf, vns, st, l)
   local diags = st.lines[l] or {}
@@ -630,7 +681,7 @@ local function vt_redraw_line(buf, vns, st, l)
     end
     diags = out
   end
-  local chunks = vim.api.nvim_buf_line_count(buf) > l and vim.diagnostic._get_virt_text_chunks(diags, st.opts) or nil
+  local chunks = vim.api.nvim_buf_line_count(buf) > l and vt_chunks(diags, st.opts) or nil
   local marks = vim.api.nvim_buf_get_extmarks(buf, vns, { l, 0 }, { l, -1 }, {})
   local id = marks[1] and marks[1][1]
   if not chunks and not id then
@@ -1061,7 +1112,7 @@ M.PRIORITY = {
 
 local function wide(name)
   return function()
-    return M.width() >= M.PRIORITY[name]
+    return M.width() >= M.PRIORITY[name] and not require("config.statusline_fit").dropped(name)
   end
 end
 
@@ -1119,21 +1170,38 @@ function M.lualine(opts)
       -- (3 parent folders, then 2, then none: pretty_path's own length=1 drops the name)
       pretty = pretty or {}
       local keep = vim.deepcopy(c)
+      local function name_only(self)
+        local name = vim.fn.expand("%:t")
+        if name == "" then
+          return ""
+        end
+        return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
+          .. (vim.bo.readonly and " RO" or "")
+      end
       keep[1] = function(self)
         local w = M.width()
-        if w < 80 then
-          local name = vim.fn.expand("%:t")
-          if name == "" then
-            return ""
-          end
-          return LazyVim.lualine.format(self, name, vim.bo.modified and "MatchParen" or "Bold")
-            .. (vim.bo.readonly and " RO" or "")
+        local bare = name_only(self)
+        if bare == "" then
+          return ""
         end
-        local len = w >= 100 and 3 or 2
-        pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
-        return pretty[len](self)
+        local forms = { full = bare, short = bare, none = bare }
+        if w >= 80 then
+          local len = w >= 100 and 3 or 2
+          pretty[len] = pretty[len] or LazyVim.lualine.pretty_path({ length = len })
+          forms.full = pretty[len](self)
+          forms.short = vim.fn.expand("%:.:h") ~= "." and ("…/" .. bare) or bare
+        end
+        -- config/statusline_fit.lua puts a shorter form in when the line does not fit; and if anything has to be
+        -- cut after that, it is what follows the name
+        return require("config.statusline_fit").path(forms) .. "%<"
       end
       return keep
+    elseif type(c) == "table" and c[1] == "navic" then
+      local crumbs = vim.deepcopy(c)
+      crumbs.fmt = function(str)
+        return require("config.statusline_fit").crumbs(str)
+      end
+      return crumbs
     end
   end)
   each(s.lualine_x, function(c)
@@ -1183,6 +1251,9 @@ function M.lualine_x_components()
         return M.hints_status()
       end,
       cond = function()
+        if require("config.statusline_fit").dropped("hints") then
+          return false
+        end
         return M.hints_status() ~= "" and (M.width() >= M.PRIORITY.hints or not M.hints_enabled(0))
       end,
       color = function()
