@@ -2487,6 +2487,18 @@ describe("ui round 2: rust-analyzer on the real grid", function()
     H.ok(worst >= 4.5, ("worst report cell %.2f:1 %s"):format(worst, tostring(at)))
     pcall(vim.api.nvim_win_close, rwin, true) -- the report is a float: it must not still be there for the next test
   end)
+
+  -- Last of the server tests: stop every language server so that the tests after them have the machine to
+  -- themselves. A server still indexing, with a clippy run beside it, took a git of the next test (the local-history
+  -- snapshot, 20 s) past its limit on the 4-core Windows runner.
+  it("(stops the language servers it started)", function()
+    for _, c in ipairs(vim.lsp.get_clients()) do
+      pcall(c.stop, c, true)
+    end
+    H.wait_for(function()
+      return #vim.lsp.get_clients() == 0
+    end, 30000, "the language servers stopped")
+  end)
 end)
 
 describe("ui round 2: the real popups of the xyno plugins on the grid", function()
