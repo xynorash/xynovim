@@ -15,6 +15,37 @@ local harness = require("xynotest.harness")
 
 if vim.env.XYNO_PROBE then
   vim.lsp.log.set_level(vim.log.levels.DEBUG)
+  -- what really arrives on each server's stdout
+  local rpc = require("vim.lsp.rpc")
+  local orig = rpc.create_read_loop
+  _G.__xyno_streams = {}
+  rpc.create_read_loop = function(handle_body, on_exit, on_error)
+    local st = { chunks = {}, n = 0, bodies = 0, errors = {} }
+    _G.__xyno_streams[#_G.__xyno_streams + 1] = st
+    local read = orig(function(body)
+      st.bodies = st.bodies + 1
+      st.last_body = body:sub(1, 300)
+      local ok, e = xpcall(handle_body, debug.traceback, body)
+      if not ok then
+        st.errors[#st.errors + 1] = e
+        error(e, 0)
+      end
+    end, on_exit, function(err, kind)
+      st.errors[#st.errors + 1] = tostring(err) .. " kind " .. tostring(kind)
+      return on_error and on_error(err, kind)
+    end)
+    return function(err, chunk)
+      if chunk then
+        st.n = st.n + 1
+        st.chunks[#st.chunks + 1] = chunk
+        st.last_at = os.date("!%T")
+      end
+      if err then
+        st.errors[#st.errors + 1] = "read error " .. tostring(err)
+      end
+      return read(err, chunk)
+    end
+  end
 end
 
 local H = {}

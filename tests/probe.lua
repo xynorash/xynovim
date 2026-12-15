@@ -36,6 +36,28 @@ return function(msg)
     local r, e = c:request_sync("rust-analyzer/analyzerStatus", vim.empty_dict(), 10000)
     w("analyzerStatus", c.id, e or vim.inspect(r):sub(1, 1500))
   end
+  for i, st in ipairs(_G.__xyno_streams or {}) do
+    local all = table.concat(st.chunks)
+    local pos, msgs, bad = 1, 0, nil
+    while pos <= #all do
+      local s, e, len = all:find("^Content%-Length: (%d+)\r\n\r\n", pos)
+      if not s then
+        bad = ("no header at byte %d"):format(pos)
+        break
+      end
+      if e + tonumber(len) > #all then
+        bad = ("message at byte %d announces %s bytes, %d present"):format(pos, len, #all - e)
+        break
+      end
+      pos, msgs = e + tonumber(len) + 1, msgs + 1
+    end
+    w("stream", i, "chunks", st.n, "bytes", #all, "framed", msgs, "handled", st.bodies, "last chunk", st.last_at, "bad", bad)
+    w("errors", vim.inspect(st.errors):sub(1, 3000))
+    w("last body", st.last_body)
+    if bad then
+      w("around", vim.inspect(all:sub(math.max(1, pos - 400), pos + 1200)))
+    end
+  end
   w("--- ra logs (filtered)")
   for _, path in ipairs(vim.fn.glob(vim.fn.fnamemodify(vim.fn.tempname(), ":h") .. "/*rust-analyzer*.log", true, true)) do
     w("--- ra log", path)
