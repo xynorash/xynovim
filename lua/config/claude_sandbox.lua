@@ -70,6 +70,16 @@ local function keep_mentions()
   end
 end
 
+--- An agent in your own tree may rewrite what rust-analyzer runs (Cargo.toml, build.rs, .cargo/config.toml):
+--- a trusted workspace is asked about again before it does (config/workspace_trust.lua). While the agent
+--- lives this looks every vim.g.xynovim_trust_poll_ms (default 1000), and once more when it ends.
+local function recheck_trust()
+  local ok, trust = pcall(require, "config.workspace_trust")
+  if ok then
+    pcall(trust.recheck)
+  end
+end
+
 --- Release everything when the agent's process has ended, however its terminal went away.
 local function watch(buf, handle, release_autosave, unregister)
   local chan = vim.bo[buf].channel
@@ -96,6 +106,7 @@ local function watch(buf, handle, release_autosave, unregister)
       notify("the agent exited with code " .. code .. " (:XynoSandboxStatus, :XynoSandboxPolicy)", vim.log.levels.WARN)
     end
     pcall(vim.cmd, "silent! checktime") -- show what the agent wrote
+    recheck_trust()
   end
   vim.api.nvim_create_autocmd("TermClose", {
     buffer = buf,
@@ -107,11 +118,16 @@ local function watch(buf, handle, release_autosave, unregister)
       end)
     end,
   })
+  local last_look = vim.uv.now()
   timer:start(
     250,
     250,
     vim.schedule_wrap(function()
       if not over then
+        if vim.uv.now() - last_look >= (tonumber(vim.g.xynovim_trust_poll_ms) or 1000) then
+          last_look = vim.uv.now()
+          recheck_trust()
+        end
         local r = vim.fn.jobwait({ chan }, 0)[1]
         if r ~= -1 then
           finish(r >= 0 and r or nil)

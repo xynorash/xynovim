@@ -4,7 +4,14 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
-Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `f7526e7`, xyno-clipboard `983f00b`, xyno-history `0b3cad6`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
+### Security fixes from a review of the agent bridge and sessions
+
+- IDE bridge `openFile`: no clean buffer for the path that was checked (a directory swapped for a link between the check and the open) is a denial, and whatever the call opened is wiped; `startText` is no longer an oracle for host files.
+- Session review: git runs with `GIT_NO_REPLACE_OBJECTS` and no grafts (a replace ref the agent wrote hid its changes); an ignore file that ignores itself (a new `tests/.gitignore` with `*`) is shown in the review, and rejecting it brings what it hid into view.
+- Workspace trust is looked at again every second while a `<leader>a` terminal or an in-place session lives, and when the terminal ends (`vim.g.xynovim_trust_poll_ms`).
+- xyno-sandbox: `link()` of a locked file whose mount the host replaced is refused; a directory the supervisor cannot list is not renamed unchecked.
+
+Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `33729dd`, xyno-clipboard `983f00b`, xyno-history `0b3cad6`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
 
 ### Found by CI on the combined tree
 

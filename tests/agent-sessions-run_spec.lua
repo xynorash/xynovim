@@ -228,6 +228,24 @@ describe("a session in your tree", function()
     H.eq(nil, sessions.running(rec.id))
   end)
 
+  it("looks at workspace trust while it works in your tree, not only when a turn ends", function()
+    local trust = require("config.workspace_trust")
+    local recheck, calls = trust.recheck, 0
+    trust.recheck = function()
+      calls = calls + 1
+    end
+    vim.g.xynovim_trust_poll_ms = 100
+    local rec = start({ prompt = "go" })
+    status_is(rec, "working")
+    H.wait_for(function()
+      return calls >= 2
+    end, 5000, "trust to be looked at while the agent works")
+    ask(rec, { ["do"] = "exit", code = 0 })
+    status_is(rec, "exited")
+    trust.recheck = recheck
+    vim.g.xynovim_trust_poll_ms = nil
+  end)
+
   it("what changed after it ended is not the agent's: a reject keeps it", function()
     local rec = start({ prompt = "go" })
     run_of(rec)

@@ -476,6 +476,28 @@ describe("the IDE server answers a sandboxed agent only about what the sandbox s
     vim.fn.rename(home .. "/private/key.txt", home .. "/private/key.env")
   end)
 
+  it("workspace trust is looked at again while the agent edits your tree, and when it ends", function()
+    local trust = require("config.workspace_trust")
+    local recheck, calls = trust.recheck, 0
+    trust.recheck = function()
+      calls = calls + 1
+    end
+    vim.g.xynovim_trust_poll_ms = 100
+    start()
+    H.wait_for(function()
+      return calls >= 2
+    end, 5000, "trust to be looked at while the agent lives")
+    vim.g.xynovim_trust_poll_ms = 3600000 -- only the end of the agent is left to look
+    local before = calls
+    stop()
+    H.ok(calls > before, "trust was not looked at when the agent ended")
+    local after = calls
+    vim.wait(600)
+    H.eq(after, calls, "no looking once it ended")
+    trust.recheck = recheck
+    vim.g.xynovim_trust_poll_ms = nil
+  end)
+
   it("openDiff refuses a file the sandbox cannot read", function()
     start()
     local args = {

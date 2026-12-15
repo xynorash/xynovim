@@ -208,6 +208,8 @@ local function last_state(r)
   rec.final = r.boxed and commit or nil
 end
 
+local last_trust = 0
+
 local function recheck(rec)
   pcall(vim.cmd, "silent! checktime")
   -- an agent in your own tree may have rewritten what rust-analyzer runs (Cargo.toml, build.rs):
@@ -300,6 +302,17 @@ local function poll()
       -- no hooks: output in the last few seconds means it works
       local busy = r.last_output and uv.now() - r.last_output < 3000
       set_status(r, busy and "working" or "idle")
+    end
+  end
+  -- an agent in your own tree: workspace trust is looked at while it works, not only when a turn ends
+  local interval = tonumber(vim.g.xynovim_trust_poll_ms) or 1000
+  if uv.now() - last_trust >= interval then
+    last_trust = uv.now()
+    for _, r in pairs(running) do
+      if not r.rec.worktree then
+        recheck(r.rec)
+        break
+      end
     end
   end
   if next(running) == nil and timer then
