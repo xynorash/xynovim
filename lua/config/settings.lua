@@ -470,6 +470,15 @@ local SECTIONS = {
         label = "Agent snapshot timeout",
         help = "Milliseconds to wait for the pre-request history snapshot.",
       }),
+      number({
+        id = "trust_poll_ms",
+        var = "trust_poll_ms",
+        default = 1000,
+        min = 100,
+        max = 3600000,
+        label = "Trust check (agent, ms)",
+        help = "Pause between trust checks while an agent edits your tree.",
+      }),
       on_unless_false({
         id = "claude_config",
         var = "claude_config",
