@@ -244,8 +244,10 @@ return {
             -- Resource budget (16 cores / 15 GiB box): cap the main loop and
             -- the startup cache priming instead of "all cores". Do NOT turn
             -- procMacro.attributes off: it breaks tokio::main / axum.
-            numThreads = 8,
-            cachePriming = { numThreads = 4 },
+            -- (a smaller machine gets what it has: half the cores for the main loop, a quarter for priming, never
+            -- more than the numbers above; 8 + 4 threads on a 4-core CI runner starved everything else)
+            numThreads = math.max(2, math.min(8, math.floor((vim.uv.available_parallelism() or 16) / 2))),
+            cachePriming = { numThreads = math.max(1, math.min(4, math.floor((vim.uv.available_parallelism() or 16) / 4))) },
           },
         },
       },
