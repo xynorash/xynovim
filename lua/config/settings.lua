@@ -533,6 +533,20 @@ local SECTIONS = {
   {
     "History, projects and startup",
     {
+      on_unless_false({
+        id = "ts_defer",
+        var = "ts_defer",
+        label = "Start after first paint",
+        help = "Highlighting and the file's plugins start after the first screen.",
+        restart = true,
+      }),
+      on_unless_false({
+        id = "ts_prewarm",
+        var = "ts_prewarm",
+        label = "Warm up Rust queries",
+        help = "No file named: compile the Rust queries and load LSP while idle.",
+        restart = true,
+      }),
       number({
         id = "lochist_max_bytes",
         var = "lochist_max_bytes",

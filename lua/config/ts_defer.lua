@@ -185,6 +185,46 @@ function M.hold_buffer_events()
   return true
 end
 
+-- Compiling the Rust queries is 60 ms of CPU inside tree-sitter (highlights 35, injections 21, indents 5,
+-- folds 4, plus the textobjects and context queries of two plugins) and is memoized: the first .rs file
+-- of a session pays it, later ones do not. `nvim` without a file waits for the first one with the editor
+-- idle, so the first `:edit main.rs` / picker choice does not. One query per event-loop turn, so a key
+-- pressed meanwhile waits for 35 ms at most.
+local WARM = {
+  { "rust", "highlights" },
+  { "rust", "injections" },
+  { "rust", "indents" },
+  { "rust", "folds" },
+  { "rust", "textobjects" },
+  { "rust", "context" },
+}
+
+--- Compile the Rust queries in the background. Called at VeryLazy when no file was named on the command line.
+---@param delay? integer ms before the first query
+function M.prewarm(delay)
+  if vim.g.xynovim_ts_prewarm == false or vim.fn.argc(-1) > 0 then
+    return
+  end
+  local i = 0
+  local function step()
+    i = i + 1
+    local item = WARM[i]
+    if not item then
+      -- lspconfig + mason (22 ms) load on the first file's BufReadPre; do it now, in the same idle time
+      if package.loaded["lazy"] then
+        pcall(require("lazy").load, { plugins = { "nvim-lspconfig" } })
+      end
+      return
+    end
+    if i == 1 and not pcall(vim.treesitter.language.add, item[1]) then
+      return -- no Rust parser installed
+    end
+    pcall(vim.treesitter.query.get, item[1], item[2])
+    vim.defer_fn(step, 20)
+  end
+  vim.defer_fn(step, delay or 400)
+end
+
 --- The nvim-treesitter `config` of the LazyVim spec, then the deferral of its FileType handler.
 ---@param plugin LazyPlugin
 ---@param opts table
@@ -197,7 +237,10 @@ function M.config(plugin, opts)
     end
   end
   if not orig then
-    vim.notify("xynovim: LazyVim's nvim-treesitter config was not found; treesitter is not set up", vim.log.levels.ERROR)
+    vim.notify(
+      "xynovim: LazyVim's nvim-treesitter config was not found; treesitter is not set up",
+      vim.log.levels.ERROR
+    )
     return
   end
   orig(plugin, opts)

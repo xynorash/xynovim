@@ -22,6 +22,7 @@ local PROBE = [[
 local out = vim.env.PROBE_OUT
 vim.g.xynovim_ts_defer = vim.env.TS_DEFER ~= "0"
 vim.g.xynovim_workspace_trust = false
+vim.g.xynovim_ts_prewarm = vim.env.TS_PREWARM ~= "0"
 local function snap()
   local b = vim.api.nvim_get_current_buf()
   local loaded = {}
@@ -43,23 +44,42 @@ local function snap()
     maps = maps,
   }
 end
+local function query_ms()
+  local t = vim.uv.hrtime()
+  pcall(vim.treesitter.query.get, "rust", "highlights")
+  return (vim.uv.hrtime() - t) / 1e6
+end
 local function write(name, t)
   local f = io.open(out .. "." .. name, "w")
   f:write(vim.json.encode(t))
   f:close()
 end
 vim.api.nvim_create_autocmd("UIEnter", { once = true, callback = function() write("uienter", snap()) end })
-vim.defer_fn(function() write("settled", snap()) end, 4000)
+vim.defer_fn(function()
+  local t = snap()
+  t.query_ms = query_ms()
+  t.lspconfig = t.loaded["nvim-lspconfig"] == true
+  write("settled", t)
+end, 4000)
 ]]
 
-local function start(deferred, file, dir)
+local function start(deferred, file, dir, prewarm)
   local probe = dir .. "/probe.lua"
   local f = assert(io.open(probe, "w"))
   f:write(PROBE)
   f:close()
-  local out = dir .. "/out-" .. (deferred and "deferred" or "plain")
-  local cmd = ("env PROBE_OUT=%s TS_DEFER=%s nvim --cmd 'luafile %s' %s"):format(out, deferred and "1" or "0", probe, file)
-  local sess = deferred and "d" or "p"
+  local tag = (deferred and "deferred" or "plain")
+    .. (prewarm == false and "-nowarm" or "")
+    .. (file == "" and "-nofile" or "")
+  local out = dir .. "/out-" .. tag
+  local cmd = ("env PROBE_OUT=%s TS_DEFER=%s TS_PREWARM=%s nvim --cmd 'luafile %s' %s"):format(
+    out,
+    deferred and "1" or "0",
+    prewarm == false and "0" or "1",
+    probe,
+    file
+  )
+  local sess = tag
   local r = H.tmux({ "new-session", "-d", "-s", sess, "-x", "120", "-y", "30", "-c", dir, cmd }, "deferral")
   H.eq(0, r.code, r.stderr)
   H.wait_for(function()
@@ -115,5 +135,17 @@ describe("startup deferral in a terminal UI", function()
     end
     table.sort(missing)
     H.eq({}, missing, "plugins loaded without the deferral but not with it")
+  end)
+
+  it("with no file named, the Rust queries and lspconfig are warmed in the idle time after startup", function()
+    local dir = H.tmpdir()
+    local _, warm = start(true, "", dir)
+    local _, cold = start(true, "", dir, false)
+    H.ok(warm.lspconfig, "lspconfig loaded in the background")
+    H.ok(warm.query_ms < 8, ("rust highlights query took %.1f ms after the warm-up"):format(warm.query_ms))
+    H.ok(
+      cold.query_ms > 15,
+      ("the control (warm-up off) took only %.1f ms: the guard measures nothing"):format(cold.query_ms)
+    )
   end)
 end)

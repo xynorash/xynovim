@@ -7,6 +7,15 @@ return {
     config = function(plugin, opts)
       require("config.ts_defer").config(plugin, opts)
     end,
+    init = function()
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "VeryLazy",
+        once = true,
+        callback = function()
+          require("config.ts_defer").prewarm()
+        end,
+      })
+    end,
   },
   {
     -- snacks' quickfile starts treesitter from its own setup, before the first screen, and redraws: the
