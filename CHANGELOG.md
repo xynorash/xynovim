@@ -4,6 +4,11 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
+### Startup: the work for the file on the command line runs after the first paint
+
+- `nvim main.rs` showed nothing until lazy.nvim had loaded lspconfig + mason, gitsigns and the treesitter plugins for the buffer, LazyVim's treesitter handler had compiled the Rust queries (60 ms) and snacks had started its quickfile and indent guides. In a terminal UI those events are now recorded and replayed right after `UIEnter` (`lua/config/ts_defer.lua`): `UIEnter` with a `.rs` file 205 -> 75 ms on a loaded machine, the settled state identical (`tests/startup-deferral_spec.lua`). `vim.g.xynovim_ts_defer = false` restores the old order. Headless runs and files opened later are unchanged.
+- With no file named, the Rust tree-sitter queries and lspconfig are prepared in the idle time after `VeryLazy`, so the first `:edit main.rs` does not pay them (first open of a 40k-line file 133 -> 44 ms with 1.5 s between startup and the open; `vim.g.xynovim_ts_prewarm = false` stops it). Both switches are in `:XynoSettings`. Measurements, and what is still behind: [docs/bench/perf-2026-12-15](docs/bench/perf-2026-12-15/README.md).
+
 ### Security fixes from a review of the agent bridge and sessions
 
 - IDE bridge `openFile`: no clean buffer for the path that was checked (a directory swapped for a link between the check and the open) is a denial, and whatever the call opened is wiped; `startText` is no longer an oracle for host files.
