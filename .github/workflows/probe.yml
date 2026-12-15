@@ -72,19 +72,19 @@ jobs:
           
           
           $bad = 0
-          $env:XYNO_TEST_SKIP_RUST = '1'
-          foreach ($i in 1..20) {
+          
+          foreach ($i in 1..16) {
             
             Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'nvim-data\lsp.log')
             $o = scripts\test.ps1 --timeout 600 tests/ui-community_spec.lua 2>&1 | Out-String
             $code = $LASTEXITCODE
             Write-Host "ITER $i exit=$code $(($o -split "`n" | Select-String 'passed,' | Select-Object -First 1))"
             if ($code -ne 0) {
-              $bad++
+              if ($o -match 'timed out waiting for (code lens|names drawn|snapshot|LSP client)') { $bad++ }
               Write-Host $o
               
               
-              if ($bad -ge 2) { break }
+              if ($bad -ge 1) { break }
             }
           }
           Write-Host "ITERATIONS FAILED: $bad"
