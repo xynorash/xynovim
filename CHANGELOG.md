@@ -4,6 +4,11 @@ All notable changes to this config are documented here.
 
 ## [Unreleased]
 
+### Leftovers of the integration: columns after an emoji, narrow headers
+
+- **bacon-ls ranges after a character above U+FFFF** (`lua/config/diag_dedup.lua`, specs `diag-dedup`, `bacon-ls-config`): bacon-ls counts the columns of a range in characters, Neovim reads them as UTF-16 units, so every range after an emoji on the line was one column too far left (two after two emoji). The range of a diagnostic and the places of its helps are moved to UTF-16 columns when the diagnostics arrive; the edits of a quick fix stay as bacon-ls wrote them because `xyno_rust.edit_guard` converts the finished code action (converting both would move it twice). Failed first on the real bacon-ls 0.31.0 (column 18, expected 19), passes now.
+- **At 93 columns the usages picker title and the run terminal header were cut on the left** (xyno-rust.nvim `rust_nav.title`, `run_term.bar`; specs `rust-nav`, `run-term-bar`): snacks cuts a too long title on both sides ("Usages of ..." lost its start), and `%<` in the run header took the start of the command away (`<rface eth0`). The title is shortened in steps (loading note, file count, name) to the width of the picker; the header is sized for its window: the keys stay, then the note about `<Esc><Esc>`, then the end of the command goes.
+
 ### Startup: the work for the file on the command line runs after the first paint
 
 - `nvim main.rs` showed nothing until lazy.nvim had loaded lspconfig + mason, gitsigns and the treesitter plugins for the buffer, LazyVim's treesitter handler had compiled the Rust queries (60 ms) and snacks had started its quickfile and indent guides. In a terminal UI those events are now recorded and replayed right after `UIEnter` (`lua/config/ts_defer.lua`): `UIEnter` with a `.rs` file 205 -> 75 ms on a loaded machine, the settled state identical (`tests/startup-deferral_spec.lua`). `vim.g.xynovim_ts_defer = false` restores the old order. Headless runs and files opened later are unchanged.
@@ -16,7 +21,7 @@ All notable changes to this config are documented here.
 - Workspace trust is looked at again every second while a `<leader>a` terminal or an in-place session lives, and when the terminal ends (`vim.g.xynovim_trust_poll_ms`).
 - xyno-sandbox: `link()` of a locked file whose mount the host replaced is refused; a directory the supervisor cannot list is not renamed unchecked.
 
-Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `89d3e52`, xyno-sandbox `33729dd`, xyno-clipboard `983f00b`, xyno-history `0b3cad6`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
+Lock: `lazy-lock.json` pins the heads of the plugins' `next` branches (xyno-rust `ba1f0e7`, xyno-sandbox `33729dd`, xyno-clipboard `983f00b`, xyno-history `0b3cad6`, xyno-crates `6b43f96`, xyno-imports `74ed4f2`, xyno-guard `9651688`). Merge the plugin pull requests with a merge commit, so these commits stay reachable.
 
 ### Found by CI on the combined tree
 

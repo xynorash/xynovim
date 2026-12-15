@@ -67,6 +67,6 @@
   "xyno-imports.nvim": { "branch": "main", "commit": "74ed4f2c8d196c90d9f2ecb8919db78c029b9702" },
   "xyno-macros.nvim": { "branch": "main", "commit": "e4a140de1af360361717c26f3a247ccc206ada44" },
   "xyno-new.nvim": { "branch": "main", "commit": "2297630e8bbec3c197d035e66ebbe5815e3aa0e8" },
-  "xyno-rust.nvim": { "branch": "main", "commit": "89d3e5229f9d962a20ad8333318dc96f446578f0" },
+  "xyno-rust.nvim": { "branch": "main", "commit": "ba1f0e7d8679e63f8e22d3ad755fec203ddfddcf" },
   "xyno-sandbox.nvim": { "branch": "main", "commit": "33729ddc53ceb026a99188c6ac7d278141e4c735" }
 }
