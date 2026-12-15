@@ -171,12 +171,21 @@ function TOOLS.openFile(plan, args, run)
     return deny("the sandbox cannot read " .. tostring(args.filePath))
   end
   args.filePath = real
+  local named = {} -- buffer -> its name before the call
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    named[b] = vim.api.nvim_buf_get_name(b)
+  end
   local res = run()
   local buf = buffer_of(real)
-  if buf and not clean(plan, buf, real) then
-    -- what was opened is not what is there for the sandbox: nothing about it goes back
-    if not vim.bo[buf].modified then
-      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  -- No buffer for the path that was checked means the open went somewhere else (a directory swapped for a
+  -- link between the check and the open: the buffer is named by what it resolved to): that is not an answer.
+  if not buf or not clean(plan, buf, real) then
+    -- what was opened is not what is there for the sandbox: nothing about it goes back, and nothing it
+    -- opened stays (a new buffer, or the empty one that took the name)
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if (b == buf or named[b] ~= vim.api.nvim_buf_get_name(b)) and not vim.bo[b].modified then
+        pcall(vim.api.nvim_buf_delete, b, { force = true })
+      end
     end
     return deny("the file changed while it was opened")
   end

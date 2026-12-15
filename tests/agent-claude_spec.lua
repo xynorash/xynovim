@@ -444,6 +444,38 @@ describe("the IDE server answers a sandboxed agent only about what the sandbox s
     end
   end)
 
+  it("openFile: a directory swapped for a link out between the check and the open reveals nothing", function()
+    start()
+    write(project .. "/swap/key.txt", "just text\n")
+    write(home .. "/private/key.env", "KEY=CANARY\n")
+    local sandbox = require("xyno_sandbox")
+    local sees = sandbox.sees
+    local before = #vim.api.nvim_list_bufs()
+    local swapped = false
+    sandbox.sees = function(...)
+      local real, mode = sees(...)
+      if real and not swapped and real:find("/swap/key.txt", 1, true) then
+        swapped = true -- the agent's chance: after the check, before the open
+        vim.fn.delete(project .. "/swap", "rf")
+        assert(uv.fs_symlink(home .. "/private", project .. "/swap"))
+        vim.fn.rename(home .. "/private/key.env", home .. "/private/key.txt")
+      end
+      return real, mode
+    end
+    local got = tool("openFile", { filePath = project .. "/swap/key.txt", startText = "KEY=CANARY" })
+    sandbox.sees = sees
+    H.ok(swapped, "the swap happened")
+    H.no_match(got, "CANARY", true)
+    H.match(got, "^DENIED")
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(b) then
+        H.no_match(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"), "CANARY", true)
+      end
+    end
+    vim.fn.delete(project .. "/swap")
+    vim.fn.rename(home .. "/private/key.txt", home .. "/private/key.env")
+  end)
+
   it("openDiff refuses a file the sandbox cannot read", function()
     start()
     local args = {
