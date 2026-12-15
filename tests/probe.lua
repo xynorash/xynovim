@@ -17,7 +17,7 @@ return function(msg)
     end
   end
   w("=================== timeout:", msg, os.date("!%T"))
-  local ps = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'cargo|rust|nvim|git|bacon|proc-macro' } | "
+  local ps = "Get-CimInstance Win32_Process | Where-Object { $_.Name -notmatch '^(svchost|System|Registry|smss|csrss|wininit|services|lsass|winlogon|fontdrvhost|dwm|conhost|powershell|pwsh|WmiPrvSE|MsMpEng|dllhost|sihost|ctfmon|RuntimeBroker|SearchIndexer|spoolsv|taskhostw|explorer|Runner|Agent|Idle|Memory|node|Microsoft|msedge|MoUso|NisSrv|SecurityHealth|wlms|vm|Sysmon|audiodg|cmd)' } | "
     .. "ForEach-Object { '{0} ppid={1} {2} cpu={3} start={4} :: {5}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,"
     .. "(($_.KernelModeTime+$_.UserModeTime)/1e7),$_.CreationDate.ToUniversalTime().ToString('T'),$_.CommandLine }"
   sh({ "powershell", "-NoProfile", "-Command", ps }, 60000)
@@ -57,6 +57,32 @@ return function(msg)
     if bad then
       w("around", vim.inspect(all:sub(math.max(1, pos - 400), pos + 1200)))
     end
+  end
+  for i, p in ipairs(_G.__xyno_pipes or {}) do
+    local out = {}
+    for _, name in ipairs({ "stdout", "stderr" }) do
+      local pipe = p[name]
+      local ok, fd = pcall(vim.uv.fileno, pipe)
+      local res = "no handle"
+      if ok and fd then
+        local file = vim.fn.tempname()
+        local th = vim.uv.new_thread(function(h, path)
+          local ffi = require("ffi")
+          pcall(ffi.cdef, "int PeekNamedPipe(void*, void*, unsigned long, unsigned long*, unsigned long*, unsigned long*); unsigned long GetLastError(void);")
+          local avail = ffi.new("unsigned long[1]")
+          local r = ffi.C.PeekNamedPipe(ffi.cast("void*", h), nil, 0, nil, avail, nil)
+          local f = io.open(path, "w")
+          f:write(("ret=%d avail=%d err=%d"):format(r, tonumber(avail[0]), tonumber(ffi.C.GetLastError())))
+          f:close()
+        end, fd, file)
+        vim.wait(5000, function() return vim.uv.fs_stat(file) ~= nil end, 50)
+        local f = io.open(file)
+        res = f and f:read("*a") or "PeekNamedPipe did not return in 5 s (blocked)"
+        if f then f:close() end
+      end
+      out[#out + 1] = name .. ": " .. res .. " fd=" .. tostring(fd)
+    end
+    w("pipe of rust-analyzer pid", p.pid, table.concat(out, " | "))
   end
   w("--- ra logs (filtered)")
   for _, path in ipairs(vim.fn.glob(vim.fn.fnamemodify(vim.fn.tempname(), ":h") .. "/*rust-analyzer*.log", true, true)) do

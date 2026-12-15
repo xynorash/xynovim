@@ -15,6 +15,16 @@ local harness = require("xynotest.harness")
 
 if vim.env.XYNO_PROBE then
   vim.lsp.log.set_level(vim.log.levels.DEBUG)
+  -- the pipes of the language servers, to ask the OS what waits in them
+  _G.__xyno_pipes = {}
+  local system = vim.system
+  vim.system = function(cmd, opts, on_exit)
+    local obj = system(cmd, opts, on_exit)
+    if type(cmd) == "table" and tostring(cmd[1]):find("rust%-analyzer") and obj and obj._state then
+      _G.__xyno_pipes[#_G.__xyno_pipes + 1] = { pid = obj.pid, stdout = obj._state.stdout, stderr = obj._state.stderr, stdin = obj._state.stdin }
+    end
+    return obj
+  end
   -- what really arrives on each server's stdout
   local rpc = require("vim.lsp.rpc")
   local orig = rpc.create_read_loop
