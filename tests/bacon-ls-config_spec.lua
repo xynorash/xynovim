@@ -579,6 +579,13 @@ describe("clippy on save, and its fixes", function()
       return lint_of(buf)
     end, 20000, "the lint")
     local d = lint_of(buf).user_data.lsp
+    -- the range is in UTF-16 units although bacon-ls counted characters (config/diag_dedup.lua)
+    local text = vim.api.nvim_buf_get_lines(buf, d.range.start.line, d.range.start.line + 1, false)[1]
+    H.eq(
+      vim.str_utfindex(text, "utf-16", text:find("v.len() == 0", 1, true) - 1, false),
+      d.range.start.character,
+      "a range after an emoji"
+    )
     local res = c:request_sync("textDocument/codeAction", {
       textDocument = { uri = (vim.uri and vim.uri.from_buf or vim.uri_from_bufnr)(buf) },
       range = d.range,

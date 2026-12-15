@@ -163,3 +163,69 @@ describe("folding a lint's helps back into it", function()
     H.eq("x", out[3].data.corrections[1].edits[1].new_text)
   end)
 end)
+
+-- bacon-ls counts columns in characters (rustc's), the client reads them as UTF-16 code units: after an
+-- emoji on the line every range was one column too far left (and each further one more).
+describe("bacon-ls columns", function()
+  local emoji = "\240\159\152\128"
+  local line = 'let s = "' .. emoji .. emoji .. 'x"; let a = 1;'
+
+  -- character columns (what rustc prints) of "a" in `let a`
+  local function chars_of(s, needle)
+    local byte = s:find(needle, 1, true) - 1
+    return vim.str_utfindex(s, "utf-32", byte, false)
+  end
+
+  it(
+    "a range after non-BMP characters is moved to UTF-16 columns, the places of its helps with it, the edits of a code action are left to edit_guard",
+    function()
+      local c1 = chars_of(line, "a = 1")
+      local edit =
+        { range = { start = { line = 0, character = c1 }, ["end"] = { line = 0, character = c1 + 1 } }, new_text = "b" }
+      local d = lsp_diag(0, 0, 0, "unused variable: `a`")
+      d.range = { start = { line = 0, character = c1 }, ["end"] = { line = 0, character = c1 + 1 } }
+      d.data = { corrections = { { label = "x", edits = { edit } } } }
+      d.relatedInformation =
+        { { location = { uri = "file:///x.rs", range = vim.deepcopy(edit.range) }, message = "help" } }
+      local before = vim.deepcopy(d)
+      local out = dd.to_utf16({ d }, function()
+        return line
+      end)
+      local u16 = vim.str_utfindex(line, "utf-16", line:find("a = 1", 1, true) - 1, false)
+      H.eq(c1 + 2, u16, "two emoji: two more UTF-16 units than characters")
+      H.eq(u16, out[1].range.start.character)
+      H.eq(u16 + 1, out[1].range["end"].character)
+      H.eq(c1, out[1].data.corrections[1].edits[1].range.start.character, "converted later, with the finished edit")
+      H.eq(u16, out[1].relatedInformation[1].location.range.start.character)
+      H.eq(before, d, "the server's table is not changed")
+    end
+  )
+
+  it("lines without such characters, and unknown lines, are left alone", function()
+    local plain = "let a = 1; // \u{e9}"
+    local d1, d2 = lsp_diag(0, 4, 5, "m"), lsp_diag(5, 4, 5, "m")
+    local out = dd.to_utf16({ d1, d2 }, function(l)
+      return l == 0 and plain or nil
+    end)
+    H.eq(4, out[1].range.start.character)
+    H.eq(4, out[2].range.start.character)
+  end)
+
+  it("the published list goes through the conversion", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".rs")
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line })
+    local c1 = chars_of(line, "a = 1")
+    local d = lsp_diag(0, 0, 0, "unused variable: `a`")
+    d.range = { start = { line = 0, character = c1 }, ["end"] = { line = 0, character = c1 + 1 } }
+    local seen
+    local orig = vim.lsp.diagnostic.on_publish_diagnostics
+    vim.lsp.diagnostic.on_publish_diagnostics = function(_, result)
+      seen = result
+    end
+    local ok, err = pcall(dd.publish_handler, nil, { uri = vim.uri_from_bufnr(buf), diagnostics = { d } }, {})
+    vim.lsp.diagnostic.on_publish_diagnostics = orig
+    assert(ok, err)
+    H.eq(c1 + 2, seen.diagnostics[1].range.start.character)
+  end)
+end)

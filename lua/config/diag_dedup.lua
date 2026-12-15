@@ -101,11 +101,59 @@ function M.fold(diagnostics, uri)
   return out
 end
 
+--- bacon-ls counts the columns of a range in characters (rustc's), the client reads LSP columns as UTF-16
+--- code units: after a character above U+FFFF (an emoji) every range on the line was one column too far left,
+--- two after two of them. The ranges of the diagnostics and of the places their helps point to
+--- (`relatedInformation`) are moved to UTF-16 columns. A copy; only lines that hold such a character change.
+--- The edits of `data.corrections` stay in characters: a code action is made from them and
+--- xyno_rust.edit_guard converts the finished edit (converting both would move it twice).
+---@param diagnostics lsp.Diagnostic[]
+---@param line_of fun(lnum: integer): string? the text of a 0-based line
+function M.to_utf16(diagnostics, line_of)
+  local function fix(range)
+    if type(range) ~= "table" then
+      return
+    end
+    for _, pos in ipairs({ range.start or {}, range["end"] or {} }) do
+      local text = pos.line and pos.character and line_of(pos.line)
+      if text and text:find("[\240-\244]") then
+        local ok, byte = pcall(vim.str_byteindex, text, "utf-32", pos.character, false)
+        if ok then
+          pos.character = vim.str_utfindex(text, "utf-16", byte, false)
+        end
+      end
+    end
+  end
+  local out = vim.deepcopy(diagnostics)
+  for _, d in ipairs(out) do
+    fix(d.range)
+    for _, info in ipairs(d.relatedInformation or {}) do
+      fix(info.location and info.location.range)
+    end
+  end
+  return out
+end
+
 --- textDocument/publishDiagnostics handler: the built-in one, fed the de-duplicated, folded list.
 function M.publish_handler(err, result, ctx)
   if type(result) == "table" and type(result.diagnostics) == "table" then
     local kept = M.dedupe(result.diagnostics)
-    result = vim.tbl_extend("force", result, { diagnostics = M.fold(kept, result.uri) })
+    local folded = M.fold(kept, result.uri)
+    local lines
+    local function line_of(lnum)
+      if not lines then
+        local ok, buf = pcall(vim.uri_to_bufnr, result.uri)
+        if ok and vim.api.nvim_buf_is_loaded(buf) then
+          lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+        else
+          local file = vim.uri_to_fname(result.uri)
+          local read, got = pcall(vim.fn.readfile, file)
+          lines = read and got or {}
+        end
+      end
+      return lines[lnum + 1]
+    end
+    result = vim.tbl_extend("force", result, { diagnostics = M.to_utf16(folded, line_of) })
   end
   return vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx)
 end
