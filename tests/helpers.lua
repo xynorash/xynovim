@@ -13,6 +13,10 @@
 --              resources are temp dirs, jobs, tmux sockets, LSP clients)
 local harness = require("xynotest.harness")
 
+if vim.env.XYNO_PROBE then
+  vim.lsp.log.set_level(vim.log.levels.DEBUG)
+end
+
 local H = {}
 local repo = vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)))
 H.repo = repo

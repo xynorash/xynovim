@@ -69,9 +69,9 @@ jobs:
 
       - name: Loop the spec
         run: |
-          $env:RA_LOG = 'info'
+          $env:RA_LOG = 'rust_analyzer=info,project_model=info,lsp_server=debug'
           $bad = 0
-          foreach ($i in 1..20) {
+          foreach ($i in 1..30) {
             $env:XYNO_PROBE = Join-Path $env:RUNNER_TEMP "probe-$i.log"
             Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'nvim-data\lsp.log')
             $o = scripts\test.ps1 --timeout 600 tests/ui-community_spec.lua 2>&1 | Out-String
@@ -81,7 +81,7 @@ jobs:
               $bad++
               Write-Host $o
               if (Test-Path $env:XYNO_PROBE) { Get-Content $env:XYNO_PROBE }
-              if ($bad -ge 2) { break }
+              if ($bad -ge 1) { break }
             }
           }
           Write-Host "ITERATIONS FAILED: $bad"

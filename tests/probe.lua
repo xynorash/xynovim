@@ -31,44 +31,17 @@ return function(msg)
     }
   ]]
   sh({ "powershell", "-NoProfile", "-Command", stacks }, 180000)
-  for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer" })) do
-    for i, a in ipairs(type(c.config.cmd) == "table" and c.config.cmd or {}) do
-      local path = a == "--log-file" and c.config.cmd[i + 1]
-      local lf = path and io.open(path)
-      if lf then
-        w("--- ra log", c.id, path)
-        w(lf:read("*a"):sub(-40000))
-        lf:close()
-      end
-    end
-  end
-  w("--- tmp ra logs")
+  w("--- ra logs (filtered)")
   for _, path in ipairs(vim.fn.glob(vim.fn.fnamemodify(vim.fn.tempname(), ":h") .. "/*rust-analyzer*.log", true, true)) do
-    local lf = io.open(path)
     w("--- ra log", path)
-    w((lf:read("*a")):sub(-40000))
-    lf:close()
-  end
-  for _, c in ipairs(vim.lsp.get_clients()) do
-    w("client", c.id, c.name, "root", c.root_dir, "init", c.initialized, "stopped", c:is_stopped())
-    w("buffers", vim.inspect(vim.tbl_keys(c.attached_buffers)))
-    for p in c.progress do
-      w("progress", vim.inspect(p.value))
+    local keep = {}
+    for line in io.lines(path) do
+      if line:find("^%d%d%d%d%-") and not line:find("Body::", 1, true) and not line:find("executing query", 1, true) and not line:find("SymbolCollector", 1, true) then
+        keep[#keep + 1] = line:sub(1, 260)
+      end
     end
-    w("pending", vim.inspect(c.requests))
-    if c.name == "rust-analyzer" then
-      w("folders", vim.inspect(c.workspace_folders), "cmd", vim.inspect(c.config.cmd))
-      for b in pairs(c.attached_buffers) do
-        local r, e = c:request_sync("rust-analyzer/analyzerStatus", { textDocument = vim.lsp.util.make_text_document_params(b) }, 15000, b)
-        w("analyzerStatus", e or (r and (r.result or vim.inspect(r.err))))
-        local l, le = c:request_sync("textDocument/codeLens", { textDocument = vim.lsp.util.make_text_document_params(b) }, 15000, b)
-        w("codeLens", le or vim.inspect(l):sub(1, 1500))
-        w("buf", vim.api.nvim_buf_get_name(b), "version", vim.lsp.util.buf_versions[b], "enabled", vim.lsp.codelens.is_enabled({ bufnr = b }))
-        w("drawn", vim.inspect(vim.lsp.codelens.get({ bufnr = b })):sub(1, 800))
-      end
-      if c.root_dir then
-        sh({ "cargo", "metadata", "--no-deps", "--format-version", "1", "--offline" }, 30000, { cwd = c.root_dir, stdout = false })
-      end
+    for i = math.max(1, #keep - 250), #keep do
+      w(keep[i])
     end
   end
   w("--- messages")
@@ -76,10 +49,18 @@ return function(msg)
   w("--- lsp.log")
   local lf = io.open(vim.lsp.log.get_filename())
   if lf then
-    local all = lf:read("*a")
+    local keep = {}
+    for line in lf:lines() do
+      if line:find("rpc.send", 1, true) or line:find("rpc.receive", 1, true) or line:find("ERROR", 1, true) or line:find("WARN", 1, true) or line:find("LSP[", 1, true) then
+        if not line:find('"$/progress"', 1, true) and not line:find("publishDiagnostics", 1, true) then
+          keep[#keep + 1] = line:sub(1, 260)
+        end
+      end
+    end
     lf:close()
-    w(all:sub(-30000))
-    os.remove(vim.lsp.log.get_filename())
+    for i = math.max(1, #keep - 400), #keep do
+      w(keep[i])
+    end
   end
   f:close()
 end
