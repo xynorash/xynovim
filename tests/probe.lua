@@ -31,6 +31,11 @@ return function(msg)
     }
   ]]
   sh({ "powershell", "-NoProfile", "-Command", stacks }, 180000)
+  for _, c in ipairs(vim.lsp.get_clients({ name = "rust-analyzer" })) do
+    w("client", c.id, "pending", vim.tbl_count(c.requests))
+    local r, e = c:request_sync("rust-analyzer/analyzerStatus", vim.empty_dict(), 10000)
+    w("analyzerStatus", c.id, e or vim.inspect(r):sub(1, 1500))
+  end
   w("--- ra logs (filtered)")
   for _, path in ipairs(vim.fn.glob(vim.fn.fnamemodify(vim.fn.tempname(), ":h") .. "/*rust-analyzer*.log", true, true)) do
     w("--- ra log", path)
