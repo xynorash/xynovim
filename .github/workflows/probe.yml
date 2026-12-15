@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  NVIM_VERSION: v0.13.0
+  NVIM_VERSION: v0.12.5
 
 jobs:
   windows:
@@ -30,7 +30,7 @@ jobs:
 
       - name: Install Neovim (pinned, checksum verified)
         env:
-          NVIM_SHA256: 9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8
+          NVIM_SHA256: de8625ba8cf65ebf40eb80a388ba1ec8e9c15b30218821e2c639119b05920de1
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'nvim-win64.zip'
           Invoke-WebRequest -Uri "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile $zip
@@ -72,7 +72,8 @@ jobs:
           
           
           $bad = 0
-          foreach ($i in 1..12) {
+          $env:XYNO_TEST_SKIP_RUST = '1'
+          foreach ($i in 1..20) {
             
             Remove-Item -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'nvim-data\lsp.log')
             $o = scripts\test.ps1 --timeout 600 tests/ui-community_spec.lua 2>&1 | Out-String
@@ -83,7 +84,7 @@ jobs:
               Write-Host $o
               
               
-              if ($bad -ge 1) { break }
+              if ($bad -ge 2) { break }
             }
           }
           Write-Host "ITERATIONS FAILED: $bad"
