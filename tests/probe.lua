@@ -25,7 +25,7 @@ return function(msg)
     $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
     if (-not (Test-Path $cdb)) { 'no cdb'; exit }
     $env:_NT_SYMBOL_PATH = 'srv*C:\sym*https://msdl.microsoft.com/download/symbols'
-    foreach ($p in Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^rust|^cargo' }) {
+    foreach ($p in Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^rust|^cargo|^nvim' -and $_.CommandLine -notmatch 'test.lua' }) {
       "######## $($p.Name) $($p.ProcessId) ppid=$($p.ParentProcessId)"
       & $cdb -pv -p $p.ProcessId -c '~*kn 30; qd' 2>&1 | Select-String -Pattern '^\s*[0-9a-f]{2} |Id: ' | ForEach-Object { $_.Line -replace '^\s*([0-9a-f]{2}) [0-9a-f`]+ [0-9a-f`]+ ', '$1 ' }
     }
