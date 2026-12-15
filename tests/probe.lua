@@ -83,6 +83,17 @@ return function(msg)
       out[#out + 1] = name .. ": " .. res .. " fd=" .. tostring(fd)
     end
     w("pipe of rust-analyzer pid", p.pid, table.concat(out, " | "))
+    if out[1] and out[1]:find("avail=[1-9]") then
+      local got = 0
+      local r1 = { pcall(p.stdout.read_start, p.stdout, function(err, data) got = got + #(data or "") end) }
+      w("nudge 1: read_start again ->", vim.inspect(r1), "bytes after 3 s:", (function() vim.wait(3000, function() return got > 0 end, 50) return got end)())
+      if got == 0 then
+        local r2 = { pcall(p.stdout.read_stop, p.stdout) }
+        local r3 = { pcall(p.stdout.read_start, p.stdout, function(err, data) got = got + #(data or "") end) }
+        w("nudge 2: read_stop ->", vim.inspect(r2), "read_start ->", vim.inspect(r3), "bytes after 3 s:", (function() vim.wait(3000, function() return got > 0 end, 50) return got end)())
+      end
+      w("is_active", tostring(p.stdout:is_active()), "is_readable", tostring(p.stdout:is_readable()), "is_closing", tostring(p.stdout:is_closing()))
+    end
   end
   w("--- ra logs (filtered)")
   for _, path in ipairs(vim.fn.glob(vim.fn.fnamemodify(vim.fn.tempname(), ":h") .. "/*rust-analyzer*.log", true, true)) do
