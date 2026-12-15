@@ -142,11 +142,11 @@ function M.publish_handler(err, result, ctx)
     local lines
     local function line_of(lnum)
       if not lines then
-        local ok, buf = pcall(vim.uri_to_bufnr, result.uri)
+        local ok, buf = pcall(vim.uri and vim.uri.to_buf or vim.uri_to_bufnr, result.uri) -- vim.uri.* from 0.13
         if ok and vim.api.nvim_buf_is_loaded(buf) then
           lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
         else
-          local file = vim.uri_to_fname(result.uri)
+          local file = (vim.uri and vim.uri.to_fname or vim.uri_to_fname)(result.uri)
           local read, got = pcall(vim.fn.readfile, file)
           lines = read and got or {}
         end
